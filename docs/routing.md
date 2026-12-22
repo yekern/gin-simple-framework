@@ -1,6 +1,6 @@
 # routing 设计（gin 路由增强）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/routing/main.go`、`examples/http/main.go`、`examples/app/internal/routes/routes.go`
 > 包路径：`github.com/yekern/gin-simple-framework/routing`
 > 关联文档：[web.md](web.md)、[console.md](console.md)、[validation.md](validation.md)
@@ -256,7 +256,7 @@ routing/
 | Build 校验与启动 | 重复方法+路径、重复路由名、非法约束、gin 参数冲突等在 Build 返回 error；`web.Server.Run/Serve` 在监听前调用 Build、失败不监听；`Engine.ServeHTTP` 惰性 Build 失败返回 50000 | `go test ./routing -run TestBuild` |
 | 配置与调试 | `New(cfg)` 校验代理；空代理传 `nil` 给 gin（XFF 不改变 ClientIP）；`cfg.Validator` nil/传入实例均被 InstallGin；`cfg.Debug` 映射 gin Debug/Release 并影响未知错误回显；`cfg.Logger` 进入 Recovery/404/405/Wrap 日志；`ConfigFromEnv` 在 `web` 包 | `go test ./routing -run TestConfigDebug` |
 
-## 默认值
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

@@ -2,6 +2,7 @@ package routing
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -99,10 +100,10 @@ func (r *Route) effectiveMiddleware() []gin.HandlerFunc {
 	chain := make([]gin.HandlerFunc, 0, len(r.middleware))
 	if r.group != nil {
 		for _, entry := range r.group.middleware {
-			if entry.name != "" && excluded[entry.name] {
+			if entry.named && excluded[entry.name] {
 				continue
 			}
-			chain = append(chain, entry.handler)
+			chain = append(chain, entry.handlers...)
 		}
 	}
 	chain = append(chain, r.middleware...)
@@ -116,12 +117,38 @@ func (r *Route) effectiveNamedMiddleware() []string {
 	excluded := r.excludedNames()
 	var names []string
 	for _, entry := range r.group.middleware {
-		if entry.name == "" || excluded[entry.name] {
+		if !entry.named || excluded[entry.name] {
 			continue
 		}
 		names = append(names, entry.name)
 	}
 	return names
+}
+
+func routeWildcardParams(path string) map[string]bool {
+	params := make(map[string]bool)
+	for _, segment := range strings.Split(path, "/") {
+		if len(segment) >= 2 && segment[0] == '*' {
+			params[segment[1:]] = true
+		}
+	}
+	return params
+}
+
+func (r *Route) effectiveConstraints() map[string]Constraint {
+	out := make(map[string]Constraint)
+	params := routeParamSet(r.path)
+	if r.group != nil {
+		for param, c := range r.group.wheres {
+			if params[param] {
+				out[param] = c
+			}
+		}
+	}
+	for param, c := range r.wheres {
+		out[param] = c
+	}
+	return out
 }
 
 func (r *Route) effectiveTimeout() (time.Duration, bool) {
@@ -141,6 +168,12 @@ func (r *Route) buildChain(cfg web.Config) []gin.HandlerFunc {
 	chain := r.effectiveMiddleware()
 	if timeout, ok := r.effectiveTimeout(); ok && timeout > 0 {
 		chain = append(chain, web.Timeout(timeout))
+	}
+	if constraints := r.effectiveConstraints(); len(constraints) > 0 {
+		fail := web.WrapWith(func(*web.Context) (any, error) {
+			return nil, web.NewBizError(notFoundCode, notFoundMsg)
+		}, web.WrapOptions{Debug: cfg.Debug, Logger: cfg.Logger})
+		chain = append(chain, constraintMiddleware(constraints, routeWildcardParams(r.path), fail))
 	}
 	if r.handler != nil {
 		chain = append(chain, web.WrapWith(r.handler, web.WrapOptions{Debug: cfg.Debug, Logger: cfg.Logger}))

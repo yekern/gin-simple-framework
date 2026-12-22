@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +16,8 @@ import (
 	"github.com/yekern/gin-simple-framework/validation"
 	"github.com/yekern/gin-simple-framework/web"
 )
+
+var middlewareNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 var anyMethods = []string{
 	http.MethodGet,
@@ -203,6 +206,42 @@ func routeLabel(r *Route) string {
 	return methods + " " + r.path
 }
 
+func validateRouteMiddlewareNames(route *Route, label string) []error {
+	var errs []error
+	seen := make(map[string]bool)
+	excluded := route.excludedNames()
+	if route.group != nil {
+		for _, entry := range route.group.middleware {
+			if !entry.named {
+				continue
+			}
+			if !middlewareNamePattern.MatchString(entry.name) {
+				errs = append(errs, fmt.Errorf("routing: %s uses invalid named middleware %q", label, entry.name))
+				continue
+			}
+			if excluded[entry.name] {
+				continue
+			}
+			if seen[entry.name] {
+				errs = append(errs, fmt.Errorf("routing: %s has duplicate named middleware %q", label, entry.name))
+				continue
+			}
+			seen[entry.name] = true
+		}
+		for _, name := range route.group.without {
+			if !middlewareNamePattern.MatchString(name) {
+				errs = append(errs, fmt.Errorf("routing: %s Without(%q) has invalid middleware name", label, name))
+			}
+		}
+	}
+	for _, name := range route.without {
+		if !middlewareNamePattern.MatchString(name) {
+			errs = append(errs, fmt.Errorf("routing: %s Without(%q) has invalid middleware name", label, name))
+		}
+	}
+	return errs
+}
+
 func (e *Engine) validateRoutes() []error {
 	var errs []error
 	seenMethods := make(map[string]*Route)
@@ -230,6 +269,18 @@ func (e *Engine) validateRoutes() []error {
 				}
 			}
 		}
+		effective := route.effectiveConstraints()
+		effectiveKeys := make([]string, 0, len(effective))
+		for param := range effective {
+			effectiveKeys = append(effectiveKeys, param)
+		}
+		sort.Strings(effectiveKeys)
+		for _, param := range effectiveKeys {
+			if err := validateConstraint(label, param, effective[param]); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		errs = append(errs, validateRouteMiddlewareNames(route, label)...)
 
 		if route.name != "" {
 			if previous, ok := seenNames[route.name]; ok {

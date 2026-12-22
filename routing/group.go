@@ -11,8 +11,9 @@ import (
 )
 
 type middlewareEntry struct {
-	name    string
-	handler gin.HandlerFunc
+	name     string
+	named    bool
+	handlers []gin.HandlerFunc
 }
 
 // RouterGroup carries route scope: prefix, name prefix, middleware, constraints,
@@ -83,7 +84,7 @@ func (g *RouterGroup) Group(path string, handlers ...gin.HandlerFunc) *RouterGro
 	child := g.clone()
 	child.prefix = joinRoutePath(g.prefix, path)
 	for _, handler := range handlers {
-		child.middleware = append(child.middleware, middlewareEntry{handler: handler})
+		child.middleware = append(child.middleware, middlewareEntry{handlers: []gin.HandlerFunc{handler}})
 	}
 	return child
 }
@@ -91,16 +92,22 @@ func (g *RouterGroup) Group(path string, handlers ...gin.HandlerFunc) *RouterGro
 // Use appends unnamed middleware to the group in place.
 func (g *RouterGroup) Use(mw ...gin.HandlerFunc) *RouterGroup {
 	for _, handler := range mw {
-		g.middleware = append(g.middleware, middlewareEntry{handler: handler})
+		g.middleware = append(g.middleware, middlewareEntry{handlers: []gin.HandlerFunc{handler}})
 	}
 	return g
 }
 
-// UseNamed appends named middleware to the group in place.
+// UseNamed appends named middleware to the group in place. An empty handler
+// list is a no-op.
 func (g *RouterGroup) UseNamed(name string, mw ...gin.HandlerFunc) *RouterGroup {
-	for _, handler := range mw {
-		g.middleware = append(g.middleware, middlewareEntry{name: name, handler: handler})
+	if len(mw) == 0 {
+		return g
 	}
+	g.middleware = append(g.middleware, middlewareEntry{
+		name:     name,
+		named:    true,
+		handlers: append([]gin.HandlerFunc(nil), mw...),
+	})
 	return g
 }
 

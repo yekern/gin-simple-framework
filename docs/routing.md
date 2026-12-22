@@ -153,6 +153,7 @@ files := r.Group("/files").Where("name", routing.Matches(`[a-z0-9._-]+`))
 
 - 组约束作用于该组及其子组的全部路由；路由 `.Where` 覆盖同参数的组约束；
 - 约束检查在中间件链之后、进入业务 handler 之前；不匹配时按 404 处理（默认 `40400` 封套，不执行 handler），不返回 422；
+- `*param` 约束接收去掉前导 `/` 的剩余路径（`/files/*path` 匹配 `/files/a/b` 时传入 `a/b`），`:param` 保持 gin 参数值；
 - `Where` 只允许 `:param`/`*param` 声明的参数名，否则 `Build` 报错；不支持的约束仅靠 handler 自行校验。
 
 #### 资源路由

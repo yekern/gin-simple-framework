@@ -162,7 +162,7 @@ func newClient(name string, cfg ConnectionConfig, debug bool, logger *slog.Logge
 	}
 	scoped := logger.With("component", "redis", "connection", name)
 	raw.AddHook(newLoggingHook(scoped, debug, cfg.SlowThreshold))
-	return &Client{raw: raw, prefix: cfg.Prefix, logger: scoped}, nil
+	return &Client{raw: raw, prefix: normalizePrefix(cfg.Prefix), logger: scoped}, nil
 }
 
 func newRawClient(cfg ConnectionConfig) (goredis.UniversalClient, error) {

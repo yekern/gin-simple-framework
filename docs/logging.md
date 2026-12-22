@@ -1,6 +1,6 @@
 # logging 设计（log/slog + 按日切割）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/logging/main.go`
 > 包路径：`github.com/yekern/gin-simple-framework/logging`
 
@@ -19,7 +19,7 @@ if err := env.Err(); err != nil {
 
 logger, closeLog, err := logging.New(logCfg)
 if err != nil {
-    return err // 非法 level/format/timezone、无任何输出等
+    return err // 非法 level/format/mode/retention、无任何输出；直接构造 Config 时还包括非法 timezone
 }
 defer closeLog()
 
@@ -75,7 +75,7 @@ func From(ctx context.Context) *slog.Logger // 没有时回退 slog.Default()
 | `LOG_MODE` | `Mode` | `daily` | `daily` 按日切割；`single` 单一日志文件 |
 | `LOG_FILE` | `File` | `storage/logs/app.log` | daily 模式下为文件名前缀，single 模式下为完整路径；设空串关闭文件输出 |
 | `LOG_RETENTION_DAYS` | `RetentionDays` | `14` | 0 表示不清理；负数 `New` 报错 |
-| `APP_TIMEZONE` | `Timezone` | `Asia/Shanghai` | 全局 APP 配置（与 database/schedule 共用）；`PRC` 归一为 `Asia/Shanghai`；非法时区 `New` 报错 |
+| `APP_TIMEZONE` | `Timezone` | `Asia/Shanghai` | 全局 APP 配置（与 database/schedule 共用）；`PRC` 归一为 `Asia/Shanghai`；`ConfigFromEnv` 经 `config.AppFromEnv` 读取，非法时区记入 `env.Err()` 并回退默认；直接构造的 `Config` 非法时区由 `New` 报错 |
 
 ## 行为规则
 
@@ -155,7 +155,7 @@ logging/
 
 | 场景 | 预期 | 测试（计划） |
 |---|---|---|
-| 配置与校验 | `ConfigFromEnv` 读取各键与默认值：`LOG_LEVEL` 默认 `info`，不随 `APP_DEBUG` 变化；非法 mode/level/format/timezone、负数 retention、console+file 同时关闭时 `New` 返回错误 | `go test ./logging -run TestConfig` |
+| 配置与校验 | `ConfigFromEnv` 读取各键与默认值：`LOG_LEVEL` 默认 `info`，不随 `APP_DEBUG` 变化；`APP_TIMEZONE` 非法时经 `config.AppFromEnv` 记入 `env.Err()`；直接构造 `Config` 时非法 mode/level/format/timezone、负数 retention、console+file 同时关闭由 `New` 返回错误 | `go test ./logging -run TestConfig` |
 | 文本与 JSON 输出 | text/json 均可读/可解析；每条一行；含 time/level/msg/attrs；level 过滤生效 | `go test ./logging -run TestFormat` |
 | 日志模式 | 默认 `LOG_MODE=daily`；`LOG_MODE=single` 写精确路径 `app.log`、跨天不切割、不清理旧文件；非法 mode 时 `New` 返回错误 | `go test ./logging -run TestMode` |
 | 按日切割 | 注入时钟跨午夜：先生成 `app-2026-12-22.log`，跨天后写 `app-2026-12-23.log`，两文件内容归属正确；不真实等待 | `go test ./logging -run TestDailyRotate` |
@@ -167,7 +167,7 @@ logging/
 | context | `Into`/`From` 往返；无 logger 回退 `slog.Default()`；nil logger 退出安全 | `go test ./logging -run TestContext` |
 | 关闭 | 调用 close 后文件句柄关闭且幂等；后续写入不 panic | `go test ./logging -run TestClose` |
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

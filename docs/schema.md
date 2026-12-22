@@ -1,7 +1,7 @@
 # schema 设计（自研 Schema 构建器）
 
-> 状态：草稿｜日期：2026-12-22
-> 关联代码：待实现（`database/schema.go`、`database/schema_sql.go`）
+> 状态：已确认｜日期：2026-12-22
+> 关联代码：`database/schema.go`、`database/schema_sql.go`
 > 用法示例：`examples/database/migrations/`
 > 关联文档：[database.md](database.md)（连接、迁移执行、工厂、填充）
 > 包路径：`github.com/yekern/gin-simple-framework/database`（Schema API 放在 database 包）
@@ -243,7 +243,7 @@ database/
 | MySQL / PostgreSQL 集成 | 环境变量开启时对真实库执行 Create/Alter/Comment，校验表结构与注释；默认跳过 | `go test ./database -run TestSchemaIntegration`（需 `TEST_MYSQL_DSN` / `TEST_POSTGRES_DSN`） |
 | 迁移集成 | 示例 `CreateUsers` / `AddPhoneToUsers` 在 sqlite 临时库上 Migrate 成功；Rollback 后表/列恢复 | `go test ./database -run TestSchemaMigration` |
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

@@ -1,6 +1,6 @@
 # web 设计（gin 增强封装）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/http/main.go`、`examples/routing/main.go`
 > 包路径：`github.com/yekern/gin-simple-framework/web`
 > 关联文档：[routing.md](routing.md)、[validation.md](validation.md)、[i18n.md](i18n.md)
@@ -316,7 +316,7 @@ web/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 成功封套与 Wrap | `Wrap` 返回 `(data,nil)` 自动 `{"code":0,"msg":"success","data":...}`；返回 error 自动 Fail；已写响应不重复写；`(nil,nil)` 未写响应输出 `data:null` | `go test ./web -run TestWrap` |
 | BizError / 未知错误 / 映射 | 命中 BizError 用其 code/msg；`errors.New` 走 50000；release 不泄漏原文；`context.DeadlineExceeded` → 50400；`*http.MaxBytesError` → 41300；日志带 cause/request_id，5xx error、4xx warn | `go test ./web -run TestFail` |

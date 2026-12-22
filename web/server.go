@@ -1,0 +1,152 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/yekern/gin-simple-framework/config"
+)
+
+const (
+	defaultServerAddr        = ":8080"
+	defaultReadHeaderTimeout = 10 * time.Second
+	defaultIdleTimeout       = 2 * time.Minute
+	defaultShutdownTimeout   = 10 * time.Second
+)
+
+// ServerConfig configures the HTTP server wrapper.
+type ServerConfig struct {
+	Addr              string
+	ReadHeaderTimeout time.Duration
+	IdleTimeout       time.Duration
+	ShutdownTimeout   time.Duration
+	Logger            *slog.Logger
+}
+
+// ServerConfigFromEnv reads only the HTTP server fields (address and timeouts),
+// filling defaults for missing values. Invalid durations are recorded in
+// env.Err(). It does not read APP_DEBUG or HTTP_TRUSTED_PROXIES.
+func ServerConfigFromEnv(env *config.Env) ServerConfig {
+	return ServerConfig{
+		Addr:              env.String("HTTP_ADDR", defaultServerAddr),
+		ReadHeaderTimeout: env.Duration("HTTP_READ_HEADER_TIMEOUT", defaultReadHeaderTimeout),
+		IdleTimeout:       env.Duration("HTTP_IDLE_TIMEOUT", defaultIdleTimeout),
+		ShutdownTimeout:   env.Duration("HTTP_SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
+	}
+}
+
+// Server wraps *http.Server with graceful shutdown and logging.
+type Server struct {
+	*http.Server
+	cfg    ServerConfig
+	logger *slog.Logger
+}
+
+// NewServer builds a Server with the given handler and configuration. Zero
+// address/timeouts and a nil logger fall back to their documented defaults.
+func NewServer(handler http.Handler, cfg ServerConfig) *Server {
+	if cfg.Addr == "" {
+		cfg.Addr = defaultServerAddr
+	}
+	if cfg.ReadHeaderTimeout == 0 {
+		cfg.ReadHeaderTimeout = defaultReadHeaderTimeout
+	}
+	if cfg.IdleTimeout == 0 {
+		cfg.IdleTimeout = defaultIdleTimeout
+	}
+	if cfg.ShutdownTimeout == 0 {
+		cfg.ShutdownTimeout = defaultShutdownTimeout
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Server{
+		Server: &http.Server{
+			Addr:              cfg.Addr,
+			Handler:           handler,
+			ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+			IdleTimeout:       cfg.IdleTimeout,
+		},
+		cfg:    cfg,
+		logger: logger.With("component", "http"),
+	}
+}
+
+type buildableHandler interface {
+	Build() error
+}
+
+func buildServerHandler(handler http.Handler) error {
+	if buildable, ok := handler.(buildableHandler); ok {
+		return buildable.Build()
+	}
+	return nil
+}
+
+// Run listens on the configured address, handles SIGINT/SIGTERM, and serves
+// until the process signal or ctx cancellation triggers graceful shutdown.
+func (s *Server) Run(ctx context.Context) error {
+	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	ln, err := net.Listen("tcp", s.cfg.Addr)
+	if err != nil {
+		s.logger.Error("http listen failed", "addr", s.cfg.Addr, "error", err.Error())
+		return err
+	}
+	return s.Serve(sigCtx, ln)
+}
+
+// Serve serves on ln until ctx is canceled or the server is shut down. Before
+// serving it calls Build() on handlers that implement it; a build error is
+// returned without serving and the listener is closed.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	if ln == nil {
+		return errors.New("web: nil listener")
+	}
+	if err := buildServerHandler(s.Handler); err != nil {
+		_ = ln.Close()
+		return err
+	}
+
+	s.logger.Info("http server listening", "addr", ln.Addr().String())
+	serveErr := make(chan error, 1)
+	go func() {
+		serveErr <- s.Server.Serve(ln)
+	}()
+
+	select {
+	case err := <-serveErr:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		s.logger.Error("http server failed", "error", err.Error())
+		return err
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), s.cfg.ShutdownTimeout)
+		defer cancel()
+		if err := s.Server.Shutdown(shutdownCtx); err != nil {
+			s.logger.Error("http server shutdown timed out", "error", err.Error())
+			_ = s.Server.Close()
+			return err
+		}
+		if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.logger.Error("http server failed", "error", err.Error())
+			return err
+		}
+		s.logger.Info("http server stopped")
+		return nil
+	}
+}
+
+// Shutdown forwards directly to the underlying http.Server.Shutdown.
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.Server.Shutdown(ctx)
+}

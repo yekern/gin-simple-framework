@@ -1,5 +1,4 @@
-// config 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 config 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// config 与 web.Config 的用法示例：从环境变量和 .env 读取分组配置。
 package main
 
 import (

@@ -48,7 +48,7 @@ func newLogger(cfg Config, stdout, stderr io.Writer, now func() time.Time) (*slo
 	}
 	var sink *fileSink
 	if cfg.File != "" {
-		sink = newFileSink(cfg.File, mode, loc, stderr, now)
+		sink = newFileSink(cfg.File, mode, cfg.RetentionDays, loc, stderr, now)
 		writers = append(writers, sink)
 	}
 

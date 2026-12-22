@@ -67,7 +67,7 @@ Queue：    T30 queue 核心 → T31 Worker 基本执行 → T32 Worker DLQ/租�
 | T01 | `config.Env` 读取真实环境变量与 `.env`（真实环境变量优先、后传文件覆盖先传、缺失忽略）、类型化读取、`Require`、`List`、`Group` 前缀视图、错误聚合且不泄露值 | `config/env.go`、`config/env_test.go` | 无 | `go test -count=1 -v ./config -run '^(TestEnvPrecedence\|TestEnvTypes\|TestEnvErrors\|TestEnvFile\|TestGroup)$'` | 已完成 |
 | T02 | `config.AppFromEnv` 读取全局 `APP_NAME/APP_ENV/APP_DEBUG/APP_TIMEZONE/APP_LOCALE/APP_FALLBACK_LOCALE`，默认值、PRC→Asia/Shanghai 归一、非法时区入 `env.Err()` | `config/env.go`（`AppFromEnv` 按 `config.md` 文件布局）、`config/env_test.go` | T01 | `go test -count=1 -v ./config -run '^TestApp$'` | 已完成 |
 | T03 | `logging.ConfigFromEnv` + `logging.New`：字段校验、`slog` 级别/文本/JSON、console/file 开关、至少一个输出、写入失败回退 stderr 不 panic | `logging/config.go`、`logging/logging.go`、`logging/*_test.go` | T01、T02 | `go test -count=1 -v ./logging -run '^(TestConfig\|TestFormat\|TestFallback)$'` | 已完成 |
-| T04 | logging `daily`/`single` 模式：按配置时区跨天切文件、目录自动创建、`LOG_RETENTION_DAYS` 启动/跨天清理、single 不切割不清理、close 幂等、并发写入安全 | `logging/writer.go`、`logging/*_test.go` | T03 | `go test -count=1 -v ./logging -run '^(TestMode\|TestDailyRotate\|TestFileNaming\|TestRetention\|TestTimezone\|TestClose)$'`；`go test -race -count=1 ./logging` | 待开始 |
+| T04 | logging `daily`/`single` 模式：按配置时区跨天切文件、目录自动创建、`LOG_RETENTION_DAYS` 启动/跨天清理、single 不切割不清理、close 幂等、并发写入安全 | `logging/writer.go`、`logging/*_test.go` | T03 | `go test -count=1 -v ./logging -run '^(TestMode\|TestDailyRotate\|TestFileNaming\|TestRetention\|TestTimezone\|TestClose)$'`；`go test -race -count=1 ./logging` | 已完成 |
 | T05 | logging context 传递：`Into/From`、无 logger 回退 `slog.Default()`、不改变全局 logger；同步 `examples/logging` 可编译 | `logging/logging.go`、`logging/*_test.go` | T03 | `go test -count=1 -v ./logging -run '^TestContext$'`；`go build ./examples/logging` | 待开始 |
 | T06 | `i18n.Translator`：Go map 注册/覆盖、默认/回退 locale 校验、Lookup、占位符最长匹配与不递归、`WithLocale/Locale`、`ResolveAcceptLanguage`（q 值/主语言/`*`）；同步 `examples/i18n` 改用项目 logging 组件 | `i18n/i18n.go`、`i18n/locale.go`、`i18n/*_test.go`、`examples/i18n/main.go` | T05 | `go test -count=1 -v ./i18n -run '^(TestNew\|TestMessages\|TestTranslate\|TestContext\|TestAcceptLanguage)$'`；`go test -race -count=1 ./i18n`；`go build ./examples/i18n` | 待开始 |
 | T07 | `validation.Validator`：validator/v10 引擎、`binding` tag、json 字段名、内置 `mobile`/`id_card`、自定义规则、`*Errors`、消息查找与 zh-CN/en 内置消息、`WithTranslator`/`WithDefaultLocale` | `validation/validation.go`、`validation/messages.go`、`validation/rules.go`、`validation/*_test.go` | T06 | `go test -count=1 -v ./validation -run '^(TestRules\|TestValidate\|TestRegister\|TestMessages\|TestI18n)$'` | 待开始 |
@@ -176,5 +176,5 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 - 设计文档：16 份模块文档已存在（`config.md` 已实现；`logging.md` 已确认；其余为草稿，各模块首个任务开工前需确认到已确认）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）
-- 产品代码：**T01–T03 已完成**（`config.Env`、`config.AppFromEnv`、`logging.ConfigFromEnv`/`logging.New`）
-- 下一步：等待确认后执行 **T04**（logging `daily`/`single` 模式、按日切割、过期清理、并发安全、close 幂等）
+- 产品代码：**T01–T04 已完成**（`config.Env`、`config.AppFromEnv`、`logging.ConfigFromEnv`/`logging.New`、logging `daily`/`single` 写入与清理）
+- 下一步：等待确认后执行 **T05**（logging `Into`/`From` context 传递，同步 `examples/logging` 可编译）

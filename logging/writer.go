@@ -10,14 +10,24 @@ import (
 	"time"
 )
 
-const errorReportInterval = time.Minute
+const (
+	errorReportInterval = time.Minute
+	dateLayout          = "2006-01-02"
+)
 
-// fileSink appends log lines to a file. File failures fall back to stderr
-// instead of failing or blocking the caller.
+// fileSink appends log lines to a file. In daily mode it switches to a new
+// dated file when the date changes in the configured timezone and removes
+// expired dated files. File failures fall back to stderr instead of failing
+// or blocking the caller.
 type fileSink struct {
-	path string
+	configuredFile string
+	mode           string
+	loc            *time.Location
+	retentionDays  int
 
 	mu         sync.Mutex
+	path       string
+	date       string
 	file       *os.File
 	closed     bool
 	reported   bool
@@ -26,25 +36,35 @@ type fileSink struct {
 	now        func() time.Time
 }
 
-func newFileSink(file, mode string, loc *time.Location, stderr io.Writer, now func() time.Time) *fileSink {
+func newFileSink(file, mode string, retentionDays int, loc *time.Location, stderr io.Writer, now func() time.Time) *fileSink {
 	s := &fileSink{
-		path:   resolveLogPath(file, mode, now(), loc),
-		stderr: stderr,
-		now:    now,
+		configuredFile: file,
+		mode:           mode,
+		loc:            loc,
+		retentionDays:  retentionDays,
+		stderr:         stderr,
+		now:            now,
+	}
+	if mode == "daily" {
+		current := now().In(loc)
+		s.date = current.Format(dateLayout)
+		s.path = dailyPath(file, s.date)
+	} else {
+		s.path = file
 	}
 	if err := s.open(); err != nil {
 		s.report(err)
 	}
+	if mode == "daily" {
+		s.cleanup(now())
+	}
 	return s
 }
 
-func resolveLogPath(file, mode string, now time.Time, loc *time.Location) string {
-	if mode != "daily" {
-		return file
-	}
+func dailyPath(file, date string) string {
 	ext := filepath.Ext(file)
 	base := strings.TrimSuffix(file, ext)
-	return base + "-" + now.In(loc).Format("2006-01-02") + ext
+	return base + "-" + date + ext
 }
 
 func (s *fileSink) open() error {
@@ -59,11 +79,22 @@ func (s *fileSink) open() error {
 	return nil
 }
 
-// Write appends p to the log file. Once the file is unavailable (open failure,
-// write failure, or closed), records are written to stderr instead.
+// Write appends p to the current log file, rotating daily files when the date
+// changes. Once a file is unavailable (open failure, write failure, or closed),
+// records are written to stderr instead.
 func (s *fileSink) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		s.fallback(p)
+		return len(p), nil
+	}
+	if s.mode == "daily" {
+		current := s.now().In(s.loc)
+		if date := current.Format(dateLayout); date != s.date {
+			s.rotateLocked(date, current)
+		}
+	}
 	if s.file == nil {
 		s.fallback(p)
 		return len(p), nil
@@ -75,6 +106,19 @@ func (s *fileSink) Write(p []byte) (int, error) {
 		s.fallback(p)
 	}
 	return len(p), nil
+}
+
+func (s *fileSink) rotateLocked(date string, now time.Time) {
+	if s.file != nil {
+		_ = s.file.Close()
+		s.file = nil
+	}
+	s.date = date
+	s.path = dailyPath(s.configuredFile, date)
+	if err := s.open(); err != nil {
+		s.report(err)
+	}
+	s.cleanup(now)
 }
 
 func (s *fileSink) Close() error {
@@ -94,6 +138,49 @@ func (s *fileSink) Close() error {
 
 func (s *fileSink) fallback(p []byte) {
 	_, _ = s.stderr.Write(p)
+}
+
+// cleanup removes dated files matching this output's naming pattern whose
+// date is before today minus retentionDays. Errors are ignored so cleanup can
+// never break logging.
+func (s *fileSink) cleanup(now time.Time) {
+	if s.retentionDays <= 0 {
+		return
+	}
+	dir := filepath.Dir(s.configuredFile)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	ext := filepath.Ext(s.configuredFile)
+	base := strings.TrimSuffix(filepath.Base(s.configuredFile), ext)
+	prefix := base + "-"
+	expectedLen := len(prefix) + len(dateLayout) + len(ext)
+
+	local := now.In(s.loc)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.loc)
+	cutoff := today.AddDate(0, 0, -s.retentionDays)
+
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if len(name) != expectedLen {
+			continue
+		}
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ext) {
+			continue
+		}
+		rawDate := name[len(prefix) : len(prefix)+len(dateLayout)]
+		fileDate, err := time.ParseInLocation(dateLayout, rawDate, s.loc)
+		if err != nil {
+			continue
+		}
+		if fileDate.Before(cutoff) {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
 }
 
 // report writes a rate-limited error notice to stderr. Callers must hold mu or

@@ -3,7 +3,7 @@
 > 状态：草稿｜日期：2026-12-22
 > 设计依据：[`docs/README.md`](README.md) 列出的 16 份模块设计文档
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**阶段 0 基础包（logging、i18n 已完成，下一步 validation）**；任务状态以本文总表为唯一来源
+> 当前阶段：**阶段 0 基础包（logging、i18n、validation 核心已完成，下一步 validation Gin 集成）**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -70,7 +70,7 @@ Queue：    T30 queue 核心 → T31 Worker 基本执行 → T32 Worker DLQ/租�
 | T04 | logging `daily`/`single` 模式：按配置时区跨天切文件、目录自动创建、`LOG_RETENTION_DAYS` 启动/跨天清理、single 不切割不清理、close 幂等、并发写入安全 | `logging/writer.go`、`logging/*_test.go` | T03 | `go test -count=1 -v ./logging -run '^(TestMode\|TestDailyRotate\|TestFileNaming\|TestRetention\|TestTimezone\|TestClose)$'`；`go test -race -count=1 ./logging` | 已完成 |
 | T05 | logging context 传递：`Into/From`、无 logger 回退 `slog.Default()`、不改变全局 logger；同步 `examples/logging` 可编译 | `logging/logging.go`、`logging/*_test.go` | T03 | `go test -count=1 -v ./logging -run '^TestContext$'`；`go build -o /dev/null ./examples/logging` | 已完成 |
 | T06 | `i18n.Translator`：Go map 注册/覆盖、默认/回退 locale 校验、Lookup、占位符最长匹配与不递归、`WithLocale/Locale`、`ResolveAcceptLanguage`（q 值/主语言/`*`）；同步 `examples/i18n` 改用项目 logging 组件 | `i18n/i18n.go`、`i18n/locale.go`、`i18n/*_test.go`、`examples/i18n/main.go` | T05 | `go test -count=1 -v ./i18n -run '^(TestNew\|TestMessages\|TestTranslate\|TestContext\|TestAcceptLanguage)$'`；`go test -race -count=1 ./i18n`；`go build -o /dev/null ./examples/i18n` | 已完成 |
-| T07 | `validation.Validator`：validator/v10 引擎、`binding` tag、json 字段名、内置 `mobile`/`id_card`、自定义规则、`*Errors`、消息查找与 zh-CN/en 内置消息、`WithTranslator`/`WithDefaultLocale` | `validation/validation.go`、`validation/messages.go`、`validation/rules.go`、`validation/*_test.go` | T06 | `go test -count=1 -v ./validation -run '^(TestRules\|TestValidate\|TestRegister\|TestMessages\|TestI18n)$'` | 待开始 |
+| T07 | `validation.Validator`：validator/v10 引擎、`binding` tag、json 字段名、内置 `mobile`/`id_card`、自定义规则、`*Errors`、消息查找与 zh-CN/en 内置消息、`WithTranslator`/`WithDefaultLocale` | `validation/validation.go`、`validation/messages.go`、`validation/rules.go`、`validation/*_test.go` | T06 | `go test -count=1 -v ./validation -run '^(TestRules\|TestValidate\|TestRegister\|TestMessages\|TestI18n)$'` | 已完成 |
 | T08 | validation 与 gin 集成：`InstallGin` 安装 active validator、`Translate` 使用已安装 validator、nil/默认 validator 行为、并发安全 | `validation/validation.go`、`validation/*_test.go` | T07 | `go test -count=1 -v ./validation -run '^TestGin$'` | 待开始 |
 
 ### 阶段 1：web / routing
@@ -174,7 +174,7 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
-- 设计文档：16 份模块文档已存在（`config.md`、`logging.md`、`i18n.md` 已实现；其余为草稿，各模块首个任务开工前需确认到已确认）
+- 设计文档：16 份模块文档已存在（`config.md`、`logging.md`、`i18n.md` 已实现；`validation.md` 已确认，T08 待开始；其余为草稿，各模块首个任务开工前需确认到已确认）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）
-- 产品代码：**T01–T06 已完成**（`config.Env`、`config.AppFromEnv`、logging 配置/构造、`daily`/`single` 写入与清理、`Into`/`From`、`i18n.Translator`）
-- 下一步：等待确认后执行 **T07**（`validation.Validator`）；开工前需先将 `docs/validation.md` 状态确认到 `已确认`
+- 产品代码：**T01–T07 已完成**（`config.Env`、`config.AppFromEnv`、logging 配置/构造、`daily`/`single` 写入与清理、`Into`/`From`、`i18n.Translator`、`validation.Validator` 核心）
+- 下一步：等待确认后执行 **T08**（validation 与 gin 集成：`InstallGin`/`Translate`、默认 validator、并发安全）

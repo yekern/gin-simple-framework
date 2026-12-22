@@ -1,6 +1,6 @@
 # validation 设计（表单/结构体校验 + 错误翻译）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/validation/main.go`
 > 包路径：`github.com/yekern/gin-simple-framework/validation`
 > 关联文档：[web.md](web.md)、[i18n.md](i18n.md)、[config.md](config.md)
@@ -264,7 +264,7 @@ validation/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 规则与标签 | `binding` tag 生效；自定义 `json` 字段名用于错误路径（嵌套 `a.b`、数组 `items[0].name`）；无 json tag 回退 Go 字段名；`mobile`/`id_card` 合法与非法值（校验位、出生日期、大小写 x）；`id_card` 非法日期拒绝 | `go test ./validation -run TestRules` |
 | 校验与错误结构 | `Validate` 合法返回 nil；失败返回 `*Errors`，`Fields` 含 Field/Rule/Param/Message；`Errors.Error()` 按 `字段: 说明`、`; ` 连接；多个字段错误顺序稳定；`Struct` 返回原始 `validator.ValidationErrors`；`InvalidValidationError`（nil/非结构体/坏 tag）返回普通 error | `go test ./validation -run TestValidate` |
@@ -274,7 +274,7 @@ validation/
 | Gin 集成 | `InstallGin(v)` 后 gin `ShouldBindJSON` 使用该引擎（自定义规则与 `binding` tag、json 字段名）；`Translate` 使用 active validator 输出翻译消息；`InstallGin(nil)` 报错；不安装时 `Translate` 懒创建默认 validator 可用；`routing.New(cfg)` 自动安装配置的 validator（nil 用默认） | `go test ./validation -run TestGin`、`go test ./routing -run TestValidatorWiring` |
 | Web 错误映射 | `ShouldBindJSON`/`BindAndValid`：校验失败 42200 + 翻译 msg；非法 JSON/空 body/类型错误 40000；控制器返回 BizError 不受影响；`web.Locale(tr)` 按 `Accept-Language` 切换校验消息；不带 Locale 中间件时按默认判定顺序（WithDefaultLocale → Translator default → zh-CN） | `go test ./web -run TestValidation`、`TestLocale` |
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

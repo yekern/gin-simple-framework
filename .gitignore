@@ -1,0 +1,27 @@
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Runtime data (logs, sqlite, cache, local storage)
+storage/
+examples/**/storage/
+*.log
+*.sqlite
+*.sqlite-journal
+*.db
+
+# Build / test artifacts
+/bin/
+*.test
+*.out
+coverage.out
+
+# Go workspace files (local only)
+go.work
+go.work.sum

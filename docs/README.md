@@ -1,0 +1,40 @@
+# 文档索引
+
+> 当前阶段：设计文档 + 实现任务计划（尚未开始写产品代码）
+> 唯一任务状态来源：[`docs/tasks.md`](tasks.md)
+
+## 设计文档
+
+按模块划分，每个模块一份；需求、设计、验收约定和默认值都在同一份文档内，不拆成多份互抄。
+
+| 文档 | 主题 |
+|---|---|
+| [config.md](config.md) | 环境变量 / `.env`、`APP_*`、配置分组、最小化 `.env` |
+| [logging.md](logging.md) | 标准库 slog、文本/JSON、console/文件、daily/single |
+| [i18n.md](i18n.md) | 翻译消息表、回退、Accept-Language、占位符 |
+| [validation.md](validation.md) | go-playground/validator 封装、`binding` tag、错误翻译 |
+| [web.md](web.md) | gin 增强 Context、Wrap、中间件、CORS、HTTP Server |
+| [routing.md](routing.md) | gin 路由增强：Route 链式、命名路由、约束、Resource、Without、Build |
+| [database.md](database.md) | GORM 连接管理器、DSN、日志、迁移、Factory/Faker/Seeder |
+| [schema.md](schema.md) | 自研 Schema 构建器（MySQL/PostgreSQL/SQLite） |
+| [redis.md](redis.md) | go-redis v9 封装、连接管理器、锁、Lua/Script |
+| [cache.md](cache.md) | Memory/Redis/File 缓存驱动与驱动注册表 |
+| [queue.md](queue.md) | Redis/Database 队列、Worker、重试、DLQ、事件回调 |
+| [schedule.md](schedule.md) | cron 定时任务、Call/Job/Exec、分布式锁、同步/异步 |
+| [auth.md](auth.md) | 可选 JWT Guard、Provider、Refresh Token、多 Guards |
+| [filesystem.md](filesystem.md) | 本地/S3 文件系统、多磁盘管理器、驱动注册表 |
+| [console.md](console.md) | 自定义命令行与框架自带命令 |
+| [app.md](app.md) | 单二进制应用骨架、Options/Packages 装配、示例结构 |
+
+## 任务与验收
+
+| 文档 | 用途 |
+|---|---|
+| [tasks.md](tasks.md) | 分片实现任务、依赖、每片验收命令、执行规则与状态 |
+| [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
+
+## 使用约定
+
+- **一个事实只在上述文档中的一处维护**：配置键/默认值在对应模块的 `*.md`；任务顺序与完成状态只在 `tasks.md`。
+- 设计文档当前均为 `草稿` 阶段；开始实现前按 `tasks.md` 逐片确认与执行。
+- 新文档/新模块完成后，先挂到本索引，再在 `tasks.md` 增加稳定 ID 的任务；除 `reviews/<YYYY-MM-DD>-<主题>/` 只读快照外，不新建按日期/批次命名的目录。

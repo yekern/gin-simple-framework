@@ -1,0 +1,180 @@
+# 分片实现任务计划
+
+> 状态：草稿｜日期：2026-12-22
+> 设计依据：[`docs/README.md`](README.md) 列出的 16 份模块设计文档
+> 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
+> 当前阶段：**尚未开始实现产品代码**；任务状态以本文总表为唯一来源
+> 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
+> 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
+
+## 1. 目的与范围
+
+本任务文档把 `docs/` 中的 16 份模块设计拆成可独立开发、可独立测试、可独立审查的行为切片。遵循：
+
+- 一次构建一个小任务，禁止把多个模块/多个行为合成一个无法定位问题的大提交；
+- 每个任务开工前先读本行行为、对应设计文档章节和验收命令；
+- 每个任务完成后必须实际运行验收命令，把输出贴出来再停下；
+- 验收命令统一带 `-count=1 -v`；`-run` 正则必须至少命中一个真实存在的测试（输出出现 `=== RUN`），**0 个匹配测试视为失败**，测试名不存在或不匹配同样视为失败；
+- 外部环境集成用例（MySQL/PostgreSQL/Redis Sentinel/Cluster/S3/MinIO 等）仍需列入验收命令，未设环境变量时按设计文档 `Skip`，并在报告中逐条注明跳过；
+- 设计文档要求的并发用例必须在对应任务验收中运行 `go test -race -count=1`，不得只留到 T52；
+- 依赖列中 `Txx–Tyy` 表示该区间内全部任务；`无` 表示无前置；`T01–T45` 等区间即全部前序任务；
+- 每个示例目录必须在任务验收中出现一次 `go build`（见各任务验收列，通常挂在它依赖的最后一个模块任务，如 T05/T06/T12/T16/T23/T26/T29/T34/T36/T39/T41/T45/T49）；示例统一使用项目 logging 组件，不使用标准库 `log`；示例构建失败回到对应模块任务修复；
+- 发现设计文档与实现不一致时，先修文档并确认，不在实现里静默改契约；
+- 设计文档评审前置：每个模块的首个任务开始前，对应 `docs/<module>.md` 必须处于 `已确认`（含“待确认（默认值）”已确认）；实现完成时改 `已实现`；不得在草稿或未确认默认值上实现；
+- 不顺手重构无关代码、不顺手升级依赖、不夹带未列入本任务的功能；
+- 前一个任务未收口不并行开始下一个任务；需要扩大范围时先在本文件追加/拆分任务；
+- 默认不执行 `git commit` / `git push`，除非用户明确要求；提交时只提交当前任务涉及的文件；
+- 测试默认不依赖外部 MySQL/PostgreSQL/Redis：单元测试使用 SQLite（纯 Go）、miniredis、`httptest`、内存实现或 fake driver；真实服务集成测试用环境变量显式开启，未开启时允许 `Skip` 并在报告中注明“跳过”；
+- 示例与实现同步收敛：模块任务收口时其覆盖的示例必须可编译；T47/T48 只做最终校验，不承担集中修代码。
+
+## 2. 状态与完成定义（DoD）
+
+状态只使用：`待开始` / `进行中` / `已完成` / `阻塞` / `取消`。
+
+一个任务标记 `已完成` 必须同时满足：
+
+1. 本任务行为已经实现，且没有超出该行范围；
+2. 本行验收命令实际运行通过：命令带 `-count=1 -v`，输出中每个声明的测试名至少出现一次 `=== RUN` 且对应测试 PASS；跳过的外部环境用例以 `SKIP` 出现并在报告中逐条列出；**0 个匹配测试、测试名不存在或未实际运行，一律不算通过**（`go test` 退出 0 不代表通过）；
+3. 本任务验收列中的示例构建命令 `go build` 通过（全部示例目录的构建分布在对应任务验收列中，见 T05/T06/T12/T16/T23/T26/T29/T34/T36/T39/T41/T45/T49）；
+4. 对应设计文档已同步（实现中发现需要修订时先改文档并确认）；对应模块设计文档状态与代码一致；
+5. 已把状态改为 `已完成`，并在回复里贴出改动文件、实际执行的命令与关键输出（含 `PASS`/`SKIP` 行）；
+6. 等待用户确认后再进入下一任务。
+
+## 3. 分片总览
+
+```text
+基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
+Web/路由： T09 web.Context/Wrap → T10 web 中间件 → T11 CORS → T12 web.Server
+          → T13 routing.New → T14 Route/Build/URL → T15 约束/Timeout/Without → T16 Resource/Fallback/404/405
+数据库：   T17 database.Manager → T18 gorm 日志/时区 → T19 Schema 建表 → T20 Schema 变更/校验
+          → T21 Migration → T22 Faker/Factory → T23 Seeder
+Redis/Cache：T24 redis.Manager → T25 redis.Client → T26 Lock/Lua → T27 cache 核心/Memory
+          → T28 cache RedisStore → T29 cache FileStore
+Queue：    T30 queue 核心 → T31 Worker 基本执行 → T32 Worker DLQ/租约/事件 → T33 Redis 驱动 → T34 Database 驱动
+定时/认证/文件/命令：T35 schedule 核心 → T36 schedule 执行 → T37 schedule 锁
+          → T38 auth 基础 → T39 auth JWT/Refresh → T40 filesystem 核心/Local → T41 filesystem S3
+          → T42 console 基础 → T43 serve/route:list → T44 db:* → T45 queue:work/schedule:*
+装配/收口：T46 app 核心装配 → T47 核心示例最终校验 → T48 后端示例最终校验 → T49 app 示例编译
+          → T50 app 业务链路测试 → T51 单二进制命令 E2E → T52 全仓回归/文档状态/CHANGELOG
+```
+
+## 4. 任务清单
+
+### 阶段 0：基础包（config / logging / i18n / validation）
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T01 | `config.Env` 读取真实环境变量与 `.env`（真实环境变量优先、后传文件覆盖先传、缺失忽略）、类型化读取、`Require`、`List`、`Group` 前缀视图、错误聚合且不泄露值 | `config/env.go`、`config/env_test.go` | 无 | `go test -count=1 -v ./config -run '^(TestEnvPrecedence\|TestEnvTypes\|TestEnvErrors\|TestEnvFile\|TestGroup)$'` | 待开始 |
+| T02 | `config.AppFromEnv` 读取全局 `APP_NAME/APP_ENV/APP_DEBUG/APP_TIMEZONE/APP_LOCALE/APP_FALLBACK_LOCALE`，默认值、PRC→Asia/Shanghai 归一、非法时区入 `env.Err()` | `config/env.go`（`AppFromEnv` 按 `config.md` 文件布局）、`config/env_test.go` | T01 | `go test -count=1 -v ./config -run '^TestApp$'` | 待开始 |
+| T03 | `logging.ConfigFromEnv` + `logging.New`：字段校验、`slog` 级别/文本/JSON、console/file 开关、至少一个输出、写入失败回退 stderr 不 panic | `logging/config.go`、`logging/logging.go`、`logging/*_test.go` | T01、T02 | `go test -count=1 -v ./logging -run '^(TestConfig\|TestFormat\|TestFallback)$'` | 待开始 |
+| T04 | logging `daily`/`single` 模式：按配置时区跨天切文件、目录自动创建、`LOG_RETENTION_DAYS` 启动/跨天清理、single 不切割不清理、close 幂等、并发写入安全 | `logging/writer.go`、`logging/*_test.go` | T03 | `go test -count=1 -v ./logging -run '^(TestMode\|TestDailyRotate\|TestFileNaming\|TestRetention\|TestTimezone\|TestClose)$'`；`go test -race -count=1 ./logging` | 待开始 |
+| T05 | logging context 传递：`Into/From`、无 logger 回退 `slog.Default()`、不改变全局 logger；同步 `examples/logging` 可编译 | `logging/logging.go`、`logging/*_test.go` | T03 | `go test -count=1 -v ./logging -run '^TestContext$'`；`go build ./examples/logging` | 待开始 |
+| T06 | `i18n.Translator`：Go map 注册/覆盖、默认/回退 locale 校验、Lookup、占位符最长匹配与不递归、`WithLocale/Locale`、`ResolveAcceptLanguage`（q 值/主语言/`*`）；同步 `examples/i18n` 改用项目 logging 组件 | `i18n/i18n.go`、`i18n/locale.go`、`i18n/*_test.go`、`examples/i18n/main.go` | T05 | `go test -count=1 -v ./i18n -run '^(TestNew\|TestMessages\|TestTranslate\|TestContext\|TestAcceptLanguage)$'`；`go test -race -count=1 ./i18n`；`go build ./examples/i18n` | 待开始 |
+| T07 | `validation.Validator`：validator/v10 引擎、`binding` tag、json 字段名、内置 `mobile`/`id_card`、自定义规则、`*Errors`、消息查找与 zh-CN/en 内置消息、`WithTranslator`/`WithDefaultLocale` | `validation/validation.go`、`validation/messages.go`、`validation/rules.go`、`validation/*_test.go` | T06 | `go test -count=1 -v ./validation -run '^(TestRules\|TestValidate\|TestRegister\|TestMessages\|TestI18n)$'` | 待开始 |
+| T08 | validation 与 gin 集成：`InstallGin` 安装 active validator、`Translate` 使用已安装 validator、nil/默认 validator 行为、并发安全 | `validation/validation.go`、`validation/*_test.go` | T07 | `go test -count=1 -v ./validation -run '^TestGin$'` | 待开始 |
+
+### 阶段 1：web / routing
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T09 | `web.Context`、`BizError`、`DataHandlerFunc`、`Wrap`/`WrapWith`/`WrapMiddleware`、统一成功/失败封套、错误分类（40000/40100/42200/40400/40500/41300/50000/50400）、`ShouldBindJSON`/`BindAndValid` 与校验错误翻译、logger/request_id | `web/context.go`、`web/error.go`、`web/handler.go`、对应测试 | T08 | `go test -count=1 -v ./web -run '^(TestWrap\|TestFail\|TestValidation\|TestContext)$'` | 待开始 |
+| T10 | web 内置中间件：`Recovery`、`RequestID`、`AccessLog`、`BodyLimit`、`Timeout`、`Locale`；header/日志/Abort/响应覆盖规则 | `web/middleware.go`、`web/middleware_test.go` | T09、T02 | `go test -count=1 -v ./web -run '^(TestMiddleware\|TestLimitTimeout\|TestLocale)$'` | 待开始 |
+| T11 | CORS：`CORSConfig`/`CORSConfigFromEnv`/`Validate`/`CORS` 薄封装 `github.com/gin-contrib/cors`；关闭时 no-op、预检 204/403、`*`+credentials 校验、AllowWildcard、大小写/空项处理 | `web/cors.go`、`web/cors_test.go` | T01、T09 | `go test -count=1 -v ./web -run '^TestCORS$'` | 待开始 |
+| T12 | `web.Server`：`ConfigFromEnv`/`ServerConfigFromEnv`、`Run`、`Serve(ctx,ln)`、`Build() error` 探测、信号与 ctx 取消、在途请求等待、关机超时；同步 `examples/config` 可编译 | `web/server.go`、`web/config.go`、`web/server_test.go` | T02、T09 | `go test -count=1 -v ./web -run '^TestServer$'`；`go build ./examples/config` | 待开始 |
+| T13 | `routing.New(web.Config)` 创建 Engine：gin 模式、TrustedProxies（空传 nil）、validator 安装、Recovery、WrapWith Debug/Logger；Engine 显式转发/根组作用域骨架 | `routing/engine.go`、`routing/group.go`、对应测试 | T08、T09、T12 | `go test -count=1 -v ./routing -run '^(TestConfigDebug\|TestValidatorWiring\|TestEngineMethods)$'` | 待开始 |
+| T14 | routing 核心注册与构建：GET/POST/.../ANY、Group/Use、Route 链式对象、Name 前缀、`UseNamed`、路由表收集、`Build()` 校验/注册/panic 转 error、`URL()`、`Routes()`/RouteInfo、Build 后 lateErr | `routing/route.go`、`routing/engine.go`（Build/URL/Routes）、`routing/group.go`、对应测试 | T13 | `go test -count=1 -v ./routing -run '^(TestRouteWrap\|TestRouteChain\|TestNamedRoutes\|TestBuild)$'` | 待开始 |
+| T15 | routing 参数约束与作用域配置：`Constraint`/内置规则/`Matches`/`In`、组/路由 `Where`、`Timeout`、`Without` 命名中间件过滤、组/路由中间件顺序与约束检查 | `routing/constraint.go`、routing 测试 | T14、T10 | `go test -count=1 -v ./routing -run '^(TestConstraints\|TestTimeout\|TestWithout)$'` | 待开始 |
+| T16 | routing 资源路由与错误响应：`Resource` 5 个 CRUD 动作/名称/Parameter、`Match`、`Match/Handle`、`UseNamed`、`Fallback`（全局/前缀）、默认 404/405 封套与 `Allow`、Build 冲突校验和启动失败；同步 `examples/validation`、`examples/http`、`examples/routing` 改用项目 logging 组件并可编译 | `routing/resource.go`、`routing/engine.go`（Fallback/404/405）、`routing/group.go`、对应测试、`examples/{http,routing,validation}/**/*.go` | T14、T15 | `go test -count=1 -v ./routing -run '^(TestResource\|TestNotFound\|TestBuild)$'`；`go build ./examples/validation ./examples/http ./examples/routing` | 待开始 |
+
+### 阶段 2：database / schema
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T17 | database 配置与管理器：统一 `DB_*` 字段、多连接继承覆盖、SQLite 纯 Go（`glebarez/sqlite` + `modernc.org/sqlite`）、DSN 内部生成、`Open` 打开并 Ping 全部连接、`DB/Default/Names/DefaultName/Close`、SQLite `:memory:` 强制单连接、DSN/错误信息不泄露密码 | `database/config.go`、`database/open.go`、`database/*_test.go` | T01、T02 | `go test -count=1 -v ./database -run '^(TestConfigSingle\|TestConfigMulti\|TestDSN\|TestManager\|TestManagerFailures\|TestOpenValidation\|TestOpenSQLite)$'`；`CGO_ENABLED=0 go test -count=1 ./database -run '^TestOpenSQLite$'` | 待开始 |
+| T18 | database 日志/时区：gorm 日志适配到传入 slog（component/connection/慢 SQL/errors/NotFound/调试级别/参数值规则）、`APP_DEBUG` 开关、App 时区 `NowFunc` 与每连接会话时区（集成测试可跳过） | `database/logger.go`、`database/open.go`（时区/NowFunc）、对应测试 | T17、T03 | `go test -count=1 -v ./database -run '^(TestLogger\|TestTimezone)$'` | 待开始 |
+| T19 | Schema 构建器建表：Table/Column 类型集合、三方言映射、列修饰、Comment、Create/DropTable/DropTableIfExists/RenameTable/TruncateTable 的 DDL 与错误；只写建表断言（测试中 alter 断言在 T20 追加） | `database/schema.go`、`database/schema_sql.go`、对应测试 | T17 | `go test -count=1 -v ./database -run '^(TestSchemaSQL\|TestSchemaEscaping\|TestSchemaComments\|TestSchemaSQLite\|TestSchemaValidation)$'` | 待开始 |
+| T20 | Schema 变更与校验：Table alter（加/删/改列、改名、加索引、Comment）、SQLite 限制与 `ErrUnsupported`、Create 索引列校验、Exec/DB、Change MySQL/PostgreSQL 方言；追加 T19 对应测试中的 alter 断言 | `database/schema.go`、`database/schema_sql.go`、对应测试 | T19 | `go test -count=1 -v ./database -run '^(TestSchemaSQL\|TestSchemaEscaping\|TestSchemaComments\|TestSchemaSQLite\|TestSchemaValidation\|TestSchemaIntegration)$'`（`TestSchemaIntegration` 未设 `TEST_MYSQL_DSN`/`TEST_POSTGRES_DSN` 时 skip 并注明） | 待开始 |
+| T21 | 迁移：`Migration` 接口 + `Register`、`schema_migrations` 建表、按 ID 排序、`Migrate` 单次 batch、失败即停、`Rollback` 最后一批逆序、`MigrateStatus`；测试隔离 reset helper；示例迁移集成验证 | `database/migrate.go`、`database/migrate_test.go` | T19、T20 | `go test -count=1 -v ./database -run '^(TestMigrationRegistry\|TestMigrate\|TestMigrateStatus\|TestRollback\|TestSchemaMigration)$'` | 待开始 |
+| T22 | Faker + 泛型 `Factory[T]`：方法数据集、`Make/MakeMany/Create/CreateMany`、`State/WithSeed/WithFaker` 不可变语义、seed 可复现、并发安全 | `database/factory.go`、`database/*_test.go` | T17 | `go test -count=1 -v ./database -run '^(TestFaker\|TestFactory)$'` | 待开始 |
+| T23 | Seeder：`Seeder` 接口（Name/Run）、`Seed` 顺序执行、空/nil/重名校验、单 seeder 选择（供 CLI 使用）、错误传播；同步 `examples/database` 可编译 | `database/seed.go`、`database/seed_test.go`、`examples/database/**/*.go` | T17、T03、T21、T22 | `go test -count=1 -v ./database -run '^TestSeed$'`；`go build ./examples/database` | 待开始 |
+
+### 阶段 3：redis / cache
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T24 | redis 配置与连接管理器：单连接/多连接、配置继承、standalone/sentinel/cluster 校验、连接名规则、`Open` 全 Ping、`Client/Default/Names/DefaultName/Close`、Hook 日志（错误/慢/调试，不泄密） | `redis/config.go`、`redis/manager.go`、`redis/hook.go`、对应测试 | T01、T02、T03 | `go test -count=1 -v ./redis -run '^(TestConfigSingle\|TestConfigMulti\|TestConfigValidation\|TestManager\|TestModes\|TestHook)$'` | 待开始 |
+| T25 | redis 客户端封装：Strings/Hash/Set/ZSet/List 常用命令、prefix 归一、`ErrNotFound` 与 TTL 例外、Scan 迭代器、包级 `GetJSON/SetJSON` | `redis/client.go`、对应测试 | T24 | `go test -count=1 -v ./redis -run '^(TestPrefix\|TestStrings\|TestCollections\|TestScan\|TestJSON)$'` | 待开始 |
+| T26 | redis 原子能力：`Lock`（SET NX PX、Lua Extend/Release token 校验）、`Eval`、`Script`（EVALSHA fallback、key 自动前缀、nil/空脚本错误）；同步 `examples/redis` 可编译 | `redis/lock.go`、对应测试、`examples/redis/main.go` | T25 | `go test -count=1 -v ./redis -run '^(TestLock\|TestEval\|TestScript)$'`；`go test -race -count=1 ./redis`；`go build ./examples/redis` | 待开始 |
+| T27 | cache 核心：Config/Open/RegisterDriver 注册表、`Cache`/`New`、前缀规整、Store 接口、泛型 `Get/Put/Pull/Remember`、Forever 别名、singleflight、MemoryStore、错误传播/日志 | `cache/config.go`、`cache/cache.go`、`cache/memory.go`、对应测试 | T01、T02、T03 | `go test -count=1 -v ./cache -run '^(TestConfig\|TestDriverRegistry\|TestPrefix\|TestGeneric\|TestRemember\|TestMemory\|TestAtomic\|TestLog)$'` | 待开始 |
+| T28 | cache RedisStore：复用 redis.Manager client，Get/Put/Delete/Pull/Increment/ClearPrefix、Lua 原子、Scan 清理、cluster 不跨槽批量 DEL、错误映射；追加 TestAtomic 的 Redis 断言 | `cache/redis.go`、`cache/redis_test.go` | T27、T24、T25、T26 | `go test -count=1 -v ./cache -run '^(TestRedis\|TestRedisClusterClearPrefix\|TestAtomic)$'`（`TestRedisClusterClearPrefix` 需集群集成环境，未设环境变量时 skip 并注明） | 待开始 |
+| T29 | cache FileStore：目录创建、SHA-256 文件名、临时文件+rename 原子写、文件锁串行写、TTL 惰性过期、ClearPrefix 安全清理、上下文取消锁等待；同步 `examples/cache` 可编译；追加 TestAtomic 的 File 断言 | `cache/file.go`、`cache/file_test.go`、`examples/cache/main.go` | T27、T28 | `go test -count=1 -v ./cache -run '^(TestFile\|TestAtomic)$'`；`go test -race -count=1 ./cache`；`go build ./examples/cache` | 待开始 |
+
+### 阶段 4：queue
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T30 | queue 核心：ConfigFromEnv/Open、作业注册校验、`Envelope`、Queue 生成 32hex ID、`Dispatch/Bulk`、`OnQueue/Delay`、`On*` 事件注册、驱动注册表、fake driver 测试 | `queue/config.go`、`queue/queue.go`、`queue/driver.go`、`queue/registry.go`、对应测试 | T01、T03 | `go test -count=1 -v ./queue -run '^(TestConfig\|TestOpen\|TestDriverRegistry\|TestJobs\|TestDispatch\|TestEvents)$'` | 待开始 |
+| T31 | queue Worker 基本执行：Reserve/Work/Run、单任务 Timeout、panic recover、Attempts、Options 优先级、Outcome 类型、settle 使用 WithoutCancel 30s、失败 Release/Backoff、worker ctx logger | `queue/worker.go`、`queue/*_test.go`（fake driver） | T30、T03、T05 | `go test -count=1 -v ./queue -run '^(TestWorker\|TestWorkerOptions\|TestWorkerRun\|TestWorkerCancellation\|TestLogging)$'` | 待开始 |
+| T32 | queue Worker 完整语义：DLQ 强制规则、死信写入/不删原任务、`RetryDeadLetters` 新 ID 重放、Delete/Release false 的 lease_lost、心跳续租、OnSuccess/OnFailure/OnRetry/OnDeadLetter 回调与 panic recover、DLQ/Package 校验 | `queue/worker.go`、`queue/queue.go`、对应测试 | T31、T05 | `go test -count=1 -v ./queue -run '^(TestDeadLetter\|TestHeartbeat\|TestEvents)$'` | 待开始 |
+| T33 | queue Redis 驱动：Lua Push/Reserve/Renew/Delete/Release/Clear、delayed/available/reserved/payloads/attempts keys、BulkPusher/Sizer、miniredis 测试、ID 由 Queue 提供；追加 TestDriverLease 的 Redis 断言 | `queue/redis.go`、`queue/redis_test.go` | T30、T24、T25、T26 | `go test -count=1 -v ./queue -run '^(TestRedisDriver\|TestDriverLease)$'` | 待开始 |
+| T34 | queue Database 驱动：`queue_jobs` 表、CreateTable/DropTable（适配 database.Schema）、条件 UPDATE 原子 Reserve/Renew/Delete/Release、Bulk、Sizes、SQLite 测试；追加 TestDriverLease 的 database 断言；同步 `examples/queue` 可编译 | `queue/database.go`、`queue/schema.go`、`queue/database_test.go`、`examples/queue/**/*.go` | T30–T33、T17、T19 | `go test -count=1 -v ./queue -run '^(TestDatabaseDriver\|TestDriverLease)$'`；`go test -race -count=1 ./queue`；`go build ./examples/queue` | 待开始 |
+
+### 阶段 5：schedule / auth / filesystem / console
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T35 | schedule 核心：ConfigFromEnv/New/Check、5 段 cron 解析与表达式、快捷频率/时间窗口/环境/条件、任务最终名合法唯一校验（Exec 路径需显式 Name） | `schedule/config.go`、`schedule/schedule.go`、`schedule/task.go`、`schedule/cron.go`、对应测试 | T01、T02 | `go test -count=1 -v ./schedule -run '^(TestConfig\|TestCron\|TestFrequencies\|TestConstraints\|TestCheck)$'` | 待开始 |
+| T36 | schedule 执行：Call/Job/Exec、Task Timeout、异步/同步屏障、Run/RunAt 并发等待、钩子顺序/panic/错误汇总、Exec WorkDir/4KiB 截断/取消；同步 `examples/schedule` 可编译 | `schedule/run.go`、`schedule/task.go`、对应测试、`examples/schedule/main.go` | T35、T03、T05 | `go test -count=1 -v ./schedule -run '^(TestRun\|TestRunMode\|TestJobTask\|TestExec\|TestHooks\|TestTimeoutPanic\|TestTimezone)$'`；`go build ./examples/schedule` | 待开始 |
+| T37 | schedule 分布式锁：`Locker` 接口、Redis Locker（token Lua Extend/Release）、分钟抢占 key 使用 RunAt now UTC、`WithoutOverlapping`/续租/释放/fail-closed 钩子语义 | `schedule/lock.go`、对应测试 | T36、T26 | `go test -count=1 -v ./schedule -run '^(TestMinuteClaim\|TestWithoutOverlapping\|TestRedisLocker)$'`；`go test -race -count=1 ./schedule` | 待开始 |
+| T38 | auth 基础：`Authenticatable`/`HasPassword`、`Provider`/`LoginProvider`/`GORMProvider`（Validate/Find/FindByLogin）、密码 Helper、RefreshStore（Memory/Redis、Consume 原子）、JWTConfigFromEnv/默认值 | `auth/*.go`（按 `auth.md` 文件布局：`provider.go`/`password.go`/`refresh.go`/`jwt.go`/`context.go`/`errors.go`）、`auth/*_test.go` | T01、T02、T17、T24、T25 | `go test -count=1 -v ./auth -run '^(TestConfig\|TestValidate\|TestRefreshStore\|TestProvider\|TestPassword)$'` | 待开始 |
+| T39 | auth JWT：`JWT[U]` Issue/Parse/Authenticate/Middleware、IssuePair/Refresh/Revoke、多 Guards claim 隔离、RefreshStore 一次性消费与错误包装；同步 `examples/auth` 手动注入接线并改用项目 logging 组件 | `auth/jwt.go`、`auth/refresh.go`、`auth/context.go`、`examples/auth/main.go`、`examples/auth/models.go`、对应测试 | T38、T09、T14 | `go test -count=1 -v ./auth -run '^(TestJWT\|TestMultiGuard\|TestRefresh\|TestRevoke\|TestMiddleware)$'`；`go test -race -count=1 ./auth`；`go build ./examples/auth` | 待开始 |
+| T40 | filesystem 核心：Config/Manager、磁盘继承/覆盖、Driver 注册表、Disk 前缀/路径校验/Exists/Size、local 驱动操作与原子写、Files/AllFiles/Directories、错误/日志/Close | `filesystem/config.go`、`filesystem/filesystem.go`、`filesystem/local.go`、对应测试 | T01、T03 | `go test -count=1 -v ./filesystem -run '^(TestConfig\|TestDriverRegistry\|TestOpenCleanup\|TestPaths\|TestLocal\|TestLocalDirectory\|TestLogging\|TestClose)$'` | 待开始 |
+| T41 | filesystem S3 驱动：AWS SDK v2 Put/Get/Stream/Stat/Delete/Copy/Move/DeleteDirectory、URL/TemporaryURL、Prefix 不重复、PathStyle/Endpoint/自定义 URL；httptest 离线测试 + 可选 MinIO 集成 skip；同步 `examples/filesystem` 可编译 | `filesystem/s3.go`、`filesystem/s3_test.go` | T40 | `go test -count=1 -v ./filesystem -run '^(TestS3Unit\|TestS3Integration)$'`（`TestS3Integration` 未设 `TEST_S3_*` 时 skip 并注明）；`go build ./examples/filesystem` | 待开始 |
+| T42 | console 基础：`Command`/`Flagged`/`Context`、`Application` 注册校验、`help/list/--version`、flag 解析、退出码映射、输出/`Table` 左对齐、日志 ctx `component/command`、signal ctx 行为 | `console/console.go`、`console/context.go`、`console/errors.go`、对应测试 | T05 | `go test -count=1 -v ./console -run '^(TestRegister\|TestHelp\|TestFlags\|TestRun\|TestContext\|TestCommandExample)$'` | 待开始 |
+| T43 | `console/commands` 基础命令：`HTTPServe(srv)` 与 `RouteList(r)`（Build 失败返回 error、过滤、表格字段/空值、HTTP 优雅停机） | `console/commands/serve.go`、`console/commands/route.go`、对应测试 | T42、T12、T14 | `go test -count=1 -v ./console/commands -run '^(TestServe\|TestRouteList\|TestTable)$'` | 待开始 |
+| T44 | `console/commands` DB 命令：`DBMigrate/DBRollback/DBMigrateStatus/DBSeed`，固定输出格式、status 表字段、单 seeder 选择、错误传播 | `console/commands/db.go`、`console/commands/db_test.go` | T42、T21、T23 | `go test -count=1 -v ./console/commands -run '^TestDB$'` | 待开始 |
+| T45 | `console/commands` queue/schedule 命令：`QueueWork` flags/once 输出/WorkerOptions、`ScheduleRun`/`ScheduleWork` 循环与取消；同步 `examples/console` 可编译 | `console/commands/queue.go`、`console/commands/schedule.go`、对应测试、`examples/console/**/*.go` | T42、T32、T34、T36、T37 | `go test -count=1 -v ./console/commands -run '^(TestQueue\|TestSchedule)$'`；`go build ./examples/console` | 待开始 |
+
+### 阶段 6：应用装配、示例校验与最终验收
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T46 | `examples/app/internal/application` 核心装配：`Options`、`Package`/`CommandPackage`、`New` 校验/Configure/Init/OnClose、`Run`、日志/全局 logger、核心里程碑、依赖校验（Seeders/Jobs/QueueEvents）；`Packages` 为空时不读外部配置（简单 API 由 T50 的 `TestSimpleAPIHelp` 验收） | `examples/app/internal/application/app.go`、`packages.go`、对应测试 | T01–T45 | `go test -count=1 -v ./examples/app/internal/application -run '^(TestOptionsWiring\|TestOptionsRequiresPackage\|TestPackages\|TestClose\|TestConfigErrors)$'` | 待开始 |
+| T47 | 核心示例最终编译校验：只校验、不修改示例代码；确认 config/logging/i18n/validation/http/routing 示例全部可编译且不再使用标准库 `log`（`examples/http`、`examples/i18n`、`examples/routing`、`examples/validation` 已改项目 logging 组件）；失败回到对应模块任务修复并更新其验收 | `examples/{config,logging,i18n,validation,http,routing}/**/*.go` | T01–T16 | `go build ./examples/config ./examples/logging ./examples/i18n ./examples/validation ./examples/http ./examples/routing` | 待开始 |
+| T48 | 后端示例最终编译校验：只校验、不修改示例代码；确认 database/redis/cache/queue/schedule/auth/filesystem/console 示例全部可编译且统一使用项目 logging 组件；失败回到对应模块任务修复并更新其验收 | `examples/{database,redis,cache,queue,schedule,auth,filesystem,console}/**/*.go` | T01–T45 | `go build ./examples/database ./examples/redis ./examples/cache ./examples/queue ./examples/schedule ./examples/auth ./examples/filesystem ./examples/console` | 待开始 |
+| T49 | app 示例编译收敛：确保 `examples/app` 下的 application/routes/handler/model/seeders/migrations/commands/jobs/lang 全部与框架实现 API 一致并可编译 | `examples/app/**/*.go` | T46、T47、T48 | `go build ./examples/app/...` | 待开始 |
+| T50 | app 业务链路测试：路由注册、手动 JWT guard 注入、`/auth/login` 登录→`/me`、用户创建/查询 cache、SQLite 迁移/Seeder、Queue 回调、最小环境变量与简单 API；必要时修正本示例代码 | `examples/app/**/*_test.go`、`examples/app/internal/routes/routes_test.go`（必要时修正示例代码） | T49 | `go test -count=1 -v ./examples/app -run '^(TestHTTPFlow\|TestDBCommands\|TestSimpleAPIHelp\|TestMinimalConfig)$'`；`go test -count=1 -v ./examples/app/internal/routes -run '^TestAuthOptional$'` | 待开始 |
+| T51 | 单二进制命令 E2E：`serve`、`route:list`、`db:migrate`、`db:seed`、`db:migrate:status`、`queue:work --once`、`schedule:run`、`user:count`、`--help/list`、默认命令、退出码、优雅停机与资源清理 | `examples/app/**/*_test.go`（必要时补测试 helper） | T50 | `go test -count=1 -v ./examples/app -run '^(TestSingleBinaryRoles\|TestDefaultCommands\|TestScheduleCommands\|TestShutdown)$'` | 待开始 |
+| T52 | 全仓回归与收尾：运行 §6 全部最终验收命令；回填各设计文档实际变更并把 16 份设计文档状态改为 `已实现`；更新 `docs/tasks.md` 全部状态与文档头为 `已实现`；按 `config.md` 验收表核对示例 `.env.example` 最小化与各组件 `TestConfigDefaults`；更新 `CHANGELOG.md`（不存在则创建，含版本变更/升级须知）；输出最终验收报告 | `docs/**`、`CHANGELOG.md` | T51 | 见 §6（全量测试/race/CGO/构建/vet/gofmt/CHANGELOG/文档状态/链接检查） | 待开始 |
+
+## 5. 任务执行时的审查点
+
+每个任务完成后回复必须包含：
+
+1. 本任务 ID 与行为（对应本文件行）；
+2. 开工前对应设计文档状态已确认（每个模块首个任务），以及改动文件列表（不夹带无关文件）；
+3. 实际执行的验收命令和关键输出（失败也照样贴）：必须包含 `-v` 输出中的 `=== RUN`、`PASS`/`SKIP` 行；0 个匹配测试或未实际运行即失败；
+4. 与设计文档不一致的地方以及是否已修文档（设计文档修订先确认再改）；
+5. 本任务未覆盖/跳过的用例及原因（例如外部 MySQL/PostgreSQL/Redis 集成测试需要环境变量）；
+6. 下一任务建议；**等待用户说继续后才开始下一任务**。
+
+## 6. T52 最终验收命令
+
+```bash
+go test -count=1 ./...
+go test -race -count=1 ./logging ./i18n ./redis ./cache ./queue ./schedule ./auth
+CGO_ENABLED=0 go test -count=1 ./database ./queue ./auth
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...
+go vet ./...
+test -z "$(gofmt -l .)"
+test -s CHANGELOG.md
+! grep -l '^> 状态：草稿' docs/*.md
+python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in fs if f.endswith('.md') for p in [os.path.join(r,f)] for t in re.findall(r'\]\(([^)#]+)', open(p).read()) if not t.startswith(('http','mailto:')) and not os.path.exists(os.path.normpath(os.path.join(r,t)))]; print(bad); sys.exit(1 if bad else 0)"
+```
+
+## 7. 当前进度
+
+- 设计文档：16 份模块文档已存在（当前均为草稿；各模块首个任务开工前需确认到已确认）
+- 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）
+- 产品代码：**未开始**
+- 下一步：确认设计文档与任务表后，执行 **T01**（`config.Env`）

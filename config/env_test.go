@@ -1,0 +1,632 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func unsetEnv(t *testing.T, keys ...string) {
+	t.Helper()
+	for _, key := range keys {
+		key := key
+		old, existed := os.LookupEnv(key)
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatalf("unsetenv %s: %v", key, err)
+		}
+		t.Cleanup(func() {
+			if existed {
+				_ = os.Setenv(key, old)
+			} else {
+				_ = os.Unsetenv(key)
+			}
+		})
+	}
+}
+
+func writeTestFile(t *testing.T, dir, name, content string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+	return path
+}
+
+func missingEnv(t *testing.T) *Env {
+	t.Helper()
+	return NewEnv(filepath.Join(t.TempDir(), "missing.env"))
+}
+
+func TestEnvPrecedence(t *testing.T) {
+	const (
+		kReal  = "GOFRAMEWORK_T01_PREC_REAL"
+		kOrder = "GOFRAMEWORK_T01_PREC_ORDER"
+		kBase  = "GOFRAMEWORK_T01_PREC_BASE"
+		kMiss  = "GOFRAMEWORK_T01_PREC_MISSING"
+	)
+	unsetEnv(t, kReal, kOrder, kBase, kMiss)
+	t.Setenv(kReal, "from-real")
+
+	dir := t.TempDir()
+	first := writeTestFile(t, dir, "first.env",
+		kReal+"=from-first-file\n"+
+			kOrder+"=first\n"+
+			kBase+"=base\n")
+	second := writeTestFile(t, dir, "second.env", kOrder+"=second\n")
+	missing := filepath.Join(dir, "absent.env")
+
+	env := NewEnv(missing, first, second)
+	if got := env.String(kReal, ""); got != "from-real" {
+		t.Fatalf("real env should win, got %q", got)
+	}
+	if got := env.String(kOrder, ""); got != "second" {
+		t.Fatalf("later file should override earlier, got %q", got)
+	}
+	if got := env.String(kBase, ""); got != "base" {
+		t.Fatalf("earlier file value should remain, got %q", got)
+	}
+	if got := env.String(kMiss, "fallback"); got != "fallback" {
+		t.Fatalf("missing key should use fallback, got %q", got)
+	}
+	if err := env.Err(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Values are snapshotted when NewEnv is called.
+	t.Setenv(kBase, "changed-after")
+	if got := env.String(kBase, ""); got != "base" {
+		t.Fatalf("env changed after NewEnv, got %q", got)
+	}
+
+	t.Run("missing file ignored", func(t *testing.T) {
+		env := NewEnv(filepath.Join(t.TempDir(), "nope.env"))
+		if err := env.Err(); err != nil {
+			t.Fatalf("missing file should be ignored: %v", err)
+		}
+		if got := env.String("GOFRAMEWORK_T01_PREC_UNSET", "fallback"); got != "fallback" {
+			t.Fatalf("got %q", got)
+		}
+	})
+
+	t.Run("default .env", func(t *testing.T) {
+		const key = "GOFRAMEWORK_T01_PREC_DEFAULT_FILE"
+		unsetEnv(t, key)
+		t.Chdir(t.TempDir())
+		writeTestFile(t, ".", ".env", key+"=from-default-file\n")
+		env := NewEnv()
+		if got := env.String(key, ""); got != "from-default-file" {
+			t.Fatalf("got %q", got)
+		}
+		if err := env.Err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("default .env missing", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		env := NewEnv()
+		if err := env.Err(); err != nil {
+			t.Fatalf("missing default .env should be ignored: %v", err)
+		}
+	})
+}
+
+func TestEnvTypes(t *testing.T) {
+	t.Run("string", func(t *testing.T) {
+		const key = "GOFRAMEWORK_T01_TYPE_STRING"
+		unsetEnv(t, key)
+		env := missingEnv(t)
+		if got := env.String(key, "fallback"); got != "fallback" {
+			t.Fatalf("missing key: got %q", got)
+		}
+		if err := env.Err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		t.Setenv(key, "value")
+		env = missingEnv(t)
+		if got := env.String(key, "fallback"); got != "value" {
+			t.Fatalf("set key: got %q", got)
+		}
+
+		t.Setenv(key, "")
+		env = missingEnv(t)
+		if got := env.String(key, "fallback"); got != "" {
+			t.Fatalf("empty key should be treated as set: got %q", got)
+		}
+		if err := env.Err(); err != nil {
+			t.Fatalf("String should not record errors: %v", err)
+		}
+	})
+
+	t.Run("bool", func(t *testing.T) {
+		const key = "GOFRAMEWORK_T01_TYPE_BOOL"
+		unsetEnv(t, key)
+		env := missingEnv(t)
+		if got := env.Bool(key, true); got != true {
+			t.Fatalf("missing key: got %v", got)
+		}
+		if err := env.Err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		t.Setenv(key, "true")
+		env = missingEnv(t)
+		if got := env.Bool(key, false); got != true {
+			t.Fatalf("true: got %v", got)
+		}
+
+		t.Setenv(key, "0")
+		env = missingEnv(t)
+		if got := env.Bool(key, true); got != false {
+			t.Fatalf("0: got %v", got)
+		}
+
+		t.Setenv(key, "not-a-bool")
+		env = missingEnv(t)
+		if got := env.Bool(key, false); got != false {
+			t.Fatalf("invalid should return fallback, got %v", got)
+		}
+		if err := env.Err(); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("expected error mentioning %s, got %v", key, err)
+		}
+
+		t.Setenv(key, "")
+		env = missingEnv(t)
+		if got := env.Bool(key, true); got != true {
+			t.Fatalf("empty should return fallback, got %v", got)
+		}
+		if err := env.Err(); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("empty should record error, got %v", err)
+		}
+	})
+
+	t.Run("int and int64 and float64", func(t *testing.T) {
+		const (
+			kInt    = "GOFRAMEWORK_T01_TYPE_INT"
+			kInt64  = "GOFRAMEWORK_T01_TYPE_INT64"
+			kFloat  = "GOFRAMEWORK_T01_TYPE_FLOAT"
+			kBadInt = "GOFRAMEWORK_T01_TYPE_BAD_INT"
+			kBadI64 = "GOFRAMEWORK_T01_TYPE_BAD_INT64"
+			kBadFlt = "GOFRAMEWORK_T01_TYPE_BAD_FLOAT"
+		)
+		unsetEnv(t, kInt, kInt64, kFloat, kBadInt, kBadI64, kBadFlt)
+		t.Setenv(kInt, "42")
+		t.Setenv(kInt64, "9223372036854775807")
+		t.Setenv(kFloat, "3.25")
+		t.Setenv(kBadInt, "4x")
+		t.Setenv(kBadI64, "4x")
+		t.Setenv(kBadFlt, "3.2.5")
+
+		env := missingEnv(t)
+		if got := env.Int(kInt, 7); got != 42 {
+			t.Fatalf("Int: got %d", got)
+		}
+		if got := env.Int64(kInt64, 0); got != 9223372036854775807 {
+			t.Fatalf("Int64: got %d", got)
+		}
+		if got := env.Float64(kFloat, 0); got != 3.25 {
+			t.Fatalf("Float64: got %v", got)
+		}
+		if got := env.Int(kBadInt, 7); got != 7 {
+			t.Fatalf("invalid Int should return fallback, got %d", got)
+		}
+		if got := env.Int64(kBadI64, 8); got != 8 {
+			t.Fatalf("invalid Int64 should return fallback, got %d", got)
+		}
+		if got := env.Float64(kBadFlt, 1.5); got != 1.5 {
+			t.Fatalf("invalid Float64 should return fallback, got %v", got)
+		}
+		err := env.Err()
+		if err == nil {
+			t.Fatal("expected errors")
+		}
+		for _, key := range []string{kBadInt, kBadI64, kBadFlt} {
+			if !strings.Contains(err.Error(), key) {
+				t.Fatalf("error missing %s: %v", key, err)
+			}
+		}
+		for _, value := range []string{"4x", "3.2.5"} {
+			if strings.Contains(err.Error(), value) {
+				t.Fatalf("error leaked value %q: %v", value, err)
+			}
+		}
+
+		t.Setenv(kInt, "")
+		empty := missingEnv(t)
+		if got := empty.Int(kInt, 9); got != 9 {
+			t.Fatalf("empty Int should return fallback, got %d", got)
+		}
+		if err := empty.Err(); err == nil || !strings.Contains(err.Error(), kInt) {
+			t.Fatalf("empty int should record error, got %v", err)
+		}
+
+		missing := missingEnv(t)
+		if got := missing.Int("GOFRAMEWORK_T01_TYPE_ABSENT", 12); got != 12 {
+			t.Fatalf("missing Int: got %d", got)
+		}
+		if got := missing.Int64("GOFRAMEWORK_T01_TYPE_ABSENT", 13); got != 13 {
+			t.Fatalf("missing Int64: got %d", got)
+		}
+		if got := missing.Float64("GOFRAMEWORK_T01_TYPE_ABSENT", 2.5); got != 2.5 {
+			t.Fatalf("missing Float64: got %v", got)
+		}
+		if err := missing.Err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("duration", func(t *testing.T) {
+		const (
+			kDur   = "GOFRAMEWORK_T01_TYPE_DURATION"
+			kBad   = "GOFRAMEWORK_T01_TYPE_BAD_DURATION"
+			kEmpty = "GOFRAMEWORK_T01_TYPE_EMPTY_DURATION"
+			kMiss  = "GOFRAMEWORK_T01_TYPE_MISSING_DURATION"
+		)
+		unsetEnv(t, kDur, kBad, kEmpty, kMiss)
+		t.Setenv(kDur, "2m30s")
+		t.Setenv(kBad, "10")
+		t.Setenv(kEmpty, "")
+
+		env := missingEnv(t)
+		if got := env.Duration(kDur, 0); got != 150*time.Second {
+			t.Fatalf("Duration: got %v", got)
+		}
+		if got := env.Duration(kBad, time.Second); got != time.Second {
+			t.Fatalf("invalid Duration should return fallback, got %v", got)
+		}
+		if got := env.Duration(kEmpty, 2*time.Second); got != 2*time.Second {
+			t.Fatalf("empty Duration should return fallback, got %v", got)
+		}
+		if got := env.Duration(kMiss, 3*time.Second); got != 3*time.Second {
+			t.Fatalf("missing Duration: got %v", got)
+		}
+		err := env.Err()
+		if err == nil {
+			t.Fatal("expected errors")
+		}
+		for _, key := range []string{kBad, kEmpty} {
+			if !strings.Contains(err.Error(), key) {
+				t.Fatalf("error missing %s: %v", key, err)
+			}
+		}
+	})
+
+	t.Run("list", func(t *testing.T) {
+		const key = "GOFRAMEWORK_T01_TYPE_LIST"
+		unsetEnv(t, key)
+		env := missingEnv(t)
+		if got := env.List(key); len(got) != 0 {
+			t.Fatalf("missing list should be empty, got %#v", got)
+		}
+
+		t.Setenv(key, " a, b ,, c , ")
+		env = missingEnv(t)
+		got := env.List(key)
+		want := []string{"a", "b", "c"}
+		if len(got) != len(want) {
+			t.Fatalf("got %#v, want %#v", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("got %#v, want %#v", got, want)
+			}
+		}
+
+		t.Setenv(key, "")
+		env = missingEnv(t)
+		if got := env.List(key); len(got) != 0 {
+			t.Fatalf("empty list should be empty, got %#v", got)
+		}
+		if err := env.Err(); err != nil {
+			t.Fatalf("List should not record errors: %v", err)
+		}
+	})
+
+	t.Run("require", func(t *testing.T) {
+		const key = "GOFRAMEWORK_T01_TYPE_REQUIRE"
+		unsetEnv(t, key)
+		env := missingEnv(t)
+		if got := env.Require(key); got != "" {
+			t.Fatalf("missing Require should return empty, got %q", got)
+		}
+		if err := env.Err(); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("missing Require should record error, got %v", err)
+		}
+
+		t.Setenv(key, "")
+		env = missingEnv(t)
+		if got := env.Require(key); got != "" {
+			t.Fatalf("empty Require should return empty, got %q", got)
+		}
+		if err := env.Err(); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("empty Require should record error, got %v", err)
+		}
+
+		t.Setenv(key, "required-value")
+		env = missingEnv(t)
+		if got := env.Require(key); got != "required-value" {
+			t.Fatalf("Require: got %q", got)
+		}
+		if err := env.Err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+}
+
+func TestEnvErrors(t *testing.T) {
+	const (
+		kInt      = "GOFRAMEWORK_T01_ERR_INT"
+		kBool     = "GOFRAMEWORK_T01_ERR_BOOL"
+		kDuration = "GOFRAMEWORK_T01_ERR_DURATION"
+		kFloat    = "GOFRAMEWORK_T01_ERR_FLOAT"
+		kRequire  = "GOFRAMEWORK_T01_ERR_REQUIRE"
+	)
+	unsetEnv(t, kInt, kBool, kDuration, kFloat, kRequire)
+	t.Setenv(kInt, "int-secret-token")
+	t.Setenv(kBool, "bool-secret-token")
+	t.Setenv(kDuration, "duration-secret-token")
+	t.Setenv(kFloat, "float-secret-token")
+
+	env := missingEnv(t)
+	if got := env.Int(kInt, 1); got != 1 {
+		t.Fatalf("invalid int fallback: got %d", got)
+	}
+	if got := env.Bool(kBool, false); got != false {
+		t.Fatalf("invalid bool fallback: got %v", got)
+	}
+	if got := env.Duration(kDuration, time.Second); got != time.Second {
+		t.Fatalf("invalid duration fallback: got %v", got)
+	}
+	if got := env.Float64(kFloat, 2.5); got != 2.5 {
+		t.Fatalf("invalid float fallback: got %v", got)
+	}
+	if got := env.Require(kRequire); got != "" {
+		t.Fatalf("missing require: got %q", got)
+	}
+
+	err := env.Err()
+	if err == nil {
+		t.Fatal("expected aggregated error")
+	}
+	msg := err.Error()
+	for _, key := range []string{kInt, kBool, kDuration, kFloat, kRequire} {
+		if !strings.Contains(msg, key) {
+			t.Fatalf("aggregated error missing %s: %s", key, msg)
+		}
+	}
+	for _, secret := range []string{"int-secret-token", "bool-secret-token", "duration-secret-token", "float-secret-token"} {
+		if strings.Contains(msg, secret) {
+			t.Fatalf("error leaked value %q: %s", secret, msg)
+		}
+	}
+
+	// Repeated checks must not accumulate duplicate problems.
+	_ = env.Int(kInt, 1)
+	_ = env.Bool(kBool, false)
+	_ = env.Duration(kDuration, time.Second)
+	_ = env.Float64(kFloat, 2.5)
+	_ = env.Require(kRequire)
+	again := env.Err()
+	if again == nil {
+		t.Fatal("expected aggregated error")
+	}
+	if again.Error() != msg {
+		t.Fatalf("repeated checks changed error:\nbefore: %s\nafter:  %s", msg, again.Error())
+	}
+	if count := strings.Count(again.Error(), kInt); count != 1 {
+		t.Fatalf("duplicate error for %s: count=%d msg=%s", kInt, count, again.Error())
+	}
+
+	// Underlying parse errors stay reachable through errors.Is/As while the
+	// printed message still omits values.
+	if !errors.Is(err, strconv.ErrSyntax) {
+		t.Fatal("errors.Is(err, strconv.ErrSyntax) = false")
+	}
+	var numErr *strconv.NumError
+	if !errors.As(err, &numErr) {
+		t.Fatal("errors.As(err, *strconv.NumError) = false")
+	}
+
+	if clean := missingEnv(t); clean.Err() != nil {
+		t.Fatalf("fresh env should have no errors: %v", clean.Err())
+	}
+}
+
+func TestEnvFile(t *testing.T) {
+	t.Run("parses syntax", func(t *testing.T) {
+		const prefix = "GOFRAMEWORK_T01_FILE_"
+		keys := []string{
+			prefix + "EXPORTED",
+			prefix + "SINGLE",
+			prefix + "DOUBLE",
+			prefix + "ESCAPED",
+			prefix + "INLINE",
+			prefix + "TAGS",
+			prefix + "CRLF",
+		}
+		unsetEnv(t, keys...)
+
+		content := "# leading comment\n" +
+			"\n" +
+			"export " + prefix + "EXPORTED=exported-value\n" +
+			prefix + "SINGLE='single value'\n" +
+			prefix + "DOUBLE=\"line\\nbreak\"\n" +
+			prefix + "ESCAPED=\"say \\\"hi\\\" now\"\n" +
+			prefix + "INLINE=inline-value # trailing comment\n" +
+			prefix + "TAGS=web, api, ,extra\n" +
+			prefix + "CRLF=crlf\r\n"
+		path := writeTestFile(t, t.TempDir(), "test.env", content)
+
+		env := NewEnv(path)
+		if err := env.Err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		checks := map[string]string{
+			prefix + "EXPORTED": "exported-value",
+			prefix + "SINGLE":   "single value",
+			prefix + "DOUBLE":   "line\nbreak",
+			prefix + "ESCAPED":  `say "hi" now`,
+			prefix + "INLINE":   "inline-value",
+			prefix + "CRLF":     "crlf",
+		}
+		for key, want := range checks {
+			if got := env.String(key, ""); got != want {
+				t.Fatalf("%s: got %q, want %q", key, got, want)
+			}
+		}
+		tags := env.List(prefix + "TAGS")
+		wantTags := []string{"web", "api", "extra"}
+		if len(tags) != len(wantTags) {
+			t.Fatalf("TAGS: got %#v, want %#v", tags, wantTags)
+		}
+		for i := range wantTags {
+			if tags[i] != wantTags[i] {
+				t.Fatalf("TAGS: got %#v, want %#v", tags, wantTags)
+			}
+		}
+	})
+
+	t.Run("syntax error reports file and line", func(t *testing.T) {
+		const keptKey = "GOFRAMEWORK_T01_FILE_KEPT"
+		unsetEnv(t, keptKey)
+
+		dir := t.TempDir()
+		good := writeTestFile(t, dir, "good.env", keptKey+"=kept\n")
+		bad := writeTestFile(t, dir, "bad.env", "\n\nBAD$KEY=super-secret-file-value\n")
+
+		env := NewEnv(good, bad)
+		if got := env.String(keptKey, ""); got != "kept" {
+			t.Fatalf("valid file should still load: got %q", got)
+		}
+		err := env.Err()
+		if err == nil {
+			t.Fatal("expected parse error")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, bad+":3:") {
+			t.Fatalf("error should contain file:line, got %s", msg)
+		}
+		if strings.Contains(msg, "super-secret-file-value") {
+			t.Fatalf("error leaked file value: %s", msg)
+		}
+	})
+
+	t.Run("multiline quoted value does not shift error line", func(t *testing.T) {
+		content := "GOFRAMEWORK_T01_FILE_MULTI=\"line1\nline2\"\nBAD$KEY=super-secret-multiline-value\n"
+		path := writeTestFile(t, t.TempDir(), "multi.env", content)
+
+		err := NewEnv(path).Err()
+		if err == nil {
+			t.Fatal("expected parse error")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, path+":3:") {
+			t.Fatalf("error should point at line 3, got %s", msg)
+		}
+		if strings.Contains(msg, "super-secret-multiline-value") {
+			t.Fatalf("error leaked file value: %s", msg)
+		}
+	})
+
+	t.Run("missing file ignored", func(t *testing.T) {
+		env := NewEnv(filepath.Join(t.TempDir(), "missing.env"))
+		if err := env.Err(); err != nil {
+			t.Fatalf("missing file should be ignored: %v", err)
+		}
+	})
+
+	t.Run("default .env", func(t *testing.T) {
+		const key = "GOFRAMEWORK_T01_FILE_DEFAULT"
+		unsetEnv(t, key)
+		t.Chdir(t.TempDir())
+		writeTestFile(t, ".", ".env", key+"=default-value\n")
+		env := NewEnv()
+		if got := env.String(key, ""); got != "default-value" {
+			t.Fatalf("got %q", got)
+		}
+		if err := env.Err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+}
+
+func TestGroup(t *testing.T) {
+	const (
+		prefix      = "GOFRAMEWORK_T01_GRP_"
+		kAddr       = prefix + "ADDR"
+		kPort       = prefix + "PORT"
+		kReal       = prefix + "REAL"
+		kRootOnly   = "GOFRAMEWORK_T01_ROOT_ADDR"
+		kNestedHost = prefix + "NEST_HOST"
+	)
+	unsetEnv(t, kAddr, kPort, kReal, kRootOnly, kNestedHost, "ADDR")
+	t.Setenv(kAddr, "127.0.0.1:9000")
+	t.Setenv(kPort, "not-a-port-secret")
+	t.Setenv(kReal, "real-value")
+	t.Setenv(kRootOnly, "root-value")
+
+	file := writeTestFile(t, t.TempDir(), ".env",
+		kAddr+"=file-addr\n"+
+			kReal+"=file-value\n"+
+			kNestedHost+"=nested-file-value\n")
+	env := NewEnv(file)
+	group := env.Group(prefix)
+
+	if got := group.String("ADDR", "default"); got != "127.0.0.1:9000" {
+		t.Fatalf("group should read prefixed real env: got %q", got)
+	}
+	if got := group.String("REAL", ""); got != "real-value" {
+		t.Fatalf("real env should win inside group: got %q", got)
+	}
+	if got := group.String("MISSING", "fallback"); got != "fallback" {
+		t.Fatalf("unset group key should use fallback: got %q", got)
+	}
+	if got := group.Int("PORT", 8080); got != 8080 {
+		t.Fatalf("invalid group int should return fallback: got %d", got)
+	}
+	if got := group.Int("PORT", 8080); got != 8080 {
+		t.Fatalf("invalid group int should return fallback again: got %d", got)
+	}
+
+	err := env.Err()
+	if err == nil {
+		t.Fatal("group error should surface on root Err")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, kPort) {
+		t.Fatalf("error should use full key %s: %s", kPort, msg)
+	}
+	if strings.Contains(msg, "not-a-port-secret") {
+		t.Fatalf("error leaked value: %s", msg)
+	}
+	if count := strings.Count(msg, kPort); count != 1 {
+		t.Fatalf("duplicate group error for %s: count=%d msg=%s", kPort, count, msg)
+	}
+
+	// Empty prefix is the same view as the root.
+	if env.Group("") != env {
+		t.Fatal(`Group("") should return the original Env`)
+	}
+	if got := env.Group("").String(kAddr, ""); got != "127.0.0.1:9000" {
+		t.Fatalf("empty prefix should read root key: got %q", got)
+	}
+
+	// Nested groups concatenate prefixes.
+	if got := env.Group(prefix).Group("NEST_").String("HOST", ""); got != "nested-file-value" {
+		t.Fatalf("nested group: got %q", got)
+	}
+
+	// Grouping must not modify the root Env.
+	if got := env.String("ADDR", "root-fallback"); got != "root-fallback" {
+		t.Fatalf("root Env should not see prefixed key: got %q", got)
+	}
+	if got := env.String(kRootOnly, ""); got != "root-value" {
+		t.Fatalf("root key should remain readable: got %q", got)
+	}
+}

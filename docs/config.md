@@ -1,6 +1,6 @@
 # config 设计（环境变量 / .env）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/config/main.go`、`examples/config/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/config`
 
@@ -210,7 +210,7 @@ config/
 | 最小化配置 | 各示例的 `.env.example` 只包含启动必需/本部署差异项，其余键注释或省略并指向模块文档；模块文档的配置表列出完整键与默认值；未启用模块的 env key 被忽略；空环境变量下各 `ConfigFromEnv` 仅对真正的 `Require` 项报错 | 审查示例 `.env.example` + 各组件 `TestConfigDefaults` |
 | 组件配置 | 组件 `ConfigFromEnv(env)` 读取默认值与非法值；非法值在 `env.Err()` 中体现 | 各组件测试 |
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

@@ -1,11 +1,14 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
+
+	jwtv5 "github.com/golang-jwt/jwt/v5"
 
 	"github.com/yekern/gin-simple-framework/config"
 	"github.com/yekern/gin-simple-framework/web"
@@ -149,4 +152,143 @@ func (g JWT[U]) Validate() error {
 		errs = append(errs, fmt.Errorf("%w: RefreshTTL must not be negative", ErrInvalidConfig))
 	}
 	return errors.Join(errs...)
+}
+
+func (g JWT[U]) now() time.Time {
+	if g.Now != nil {
+		return g.Now()
+	}
+	return time.Now()
+}
+
+func (g JWT[U]) issueAccess(user *U) (string, error) {
+	if isNilValue(user) {
+		return "", errors.New("auth: user must not be nil")
+	}
+	sub := (*user).AuthIdentifier()
+	if sub == "" {
+		return "", errors.New("auth: user identifier must not be empty")
+	}
+	now := g.now()
+	claims := jwtv5.MapClaims{
+		"sub":   sub,
+		"guard": g.effectiveName(),
+		"iss":   g.effectiveIssuer(),
+		"iat":   now.Unix(),
+		"exp":   now.Add(g.effectiveTTL()).Unix(),
+	}
+	token := jwtv5.NewWithClaims(jwtv5.SigningMethodHS256, claims)
+	signed, err := token.SignedString([]byte(g.Secret))
+	if err != nil {
+		return "", fmt.Errorf("auth: sign access token: %w", err)
+	}
+	return signed, nil
+}
+
+// Issue validates the guard and signs an HS256 access token for user.
+func (g JWT[U]) Issue(_ context.Context, user *U) (string, error) {
+	if err := g.Validate(); err != nil {
+		return "", err
+	}
+	return g.issueAccess(user)
+}
+
+// Parse verifies token, validates its claims, and loads the user by sub.
+func (g JWT[U]) Parse(ctx context.Context, tokenString string) (*U, error) {
+	if err := g.Validate(); err != nil {
+		return nil, err
+	}
+	if tokenString == "" {
+		return nil, ErrTokenInvalid
+	}
+
+	claims := jwtv5.MapClaims{}
+	parsed, err := jwtv5.ParseWithClaims(
+		tokenString,
+		claims,
+		func(token *jwtv5.Token) (any, error) {
+			if token.Method != jwtv5.SigningMethodHS256 {
+				return nil, fmt.Errorf("unexpected signing method %v", token.Header["alg"])
+			}
+			return []byte(g.Secret), nil
+		},
+		jwtv5.WithValidMethods([]string{jwtv5.SigningMethodHS256.Alg()}),
+		jwtv5.WithoutClaimsValidation(),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrTokenInvalid, err)
+	}
+	if !parsed.Valid {
+		return nil, ErrTokenInvalid
+	}
+
+	guard, ok := claims["guard"].(string)
+	if !ok || guard != g.effectiveName() {
+		return nil, fmt.Errorf("%w: guard claim mismatch", ErrTokenInvalid)
+	}
+	issuer, err := claims.GetIssuer()
+	if err != nil || issuer != g.effectiveIssuer() {
+		return nil, fmt.Errorf("%w: issuer claim mismatch", ErrTokenInvalid)
+	}
+	sub, err := claims.GetSubject()
+	if err != nil || sub == "" {
+		return nil, fmt.Errorf("%w: subject claim is invalid", ErrTokenInvalid)
+	}
+	exp, err := claims.GetExpirationTime()
+	if err != nil || exp == nil {
+		return nil, fmt.Errorf("%w: expiration claim is invalid", ErrTokenInvalid)
+	}
+	if !g.now().Before(exp.Time) {
+		return nil, fmt.Errorf("%w: %w", ErrTokenExpired, jwtv5.ErrTokenExpired)
+	}
+
+	user, err := g.Provider.Find(ctx, sub)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("auth: load user: %w", err)
+	}
+	if user == nil {
+		return nil, ErrUserNotFound
+	}
+	return user, nil
+}
+
+func (g JWT[U]) extractToken(c *web.Context) string {
+	if g.Extract != nil {
+		return g.Extract(c)
+	}
+	parts := strings.Fields(c.GetHeader("Authorization"))
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return ""
+	}
+	return parts[1]
+}
+
+// Authenticate extracts the access token from c and parses it.
+func (g JWT[U]) Authenticate(c *web.Context) (*U, error) {
+	if c == nil || c.Context == nil || c.Request == nil {
+		return nil, ErrUnauthenticated
+	}
+	token := g.extractToken(c)
+	if token == "" {
+		return nil, ErrUnauthenticated
+	}
+	return g.Parse(c.Request.Context(), token)
+}
+
+// Middleware authenticates requests with the guard's Extract/Parse methods.
+// Failures return the fixed 40100 envelope and abort the request chain.
+func (g JWT[U]) Middleware() web.MiddlewareFunc {
+	return func(c *web.Context) {
+		user, err := g.Authenticate(c)
+		if err != nil {
+			c.Fail(web.NewBizError(CodeUnauthenticated, "未登录或登录已过期"))
+			c.Abort()
+			return
+		}
+		storeContextUser(c, g.effectiveName(), user)
+		c.Next()
+	}
 }

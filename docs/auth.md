@@ -1,6 +1,6 @@
 # auth 设计（JWT + 多 Guards）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/auth/main.go`、`examples/auth/models.go`、`examples/auth/.env.example`
 > 关联文档：[config.md](config.md)、[web.md](web.md)、[database.md](database.md)、[logging.md](logging.md)
 > 包路径：`github.com/yekern/gin-simple-framework/auth`
@@ -416,7 +416,7 @@ examples/auth/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 配置读取 | `JWTConfigFromEnv(env,"user")`/`("admin")` 读全局 `JWT_SECRET`/`JWT_TTL`/`JWT_REFRESH_TTL`/`JWT_ISSUER` 与 `JWT_<NAME>_*` 覆盖；缺 secret 时 `env.Require` 记错；guard 名归一化；issuer 缺省取 APP_NAME 再回退默认值；TTL/RefreshTTL 默认值与非法值；env.Err 汇总且不含密钥值 | `go test ./auth -run TestConfig` |
 | Validate | 缺 Provider、secret < 32 字节、非法 guard 名、负 TTL 返回 ErrInvalidConfig；空 guard 名/0 TTL/空 issuer 用默认值；合法配置通过 | `go test ./auth -run TestValidate` |

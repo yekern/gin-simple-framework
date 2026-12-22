@@ -1,5 +1,4 @@
-// auth 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 auth 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// auth 用法示例：手动注入多个 JWT Guard、Provider 与 Redis RefreshStore。
 package main
 
 import (
@@ -118,6 +117,7 @@ func main() {
 	}
 	defer closeLog()
 	slog.SetDefault(logger)
+	appLog := logger.With("component", "app")
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -125,26 +125,26 @@ func main() {
 	// refresh token 存储：Redis（哈希后存 auth:refresh:<guard>:<hash>，TTL=RefreshTTL）
 	redisMgr, err := redis.Open(ctx, redisCfg, logger)
 	if err != nil {
-		slog.Error("Redis 连接失败", "err", err)
+		appLog.Error("Redis 连接失败", "err", err)
 		os.Exit(1)
 	}
 	defer redisMgr.Close()
 
 	rdb, err := redisMgr.Client("default")
 	if err != nil {
-		slog.Error("Redis 连接获取失败", "err", err)
+		appLog.Error("Redis 连接获取失败", "err", err)
 		os.Exit(1)
 	}
 	refreshStore := auth.NewRedisRefreshStore(rdb)
 
 	users, err := newUserStore()
 	if err != nil {
-		slog.Error("初始化用户失败", "err", err)
+		appLog.Error("初始化用户失败", "err", err)
 		os.Exit(1)
 	}
 	admins, err := newAdminStore()
 	if err != nil {
-		slog.Error("初始化管理员失败", "err", err)
+		appLog.Error("初始化管理员失败", "err", err)
 		os.Exit(1)
 	}
 
@@ -168,17 +168,17 @@ func main() {
 	}
 
 	if err := userGuard.Validate(); err != nil {
-		slog.Error("user guard 配置错误", "err", err)
+		appLog.Error("user guard 配置错误", "err", err)
 		os.Exit(1)
 	}
 	if err := adminGuard.Validate(); err != nil {
-		slog.Error("admin guard 配置错误", "err", err)
+		appLog.Error("admin guard 配置错误", "err", err)
 		os.Exit(1)
 	}
 
 	r, err := routing.New(webCfg)
 	if err != nil {
-		slog.Error("HTTP 初始化失败", "err", err)
+		appLog.Error("HTTP 初始化失败", "err", err)
 		os.Exit(1)
 	}
 
@@ -212,7 +212,7 @@ func main() {
 
 	srv := web.NewServer(r, webCfg.Server)
 	if err := srv.Run(ctx); err != nil {
-		slog.Error("服务退出", "err", err)
+		appLog.Error("服务退出", "err", err)
 		os.Exit(1)
 	}
 }

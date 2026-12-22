@@ -2,6 +2,10 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +14,17 @@ import (
 
 	"github.com/yekern/gin-simple-framework/redis"
 )
+
+const refreshTokenBytes = 32
+
+// TokenPair is the response returned by IssuePair and Refresh.
+type TokenPair struct {
+	TokenType        string `json:"token_type"`
+	AccessToken      string `json:"access_token"`
+	RefreshToken     string `json:"refresh_token,omitempty"`
+	ExpiresIn        int    `json:"expires_in"`
+	RefreshExpiresIn int    `json:"refresh_expires_in,omitempty"`
+}
 
 // RefreshRecord is the server-side data stored for one refresh token.
 type RefreshRecord struct {
@@ -149,6 +164,115 @@ func (s *redisRefreshStore) Delete(ctx context.Context, guard, hash string) erro
 		return err
 	}
 	if _, err := s.client.Delete(ctx, refreshStoreKey(guard, hash)); err != nil {
+		return fmt.Errorf("auth: delete refresh token: %w", err)
+	}
+	return nil
+}
+
+func newRefreshToken() (string, error) {
+	buf := make([]byte, refreshTokenBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("auth: generate refresh token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+func hashRefreshToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func validRefreshTokenFormat(token string) bool {
+	decoded, err := base64.RawURLEncoding.DecodeString(token)
+	return err == nil && len(decoded) == refreshTokenBytes
+}
+
+func (g JWT[U]) tokenPair(accessToken, refreshToken string) TokenPair {
+	return TokenPair{
+		TokenType:        "Bearer",
+		AccessToken:      accessToken,
+		RefreshToken:     refreshToken,
+		ExpiresIn:        int(g.effectiveTTL().Seconds()),
+		RefreshExpiresIn: int(g.effectiveRefreshTTL().Seconds()),
+	}
+}
+
+// IssuePair issues an access token and a persisted opaque refresh token.
+func (g JWT[U]) IssuePair(ctx context.Context, user *U) (TokenPair, error) {
+	if err := g.Validate(); err != nil {
+		return TokenPair{}, err
+	}
+	if isNilValue(g.RefreshStore) {
+		return TokenPair{}, ErrRefreshDisabled
+	}
+	accessToken, err := g.issueAccess(user)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	refreshToken, err := newRefreshToken()
+	if err != nil {
+		return TokenPair{}, err
+	}
+	sub := (*user).AuthIdentifier()
+	if err := g.RefreshStore.Put(ctx, g.effectiveName(), hashRefreshToken(refreshToken), RefreshRecord{UserID: sub}, g.effectiveRefreshTTL()); err != nil {
+		return TokenPair{}, fmt.Errorf("auth: store refresh token: %w", err)
+	}
+	return g.tokenPair(accessToken, refreshToken), nil
+}
+
+// Refresh consumes refreshToken once, reloads the user, and issues a new pair.
+func (g JWT[U]) Refresh(ctx context.Context, refreshToken string) (TokenPair, error) {
+	if err := g.Validate(); err != nil {
+		return TokenPair{}, err
+	}
+	if isNilValue(g.RefreshStore) {
+		return TokenPair{}, ErrRefreshDisabled
+	}
+	if !validRefreshTokenFormat(refreshToken) {
+		return TokenPair{}, ErrInvalidRefreshToken
+	}
+	record, ok, err := g.RefreshStore.Consume(ctx, g.effectiveName(), hashRefreshToken(refreshToken))
+	if err != nil {
+		return TokenPair{}, fmt.Errorf("auth: consume refresh token: %w", err)
+	}
+	if !ok {
+		return TokenPair{}, ErrInvalidRefreshToken
+	}
+	user, err := g.Provider.Find(ctx, record.UserID)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return TokenPair{}, fmt.Errorf("%w: %w", ErrInvalidRefreshToken, err)
+		}
+		return TokenPair{}, fmt.Errorf("auth: load user: %w", err)
+	}
+	if user == nil {
+		return TokenPair{}, fmt.Errorf("%w: %w", ErrInvalidRefreshToken, ErrUserNotFound)
+	}
+	accessToken, err := g.issueAccess(user)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	newRefreshToken, err := newRefreshToken()
+	if err != nil {
+		return TokenPair{}, err
+	}
+	sub := (*user).AuthIdentifier()
+	if err := g.RefreshStore.Put(ctx, g.effectiveName(), hashRefreshToken(newRefreshToken), RefreshRecord{UserID: sub}, g.effectiveRefreshTTL()); err != nil {
+		return TokenPair{}, fmt.Errorf("auth: store refresh token: %w", err)
+	}
+	return g.tokenPair(accessToken, newRefreshToken), nil
+}
+
+// Revoke deletes refreshToken idempotently. Empty tokens and disabled refresh
+// stores are no-ops.
+func (g JWT[U]) Revoke(ctx context.Context, refreshToken string) error {
+	if err := g.Validate(); err != nil {
+		return err
+	}
+	if refreshToken == "" || isNilValue(g.RefreshStore) {
+		return nil
+	}
+	if err := g.RefreshStore.Delete(ctx, g.effectiveName(), hashRefreshToken(refreshToken)); err != nil {
 		return fmt.Errorf("auth: delete refresh token: %w", err)
 	}
 	return nil

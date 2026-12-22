@@ -1,6 +1,6 @@
 # schedule 设计（定时任务 / Cron）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/schedule/main.go`、`examples/schedule/.env.example`
 > 关联文档：[config.md](config.md)、[logging.md](logging.md)、[queue.md](queue.md)
 > 包路径：`github.com/yekern/gin-simple-framework/schedule`
@@ -345,7 +345,7 @@ examples/schedule/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 配置 | `ConfigFromEnv` 通过全局 APP 配置读取 `APP_TIMEZONE`/`APP_ENV`，并读取 `SCHEDULE_TIMEOUT`/`SCHEDULE_WORK_DIR` 与默认值；`APP_TIMEZONE=PRC` 归一为 `Asia/Shanghai`；空 `APP_ENV` 按 `production`；`New` 非法时区/负超时报错；`Logger` nil 用默认；不再读取裸 `TIMEZONE` | `go test ./schedule -run TestConfig` |
 | Cron 解析 | 5 段 `*`/list/range/step/月份名/星期名/0&7 周日；非法段/越界/段数不为 5 报错；DOM 与 DOW 同时受限为 OR；时区转换后按本地时间匹配；不匹配分钟不运行 | `go test ./schedule -run TestCron` |

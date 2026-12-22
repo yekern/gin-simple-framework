@@ -106,6 +106,39 @@ func (s *Schedule) executeTask(ctx context.Context, task *Task, now time.Time) e
 		return nil
 	}
 
+	if s.cfg.Locker != nil {
+		if _, ok, err := s.cfg.Locker.Acquire(taskCtx, s.minuteClaimKey(info.Name, now), minuteClaimTTL); err != nil {
+			return s.finishTask(task, taskLogger, hookCtx, Result{
+				Task:      info,
+				StartedAt: time.Now(),
+				Err:       err,
+			})
+		} else if !ok {
+			taskLogger.Debug(logTaskSkipped, "reason", skipReasonClaimed)
+			return nil
+		}
+
+		if task.overlapSet {
+			overlapLock, ok, err := s.cfg.Locker.Acquire(taskCtx, s.overlapLockKey(info.Name), task.overlapTTL)
+			if err != nil {
+				return s.finishTask(task, taskLogger, hookCtx, Result{
+					Task:      info,
+					StartedAt: time.Now(),
+					Err:       err,
+				})
+			}
+			if !ok {
+				taskLogger.Debug(logTaskSkipped, "reason", skipReasonOverlapping)
+				return nil
+			}
+			stopRenewal := startOverlapRenewal(hookCtx, overlapLock, task.overlapTTL, taskLogger)
+			defer func() {
+				stopRenewal()
+				releaseOverlapLock(hookCtx, overlapLock, taskLogger)
+			}()
+		}
+	}
+
 	taskLogger.Info(logTaskStarted)
 	startedAt := time.Now()
 	var beforeErrs []error

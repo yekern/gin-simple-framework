@@ -1,6 +1,6 @@
 # queue 设计（驱动接口 + 注册表 + Worker）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/queue/main.go`、`examples/queue/jobs/`、`examples/queue/.env.example`
 > 关联文档：[redis.md](redis.md)、[database.md](database.md)、[schema.md](schema.md)、[logging.md](logging.md)、[cache.md](cache.md)（同样的驱动注册表风格）
 > 包路径：`github.com/yekern/gin-simple-framework/queue`
@@ -591,7 +591,7 @@ examples/queue/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 配置读取 | `ConfigFromEnv` 读取 10 个键与默认值（driver=redis、queue=default、redis connection=default、db connection=default、db table=queue_jobs、max attempts=3、timeout=60s、backoff=10s、dlq=failed、poll=1s）；非法/缺失值进入 `env.Err()` | `go test ./queue -run TestConfig` |
 | Open 校验 | 未注册驱动、非法驱动名、MaxAttempts<1、Timeout<=0、Backoff<0、PollInterval<=0、非法 DBTable 名称、DLQ 与 Queue 同名返回错误；`QUEUE_NAME` 为空规范为 default；redis 缺 manager/未知连接报错；database 缺 manager/未知连接报错 | `go test ./queue -run TestOpen` |

@@ -1,5 +1,4 @@
-// queue 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 queue 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// queue 用法示例：生产者与 worker 共用同一份 queue.Open 接线。
 //
 // 本示例使用 QUEUE_DRIVER=redis，main 只负责构造并注入 Redis 连接管理器，
 // 不判断驱动类型（驱动由 queue.Open 按 QUEUE_DRIVER 从注册表解析）。

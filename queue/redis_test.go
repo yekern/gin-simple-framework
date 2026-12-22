@@ -614,4 +614,109 @@ func TestDriverLease(t *testing.T) {
 			t.Fatalf("Delete prefixed = (%v, %v)", deleted, err)
 		}
 	})
+
+	t.Run("database renew extends lease and loses after expiry", func(t *testing.T) {
+		driver, db := newDatabaseQueueTestDriver(t, "")
+		if err := driver.Push(ctx, "lease", "id-db-lease", []byte("payload"), 0); err != nil {
+			t.Fatalf("Push: %v", err)
+		}
+		reserved, err := driver.Reserve(ctx, []string{"lease"})
+		if err != nil || reserved == nil || reserved.Attempts() != 1 {
+			t.Fatalf("Reserve = (%v, %v)", reserved, err)
+		}
+		before := databaseReservedUntil(t, db, "queue_jobs", "id-db-lease")
+		if !before.Valid {
+			t.Fatal("reserved_until is NULL after Reserve")
+		}
+		time.Sleep(2 * time.Millisecond)
+		if renewed, err := reserved.Renew(ctx); err != nil || !renewed {
+			t.Fatalf("Renew = (%v, %v), want true", renewed, err)
+		}
+		after := databaseReservedUntil(t, db, "queue_jobs", "id-db-lease")
+		if !after.Valid || after.Int64 <= before.Int64 {
+			t.Fatalf("renew did not extend lease: before=%+v after=%+v", before, after)
+		}
+
+		setDatabaseReservedUntil(t, db, "queue_jobs", "id-db-lease", 0)
+		if renewed, err := reserved.Renew(ctx); err != nil || renewed {
+			t.Fatalf("Renew after expiry = (%v, %v), want false", renewed, err)
+		}
+		if deleted, err := reserved.Delete(ctx); err != nil || deleted {
+			t.Fatalf("Delete after expiry = (%v, %v), want false", deleted, err)
+		}
+		if released, err := reserved.Release(ctx, 0); err != nil || released {
+			t.Fatalf("Release after expiry = (%v, %v), want false", released, err)
+		}
+	})
+
+	t.Run("database expired lease reclaims with incremented attempts", func(t *testing.T) {
+		driver, db := newDatabaseQueueTestDriver(t, "")
+		if err := driver.Push(ctx, "lease", "id-db-reclaim", []byte("payload"), 0); err != nil {
+			t.Fatalf("Push: %v", err)
+		}
+		first, err := driver.Reserve(ctx, []string{"lease"})
+		if err != nil || first == nil || first.Attempts() != 1 {
+			t.Fatalf("first Reserve = (%v, %v)", first, err)
+		}
+		setDatabaseReservedUntil(t, db, "queue_jobs", "id-db-reclaim", 0)
+
+		second, err := driver.Reserve(ctx, []string{"lease"})
+		if err != nil || second == nil || second.Attempts() != 2 || string(second.Payload()) != "payload" {
+			t.Fatalf("second Reserve = (%v, %v)", second, err)
+		}
+		if deleted, err := first.Delete(ctx); err != nil || deleted {
+			t.Fatalf("stale Delete = (%v, %v), want false", deleted, err)
+		}
+		if released, err := first.Release(ctx, 0); err != nil || released {
+			t.Fatalf("stale Release = (%v, %v), want false", released, err)
+		}
+		if deleted, err := second.Delete(ctx); err != nil || !deleted {
+			t.Fatalf("second Delete = (%v, %v), want true", deleted, err)
+		}
+		if left, err := driver.Reserve(ctx, []string{"lease"}); err != nil || left != nil {
+			t.Fatalf("Reserve after Delete = (%v, %v), want nil", left, err)
+		}
+	})
+
+	t.Run("database release preserves attempts and delay", func(t *testing.T) {
+		driver, db := newDatabaseQueueTestDriver(t, "")
+		if err := driver.Push(ctx, "lease", "id-db-release", []byte("payload"), 0); err != nil {
+			t.Fatalf("Push: %v", err)
+		}
+		first, err := driver.Reserve(ctx, []string{"lease"})
+		if err != nil || first == nil || first.Attempts() != 1 {
+			t.Fatalf("first Reserve = (%v, %v)", first, err)
+		}
+		if released, err := first.Release(ctx, 0); err != nil || !released {
+			t.Fatalf("Release immediate = (%v, %v)", released, err)
+		}
+		second, err := driver.Reserve(ctx, []string{"lease"})
+		if err != nil || second == nil || second.Attempts() != 2 {
+			t.Fatalf("second Reserve = (%v, %v)", second, err)
+		}
+		if released, err := second.Release(ctx, time.Hour); err != nil || !released {
+			t.Fatalf("Release delayed = (%v, %v)", released, err)
+		}
+		if got := databaseReservedUntil(t, db, "queue_jobs", "id-db-release"); got.Valid {
+			t.Fatalf("reserved_until after release = %+v, want NULL", got)
+		}
+		var availableAt int64
+		if err := db.Raw("SELECT available_at FROM queue_jobs WHERE id = ?", "id-db-release").Row().Scan(&availableAt); err != nil {
+			t.Fatalf("scan available_at: %v", err)
+		}
+		if availableAt <= time.Now().UnixMilli() {
+			t.Fatalf("available_at = %d, want future", availableAt)
+		}
+		setDatabaseAvailableAt(t, db, "queue_jobs", "id-db-release", 0)
+		third, err := driver.Reserve(ctx, []string{"lease"})
+		if err != nil || third == nil || third.Attempts() != 3 {
+			t.Fatalf("third Reserve = (%v, %v)", third, err)
+		}
+		if deleted, err := third.Delete(ctx); err != nil || !deleted {
+			t.Fatalf("third Delete = (%v, %v)", deleted, err)
+		}
+		if size, err := driver.Sizes(ctx, "lease"); err != nil || size != (Sizes{}) {
+			t.Fatalf("Sizes after delete = (%+v, %v), want zero", size, err)
+		}
+	})
 }

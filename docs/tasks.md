@@ -3,7 +3,7 @@
 > 状态：草稿｜日期：2026-12-22
 > 设计依据：[`docs/README.md`](README.md) 列出的 16 份模块设计文档
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**阶段 1 web/routing 已完成（T16 已完成，下一步 T17）**；任务状态以本文总表为唯一来源
+> 当前阶段：**阶段 2 database/schema 进行中（T17 已完成，下一步 T18）**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -90,7 +90,7 @@ Queue：    T30 queue 核心 → T31 Worker 基本执行 → T32 Worker DLQ/租�
 
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 |---|---|---|---|---|---|
-| T17 | database 配置与管理器：统一 `DB_*` 字段、多连接继承覆盖、SQLite 纯 Go（`glebarez/sqlite` + `modernc.org/sqlite`）、DSN 内部生成、`Open` 打开并 Ping 全部连接、`DB/Default/Names/DefaultName/Close`、SQLite `:memory:` 强制单连接、DSN/错误信息不泄露密码 | `database/config.go`、`database/open.go`、`database/*_test.go` | T01、T02 | `go test -count=1 -v ./database -run '^(TestConfigSingle\|TestConfigMulti\|TestDSN\|TestManager\|TestManagerFailures\|TestOpenValidation\|TestOpenSQLite)$'`；`CGO_ENABLED=0 go test -count=1 ./database -run '^TestOpenSQLite$'` | 待开始 |
+| T17 | database 配置与管理器：统一 `DB_*` 字段、多连接继承覆盖、SQLite 纯 Go（`glebarez/sqlite` + `modernc.org/sqlite`）、DSN 内部生成、`Open` 打开并 Ping 全部连接、`DB/Default/Names/DefaultName/Close`、SQLite `:memory:` 强制单连接、DSN/错误信息不泄露密码 | `database/config.go`、`database/open.go`、`database/*_test.go` | T01、T02 | `go test -count=1 -v ./database -run '^(TestConfigSingle\|TestConfigMulti\|TestDSN\|TestManager\|TestManagerFailures\|TestOpenValidation\|TestOpenSQLite)$'`；`CGO_ENABLED=0 go test -count=1 ./database -run '^TestOpenSQLite$'` | 已完成 |
 | T18 | database 日志/时区：gorm 日志适配到传入 slog（component/connection/慢 SQL/errors/NotFound/调试级别/参数值规则）、`APP_DEBUG` 开关、App 时区 `NowFunc` 与每连接会话时区（集成测试可跳过） | `database/logger.go`、`database/open.go`（时区/NowFunc）、对应测试 | T17、T03 | `go test -count=1 -v ./database -run '^(TestLogger\|TestTimezone)$'` | 待开始 |
 | T19 | Schema 构建器建表：Table/Column 类型集合、三方言映射、列修饰、Comment、Create/DropTable/DropTableIfExists/RenameTable/TruncateTable 的 DDL 与错误；只写建表断言（测试中 alter 断言在 T20 追加） | `database/schema.go`、`database/schema_sql.go`、对应测试 | T17 | `go test -count=1 -v ./database -run '^(TestSchemaSQL\|TestSchemaEscaping\|TestSchemaComments\|TestSchemaSQLite\|TestSchemaValidation)$'` | 待开始 |
 | T20 | Schema 变更与校验：Table alter（加/删/改列、改名、加索引、Comment）、SQLite 限制与 `ErrUnsupported`、Create 索引列校验、Exec/DB、Change MySQL/PostgreSQL 方言；追加 T19 对应测试中的 alter 断言 | `database/schema.go`、`database/schema_sql.go`、对应测试 | T19 | `go test -count=1 -v ./database -run '^(TestSchemaSQL\|TestSchemaEscaping\|TestSchemaComments\|TestSchemaSQLite\|TestSchemaValidation\|TestSchemaIntegration)$'`（`TestSchemaIntegration` 未设 `TEST_MYSQL_DSN`/`TEST_POSTGRES_DSN` 时 skip 并注明） | 待开始 |
@@ -174,7 +174,7 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
-- 设计文档：16 份模块文档已存在（`config.md`、`logging.md`、`i18n.md`、`validation.md`、`web.md`、`routing.md` 已实现；其余为草稿，各模块首个任务开工前需确认到已确认）
+- 设计文档：16 份模块文档已存在（`config.md`、`logging.md`、`i18n.md`、`validation.md`、`web.md`、`routing.md` 已实现；`database.md` 已确认；其余为草稿，各模块首个任务开工前需确认到已确认）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）
-- 产品代码：**T01–T16 已完成**（`config.Env`、`config.AppFromEnv`、logging 配置/构造、`daily`/`single` 写入与清理、`Into`/`From`、`i18n.Translator`、`validation.Validator`、`InstallGin`/`Translate`、`web.Context`/`BizError`/`Wrap`/`WrapWith`/`WrapMiddleware`、统一封套与错误分类、`BindAndValid`、`Recovery`/`RequestID`/`AccessLog`/`BodyLimit`/`Timeout`/`Locale`、`CORSConfig`/`CORSConfigFromEnv`/`CORS`、`Config`/`ConfigFromEnv`/`ServerConfig`/`ServerConfigFromEnv`/`Server`/`Run`/`Serve`/`Shutdown`、`routing.New`/`Engine`/`RouterGroup`/`Route` 基础转发与作用域骨架、routing 注册/Build 校验/`URL`/`Routes`、参数约束 `Number`/`Alpha`/`AlphaNumeric`/`UUID`/`ULID`/`In`/`Matches`、组/路由 `Where` 覆盖与约束检查、`Timeout` 覆盖与清除、`Without` 命名中间件过滤与 Build 校验、`Resource` 5 个 CRUD 动作与参数校验、全局/前缀最长匹配 `Fallback`、默认 404/405 封套与 `Allow`、HTTP 200 封套与全局中间件、`examples/{validation,http,routing}` 改用项目 logging 组件）
-- 下一步：等待确认后执行 **T17**（database 配置与管理器：统一 `DB_*` 字段、多连接继承覆盖、SQLite 纯 Go、DSN 生成、`Open`/`DB`/`Default`/`Names`/`Close`、错误不泄露密码）
+- 产品代码：**T01–T17 已完成**（`config.Env`、`config.AppFromEnv`、logging 配置/构造、`daily`/`single` 写入与清理、`Into`/`From`、`i18n.Translator`、`validation.Validator`、`InstallGin`/`Translate`、`web.Context`/`BizError`/`Wrap`/`WrapWith`/`WrapMiddleware`、统一封套与错误分类、`BindAndValid`、`Recovery`/`RequestID`/`AccessLog`/`BodyLimit`/`Timeout`/`Locale`、`CORSConfig`/`CORSConfigFromEnv`/`CORS`、`Config`/`ConfigFromEnv`/`ServerConfig`/`ServerConfigFromEnv`/`Server`/`Run`/`Serve`/`Shutdown`、`routing.New`/`Engine`/`RouterGroup`/`Route` 基础转发与作用域骨架、routing 注册/Build 校验/`URL`/`Routes`、参数约束 `Number`/`Alpha`/`AlphaNumeric`/`UUID`/`ULID`/`In`/`Matches`、组/路由 `Where` 覆盖与约束检查、`Timeout` 覆盖与清除、`Without` 命名中间件过滤与 Build 校验、`Resource` 5 个 CRUD 动作与参数校验、全局/前缀最长匹配 `Fallback`、默认 404/405 封套与 `Allow`、HTTP 200 封套与全局中间件、`examples/{validation,http,routing}` 改用项目 logging 组件、database 配置与管理器（`Config`/`ConfigFromEnv` 统一 `DB_*` 字段与多连接继承覆盖、DSN 内部生成、`Open`/`Manager`/`DB`/`Default`/`Names`/`Close`、SQLite 纯 Go 与 `:memory:` 单连接、校验与错误脱敏））
+- 下一步：等待确认后执行 **T18**（database 日志/时区：gorm 日志适配到传入 slog（component/connection/慢 SQL/errors/NotFound/调试级别/参数值规则）、`APP_DEBUG` 开关、App 时区 `NowFunc` 与每连接会话时区）

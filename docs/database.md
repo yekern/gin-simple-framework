@@ -1,6 +1,6 @@
 # database 设计（gorm + 迁移 + 工厂 + 填充）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/database/main.go`、`examples/database/migrations/`
 > Schema 详细设计：[schema.md](schema.md)
 > 包路径：`github.com/yekern/gin-simple-framework/database`
@@ -494,7 +494,7 @@ database/
 
 Schema 的 SQL 生成、校验、方言兼容测试见 `schema.md` 的验收表。
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

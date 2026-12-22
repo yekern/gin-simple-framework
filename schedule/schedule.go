@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"sync"
 	"time"
 )
 
 // Schedule holds scheduled tasks in registration order.
 type Schedule struct {
-	cfg   Config
-	tasks []*Task
+	cfg      Config
+	logger   *slog.Logger
+	outputMu sync.Mutex
+	tasks    []*Task
 }
 
 // New validates cfg, applies defaults, and returns an empty Schedule.
@@ -19,7 +23,10 @@ func New(cfg Config) (*Schedule, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Schedule{cfg: normalized}, nil
+	return &Schedule{
+		cfg:    normalized,
+		logger: normalized.Logger.With("component", "schedule"),
+	}, nil
 }
 
 // Call registers a Go function task under name.

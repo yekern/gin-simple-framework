@@ -1,5 +1,4 @@
-// schedule 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 schedule 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// schedule 用法示例：配置、Call/Exec 任务与一次 schedule:run 执行。
 //
 // 生产环境由系统 cron 每分钟调用一次（后续 console 模块提供 schedule:run 命令）：
 //   - * * * * cd /path/to/app && ./app schedule:run >> /dev/null 2>&1

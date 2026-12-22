@@ -29,7 +29,7 @@ dbLog := logger.With("component", "gorm")
 
 // 请求级 logger 放 context（web 中间件里做）
 ctx := logging.Into(context.Background(), httpLog.With("request_id", "req-123"))
-logging.From(ctx).Warn("慢请求", "method", "GET", "path", "/api/v1/users", "latency", 350*time.Millisecond)
+logging.From(ctx).Warn("慢请求", "method", "GET", "path", "/api/v1/users", "duration", 350*time.Millisecond)
 
 logger.Error("查询失败", "component", "gorm", "sql", "SELECT ...", "err", err)
 ```
@@ -120,7 +120,7 @@ func From(ctx context.Context) *slog.Logger // 没有时回退 slog.Default()
 
 | 组件 | 日志位置 | 约定字段 | 适配器所在 |
 |---|---|---|---|
-| gin/web | `AccessLog`、`Recovery` 中间件 | `component=http`、`request_id`、`method`、`path`、`status`、`latency`、`client_ip` | `web` 包 |
+| gin/web | `AccessLog`、`Recovery` 中间件 | `component=http`、`request_id`、`method`、`path`、`status`、`duration`、`client_ip` | `web` 包 |
 | gorm | gorm 的 `logger.Interface` 实现 | `component=gorm`、`sql`、`rows`、`duration`、`table` | `database` 包 |
 | go-redis | go-redis `Hook` | `component=redis`、`command`、`key`、`duration` | `redis` 包 |
 | queue | worker / driver 日志 | `component=queue`、`job_name`、`job_id`、`attempt`、`queue` | `queue` 包 |

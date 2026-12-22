@@ -3,7 +3,7 @@
 > 状态：草稿｜日期：2026-12-22
 > 设计依据：[`docs/README.md`](README.md) 列出的 16 份模块设计文档
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**阶段 1 web/routing 进行中（T09 已完成，下一步 T10）**；任务状态以本文总表为唯一来源
+> 当前阶段：**阶段 1 web/routing 进行中（T10 已完成，下一步 T11）**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -78,7 +78,7 @@ Queue：    T30 queue 核心 → T31 Worker 基本执行 → T32 Worker DLQ/租�
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 |---|---|---|---|---|---|
 | T09 | `web.Context`、`BizError`、`DataHandlerFunc`、`Wrap`/`WrapWith`/`WrapMiddleware`、统一成功/失败封套、错误分类（40000/40100/42200/40400/40500/41300/50000/50400）、`ShouldBindJSON`/`BindAndValid` 与校验错误翻译、logger/request_id | `web/context.go`、`web/error.go`、`web/handler.go`、对应测试 | T08 | `go test -count=1 -v ./web -run '^(TestWrap\|TestFail\|TestValidation\|TestContext)$'` | 已完成 |
-| T10 | web 内置中间件：`Recovery`、`RequestID`、`AccessLog`、`BodyLimit`、`Timeout`、`Locale`；header/日志/Abort/响应覆盖规则 | `web/middleware.go`、`web/middleware_test.go` | T09、T02 | `go test -count=1 -v ./web -run '^(TestMiddleware\|TestLimitTimeout\|TestLocale)$'` | 待开始 |
+| T10 | web 内置中间件：`Recovery`、`RequestID`、`AccessLog`、`BodyLimit`、`Timeout`、`Locale`；header/日志/Abort/响应覆盖规则 | `web/middleware.go`、`web/middleware_test.go` | T09、T02 | `go test -count=1 -v ./web -run '^(TestMiddleware\|TestLimitTimeout\|TestLocale)$'` | 已完成 |
 | T11 | CORS：`CORSConfig`/`CORSConfigFromEnv`/`Validate`/`CORS` 薄封装 `github.com/gin-contrib/cors`；关闭时 no-op、预检 204/403、`*`+credentials 校验、AllowWildcard、大小写/空项处理 | `web/cors.go`、`web/cors_test.go` | T01、T09 | `go test -count=1 -v ./web -run '^TestCORS$'` | 待开始 |
 | T12 | `web.Server`：`ConfigFromEnv`/`ServerConfigFromEnv`、`Run`、`Serve(ctx,ln)`、`Build() error` 探测、信号与 ctx 取消、在途请求等待、关机超时；同步 `examples/config` 可编译 | `web/server.go`、`web/config.go`、`web/server_test.go` | T02、T09 | `go test -count=1 -v ./web -run '^TestServer$'`；`go build -o /dev/null ./examples/config` | 待开始 |
 | T13 | `routing.New(web.Config)` 创建 Engine：gin 模式、TrustedProxies（空传 nil）、validator 安装、Recovery、WrapWith Debug/Logger；Engine 显式转发/根组作用域骨架 | `routing/engine.go`、`routing/group.go`、对应测试 | T08、T09、T12 | `go test -count=1 -v ./routing -run '^(TestConfigDebug\|TestValidatorWiring\|TestEngineMethods)$'` | 待开始 |
@@ -176,5 +176,5 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 - 设计文档：16 份模块文档已存在（`config.md`、`logging.md`、`i18n.md`、`validation.md` 已实现；`web.md` 已确认；其余为草稿，各模块首个任务开工前需确认到已确认）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）
-- 产品代码：**T01–T09 已完成**（`config.Env`、`config.AppFromEnv`、logging 配置/构造、`daily`/`single` 写入与清理、`Into`/`From`、`i18n.Translator`、`validation.Validator`、`InstallGin`/`Translate`、`web.Context`/`BizError`/`Wrap`/`WrapWith`/`WrapMiddleware`、统一封套与错误分类、`BindAndValid`）
-- 下一步：等待确认后执行 **T10**（web 内置中间件：`Recovery`、`RequestID`、`AccessLog`、`BodyLimit`、`Timeout`、`Locale`）
+- 产品代码：**T01–T10 已完成**（`config.Env`、`config.AppFromEnv`、logging 配置/构造、`daily`/`single` 写入与清理、`Into`/`From`、`i18n.Translator`、`validation.Validator`、`InstallGin`/`Translate`、`web.Context`/`BizError`/`Wrap`/`WrapWith`/`WrapMiddleware`、统一封套与错误分类、`BindAndValid`、`Recovery`/`RequestID`/`AccessLog`/`BodyLimit`/`Timeout`/`Locale`）
+- 下一步：等待确认后执行 **T11**（CORS：`CORSConfig`/`CORSConfigFromEnv`/`Validate`/`CORS`）

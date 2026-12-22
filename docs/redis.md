@@ -1,6 +1,6 @@
 # redis 设计（go-redis 薄封装 + 连接管理器）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/redis/main.go`、`examples/redis/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/redis`
 
@@ -465,7 +465,7 @@ redis/
 | 日志 Hook | 错误与慢命令进入传入 slog：`component=redis`、`connection`、`command`、`duration`、`key`（有则带）、`err`；默认普通命令不打日志；`APP_DEBUG=true` 时每条命令以 debug 记录且仍不带 value/密码/完整参数；`Raw()` 命令也经过 Hook | `go test ./redis -run TestHook` |
 | 并发/竞态 | 并发 Get/Set/JSON 在 `go test -race ./redis` 下无竞态 | `go test -race ./redis` |
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

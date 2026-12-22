@@ -1,6 +1,6 @@
 # filesystem 设计（磁盘 + 驱动 + 泛用 API）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/filesystem/main.go`、`examples/filesystem/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/filesystem`
 
@@ -401,7 +401,7 @@ filesystem/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 配置与多磁盘 | `ConfigFromEnv` 读取 `FILESYSTEM_DISKS` 与公共/命名覆盖、默认值（local Root `storage/app`、Region `us-east-1`、PathStyle false）；未设 `FILESYSTEM_DISKS` 时单个 `default`；第一个为默认磁盘；管理器中 `Disk(name)` 取对应磁盘，未知名字报错；覆盖项只写部分字段时其余继承 | `go test ./filesystem -run TestConfig` |
 | 驱动注册与校验 | 内置 local/s3 已注册；自定义驱动注册后按 `FILESYSTEM_<NAME>_DRIVER` 选中；未注册驱动、非法名、重复名（含内置）报错；`Open` 校验磁盘名重复/非法、local Root、s3 Bucket/Region/凭据成对/Endpoint 格式；错误带磁盘名且不含密钥；`Open` 中途失败时逆序关闭已创建驱动并 join 错误 | `go test ./filesystem -run TestDriverRegistry`、`TestOpenCleanup` |

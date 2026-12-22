@@ -200,7 +200,7 @@ config/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 优先级 | 真实环境变量覆盖 `.env`；后传文件覆盖先传文件；多文件顺序正确 | `go test ./config -run TestEnvPrecedence` |
 | 类型读取与默认值 | String/Bool/Int/Int64/Float64/Duration 正确解析；未设置返回 fallback；空串按已设置处理 | `go test ./config -run TestEnvTypes` |
@@ -209,7 +209,7 @@ config/
 | Group 分组 | `env.Group("HTTP_").String("ADDR", ...)` 读 `HTTP_ADDR`；未设置回退默认；非法值在根 `env.Err()` 中体现且键名为完整 key；空 prefix 等价根 Env；分组不修改根 Env | `go test ./config -run TestGroup` |
 | 全局 App 配置 | `AppFromEnv` 读 `APP_NAME`/`APP_ENV`/`APP_DEBUG`/`APP_TIMEZONE`/`APP_LOCALE`/`APP_FALLBACK_LOCALE` 与默认值；`APP_TIMEZONE=PRC` 归一为 `Asia/Shanghai`、空回退默认；`APP_ENV`/`APP_LOCALE`/`APP_FALLBACK_LOCALE` 为空回退默认；各子系统 `ConfigFromEnv` 用同一值和默认 | `go test ./config -run TestApp` |
 | 调试开关 | `APP_DEBUG` 为唯一调试开关：web/database/redis 的 `Config.Debug` 取自 `config.AppFromEnv(env).Debug`；`LOG_LEVEL` 独立控制日志最低级别（默认 `info`），不随 `APP_DEBUG` 改变；不再读取 `HTTP_MODE`、`DB_LOG_SQL_VALUES` | 各组件 `TestConfigDebug` / 代码审查 |
-| 最小化配置 | 各示例的 `.env.example` 只包含启动必需/本部署差异项，其余键注释或省略并指向模块文档；模块文档的配置表列出完整键与默认值；未启用模块的 env key 被忽略；空环境变量下各 `ConfigFromEnv` 仅对真正的 `Require` 项报错 | 审查示例 `.env.example` + 各组件 `TestConfigDefaults` |
+| 最小化配置 | 各示例的 `.env.example` 只包含启动必需/本部署差异项，其余键注释或省略并指向模块文档；模块文档的配置表列出完整键与默认值；未启用模块的 env key 被忽略；空环境变量下各 `ConfigFromEnv` 仅对真正的 `Require` 项报错 | 审查示例 `.env.example` + 各组件配置默认值测试（`logging`/`cache`/`queue`/`schedule`/`filesystem`/`auth` 的 `TestConfig`，`web` 的 `TestServer`/`TestCORS`，`database`/`redis` 的 `TestConfigSingle`，`config` 的 `TestApp`） |
 | 组件配置 | 组件 `ConfigFromEnv(env)` 读取默认值与非法值；非法值在 `env.Err()` 中体现 | 各组件测试 |
 
 ## 默认值（已确认）

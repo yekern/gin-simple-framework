@@ -317,7 +317,7 @@ console/commands/
 | Flag 与参数 | 实现 `Flagged` 的命令能解析 `-times 2 --upper`；未定义 flag 的 `-h/--help` 打印命令用法并退出 0；未知 flag/非法值返回 `UsageError`；flag 在位置参数之后不被解析（标准库行为，按位置参数传入）；`Args/Arg/NArg` 正确；重复 `Execute` 时 flag 重置默认值 | `go test ./console -run TestFlags` |
 | 输出与错误 | `Line/Linef/Error/Errorf` 写对应流；`Table` 对齐且补空/忽略多余列；命令返回普通 error → `Run` 退出 1 并打印一次 `error: ...`；`ExitError` 退出码原样返回（`Err` 非空时打印）；`Usagef` 退出 2 并打印命令用法；`context.Canceled` 退出 130 不打印 | `go test ./console -run TestRun` |
 | Context 与日志 | 命令 `ctx` 带 `component=console`、`command=<name>` logger；`logging.From(ctx)` 可用；`SetIO` 后所有输出/帮助/错误写到自定义 buffer；命令不调用 logger 时也能正常输出 | `go test ./console -run TestContext` |
-| 自定义命令 | 示例 `greet`（`examples/console/commands/greet.go` 的目标用法）：默认名、`--times`、`--upper`、多余参数 `Usagef`、`--times 0` `Usagef`，输出与退出码正确 | `go test ./console -run TestCommandExample`（计划，示例不可直接编译前以测试内等价命令验证） |
+| 自定义命令 | 示例 `greet`（`examples/console/commands/greet.go` 的目标用法）：默认名、`--times`、`--upper`、多余参数 `Usagef`、`--times 0` `Usagef`，输出与退出码正确 | `go test ./console -run TestCommandExample` |
 | `console/commands` 数据库命令 | `DBMigrate`/`DBRollback`/`DBMigrateStatus` 调用 database 对应函数并输出状态表；`DBSeed` 无参数跑全部、带名字只跑匹配项、未知名字报错、多于一个参数 `Usagef` | `go test ./console/commands -run TestDB` |
 | `console/commands` 队列/定时命令 | `QueueWork` flags 映射 `WorkerOptions`（`--queue`、`--tries`、`--timeout`、`--backoff`、`--sleep`），`--once` 调 `Work` 一次并输出结果；`ScheduleRun` 调 `Check`+`Run`；`ScheduleWork` 按分钟循环且 `ctx` 取消后退出 | `go test ./console/commands -run TestQueue`、`TestSchedule` |
 | `console/commands` serve | `HTTPServe(srv)` 调 `srv.Run(ctx)`；`ctx` 取消后优雅停机返回 nil；`web.Server` 的监听/信号/停机行为已在 web 包测试覆盖 | `go test ./console/commands -run TestServe` |

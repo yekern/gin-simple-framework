@@ -153,7 +153,7 @@ logging/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 配置与校验 | `ConfigFromEnv` 读取各键与默认值：`LOG_LEVEL` 默认 `info`，不随 `APP_DEBUG` 变化；`APP_TIMEZONE` 非法时经 `config.AppFromEnv` 记入 `env.Err()`；直接构造 `Config` 时非法 mode/level/format/timezone、负数 retention、console+file 同时关闭由 `New` 返回错误 | `go test ./logging -run TestConfig` |
 | 文本与 JSON 输出 | text/json 均可读/可解析；每条一行；含 time/level/msg/attrs；level 过滤生效 | `go test ./logging -run TestFormat` |

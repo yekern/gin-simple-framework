@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：实现中（阶段 0：config），任务状态见 [`tasks.md`](tasks.md)
+> 当前阶段：全部模块已实现（T01–T52 已完成），任务状态见 [`tasks.md`](tasks.md)
 > 唯一任务状态来源：[`docs/tasks.md`](tasks.md)
 
 ## 设计文档

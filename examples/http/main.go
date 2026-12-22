@@ -1,13 +1,13 @@
-// 这是 web + routing 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前框架各包还没实现，这个文件暂时不能编译；看的是写法风格。
+// web + routing 包用法示例：统一封套、校验、CORS、资源路由、命名中间件与全局 Fallback。
 package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 
 	"github.com/yekern/gin-simple-framework/config"
 	"github.com/yekern/gin-simple-framework/i18n"
+	"github.com/yekern/gin-simple-framework/logging"
 	"github.com/yekern/gin-simple-framework/routing"
 	"github.com/yekern/gin-simple-framework/validation"
 	"github.com/yekern/gin-simple-framework/web"
@@ -110,36 +110,51 @@ func main() {
 
 	// 先从 env 读各组件的配置，再统一检查错误（缺失/非法一次列全，不含敏感值）
 	appCfg := config.AppFromEnv(env)
+	logCfg := logging.ConfigFromEnv(env)
 	cfg := web.ConfigFromEnv(env)
 	corsCfg := web.CORSConfigFromEnv(env)
 	if err := env.Err(); err != nil {
-		log.Fatal(err)
+		slog.Error("配置错误", "err", err)
+		return
 	}
+	logger, closeLog, err := logging.New(logCfg)
+	if err != nil {
+		slog.Error("日志初始化失败", "err", err)
+		return
+	}
+	defer closeLog()
+	slog.SetDefault(logger)
+	cfg.Logger = logger
+	cfg.Server.Logger = logger
 
 	// i18n + validation：校验引擎挂到 gin binding.Validator（routing.New 负责 InstallGin）
 	tr, err := i18n.New(appCfg.Locale, appCfg.FallbackLocale)
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("翻译器初始化失败", "err", err)
+		return
 	}
 	v, err := validation.New(
 		validation.WithTranslator(tr),
 		validation.WithDefaultLocale(appCfg.Locale),
 	)
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("校验器初始化失败", "err", err)
+		return
 	}
 	cfg.Validator = v
 
 	// routing.New(web.Config)：创建包装 gin 的 Engine（gin 模式/代理/validator/Recovery）
 	r, err := routing.New(cfg)
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("路由初始化失败", "err", err)
+		return
 	}
 
 	// CORS：底层 gin-contrib/cors；CORS_ALLOWED_ORIGINS 为空时返回放行的 no-op
 	corsMW, err := web.CORS(corsCfg)
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("CORS 初始化失败", "err", err)
+		return
 	}
 
 	// 全局中间件：跨域（预检 OPTIONS 在此直接响应）→ 按 Accept-Language 切换语言
@@ -176,6 +191,7 @@ func main() {
 	// web.NewServer 是 http.Handler；Server.Run 监听前会自动调用 r.Build() 校验路由
 	srv := web.NewServer(r, cfg.Server)
 	if err := srv.Run(context.Background()); err != nil {
-		log.Fatal(err)
+		logger.Error("服务启动失败", "err", err)
+		return
 	}
 }

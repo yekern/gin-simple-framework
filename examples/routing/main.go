@@ -1,15 +1,15 @@
-// 这是 routing 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前框架各包还没实现，这个文件暂时不能编译；看的是写法风格。
+// routing 包用法示例：路由组、命名路由/URL、约束、资源路由、Fallback、Without 与 Build。
 package main
 
 import (
 	"context"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/yekern/gin-simple-framework/config"
+	"github.com/yekern/gin-simple-framework/logging"
 	"github.com/yekern/gin-simple-framework/routing"
 	"github.com/yekern/gin-simple-framework/web"
 )
@@ -74,22 +74,35 @@ func AuthMiddleware(c *web.Context) {
 
 func main() {
 	env := config.NewEnv(".env")
+	logCfg := logging.ConfigFromEnv(env)
 	cfg := web.ConfigFromEnv(env) // APP_DEBUG、HTTP_*、HTTP_TRUSTED_PROXIES
 	corsCfg := web.CORSConfigFromEnv(env)
 	if err := env.Err(); err != nil {
-		log.Fatal(err)
+		slog.Error("配置错误", "err", err)
+		return
 	}
+	logger, closeLog, err := logging.New(logCfg)
+	if err != nil {
+		slog.Error("日志初始化失败", "err", err)
+		return
+	}
+	defer closeLog()
+	slog.SetDefault(logger)
+	cfg.Logger = logger
+	cfg.Server.Logger = logger
 
 	// routing.New(web.Config)：创建包装 gin 的 Engine
 	r, err := routing.New(cfg)
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("路由初始化失败", "err", err)
+		return
 	}
 
 	// CORS：底层 gin-contrib/cors；CORS_ALLOWED_ORIGINS 为空时返回放行的 no-op
 	corsMW, err := web.CORS(corsCfg)
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("CORS 初始化失败", "err", err)
+		return
 	}
 
 	// 全局中间件（原始 gin.HandlerFunc 直接可用；预检 OPTIONS 由 corsMW 处理）
@@ -134,20 +147,23 @@ func main() {
 	// 命名路由生成 URL
 	url, err := r.URL("api.users.show", map[string]string{"id": "42"})
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("生成 URL 失败", "err", err)
+		return
 	}
-	log.Printf("api.users.show -> %s", url) // /api/v1/users/42
+	logger.Info("生成 URL", "name", "api.users.show", "url", url) // /api/v1/users/42
 
 	// 启动前校验并注册到 gin；Server.Run 也会自动调用 Build
 	if err := r.Build(); err != nil {
-		log.Fatal(err)
+		logger.Error("路由构建失败", "err", err)
+		return
 	}
 	for _, ri := range r.Routes() {
-		log.Printf("%v %s name=%q middleware=%v", ri.Methods, ri.Path, ri.Name, ri.Middleware)
+		logger.Info("路由", "methods", ri.Methods, "path", ri.Path, "name", ri.Name, "middleware", ri.Middleware)
 	}
 
 	srv := web.NewServer(r, cfg.Server)
 	if err := srv.Run(context.Background()); err != nil {
-		log.Fatal(err)
+		logger.Error("服务启动失败", "err", err)
+		return
 	}
 }

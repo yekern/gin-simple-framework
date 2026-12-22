@@ -19,6 +19,22 @@ import (
 
 var middlewareNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
+const (
+	methodNotAllowedCode = 40500
+	methodNotAllowedMsg  = "请求方法不允许"
+
+	defaultFallbackID = 0
+)
+
+type fallbackSelectionKey struct{}
+
+type fallbackDef struct {
+	id      int
+	prefix  string
+	group   *RouterGroup
+	handler web.DataHandlerFunc
+}
+
 var anyMethods = []string{
 	http.MethodGet,
 	http.MethodPost,
@@ -35,13 +51,16 @@ var anyMethods = []string{
 type Engine struct {
 	*gin.Engine
 
-	cfg      web.Config
-	root     RouterGroup
-	routes   []*Route
-	built    bool
-	buildErr error
-	lateErr  []error
-	mu       sync.Mutex
+	cfg          web.Config
+	root         RouterGroup
+	routes       []*Route
+	fallbacks    []*fallbackDef
+	nextFallback int
+	resourceErrs []error
+	built        bool
+	buildErr     error
+	lateErr      []error
+	mu           sync.Mutex
 }
 
 // New creates an Engine from cfg: configures trusted proxies, installs the
@@ -176,6 +195,35 @@ func (e *Engine) Fallback(h web.DataHandlerFunc) {
 	e.root.Fallback(h)
 }
 
+func (e *Engine) registerFallback(g *RouterGroup, h web.DataHandlerFunc) {
+	if h == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.built {
+		e.lateErr = append(e.lateErr, fmt.Errorf("routing: fallback registered after Build for prefix %q", g.prefix))
+		return
+	}
+	e.nextFallback++
+	e.fallbacks = append(e.fallbacks, &fallbackDef{
+		id:      e.nextFallback,
+		prefix:  g.prefix,
+		group:   g.clone(),
+		handler: h,
+	})
+}
+
+func (e *Engine) recordResourceError(err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.built {
+		e.lateErr = append(e.lateErr, err)
+		return
+	}
+	e.resourceErrs = append(e.resourceErrs, err)
+}
+
 // RouteInfo describes one recorded route for route listing and debugging.
 type RouteInfo struct {
 	Methods    []string
@@ -207,11 +255,23 @@ func routeLabel(r *Route) string {
 }
 
 func validateRouteMiddlewareNames(route *Route, label string) []error {
+	return validateGroupMiddlewareNames(route.group, route.without, label)
+}
+
+func validateGroupMiddlewareNames(group *RouterGroup, extraWithout []string, label string) []error {
 	var errs []error
 	seen := make(map[string]bool)
-	excluded := route.excludedNames()
-	if route.group != nil {
-		for _, entry := range route.group.middleware {
+	excluded := make(map[string]bool)
+	if group != nil {
+		for _, name := range group.without {
+			excluded[name] = true
+		}
+	}
+	for _, name := range extraWithout {
+		excluded[name] = true
+	}
+	if group != nil {
+		for _, entry := range group.middleware {
 			if !entry.named {
 				continue
 			}
@@ -228,13 +288,13 @@ func validateRouteMiddlewareNames(route *Route, label string) []error {
 			}
 			seen[entry.name] = true
 		}
-		for _, name := range route.group.without {
+		for _, name := range group.without {
 			if !middlewareNamePattern.MatchString(name) {
 				errs = append(errs, fmt.Errorf("routing: %s Without(%q) has invalid middleware name", label, name))
 			}
 		}
 	}
-	for _, name := range route.without {
+	for _, name := range extraWithout {
 		if !middlewareNamePattern.MatchString(name) {
 			errs = append(errs, fmt.Errorf("routing: %s Without(%q) has invalid middleware name", label, name))
 		}
@@ -243,7 +303,7 @@ func validateRouteMiddlewareNames(route *Route, label string) []error {
 }
 
 func (e *Engine) validateRoutes() []error {
-	var errs []error
+	errs := append([]error(nil), e.resourceErrs...)
 	seenMethods := make(map[string]*Route)
 	seenNames := make(map[string]*Route)
 
@@ -306,6 +366,13 @@ func (e *Engine) validateRoutes() []error {
 			}
 			seenMethods[key] = route
 		}
+	}
+	for _, def := range e.fallbacks {
+		label := fmt.Sprintf("fallback for prefix %q", normalizeFallbackPrefix(def.prefix))
+		if !isStaticFallbackPrefix(def.prefix) {
+			errs = append(errs, fmt.Errorf("routing: %s prefix must not contain parameters", label))
+		}
+		errs = append(errs, validateGroupMiddlewareNames(def.group, nil, label)...)
 	}
 	return errs
 }
@@ -450,11 +517,134 @@ func (e *Engine) Build() error {
 			}
 		}
 	}
+	if len(errs) == 0 {
+		e.installErrorHandlers()
+	}
 	if len(errs) > 0 {
 		e.buildErr = errors.Join(errs...)
 	}
 	e.built = true
 	return e.buildErr
+}
+
+func normalizeFallbackPrefix(prefix string) string {
+	trimmed := strings.Trim(prefix, "/")
+	if trimmed == "" {
+		return ""
+	}
+	return "/" + trimmed
+}
+
+func isStaticFallbackPrefix(prefix string) bool {
+	for _, segment := range strings.Split(prefix, "/") {
+		if strings.HasPrefix(segment, ":") || strings.HasPrefix(segment, "*") {
+			return false
+		}
+	}
+	return true
+}
+
+func matchFallbackPrefix(path, prefix string) (string, bool) {
+	normalized := normalizeFallbackPrefix(prefix)
+	if normalized == "" {
+		return strings.TrimPrefix(path, "/"), true
+	}
+	if path == normalized {
+		return "", true
+	}
+	if strings.HasPrefix(path, normalized+"/") {
+		return path[len(normalized)+1:], true
+	}
+	return "", false
+}
+
+func (e *Engine) installErrorHandlers() {
+	e.Engine.HandleMethodNotAllowed = true
+	defs := append([]*fallbackDef(nil), e.fallbacks...)
+	rootMW := e.root.effectiveMiddleware()
+	fail404 := web.WrapWith(func(*web.Context) (any, error) {
+		return nil, web.NewBizError(notFoundCode, notFoundMsg)
+	}, web.WrapOptions{Debug: e.cfg.Debug, Logger: e.cfg.Logger})
+	fail405 := web.WrapWith(func(*web.Context) (any, error) {
+		return nil, web.NewBizError(methodNotAllowedCode, methodNotAllowedMsg)
+	}, web.WrapOptions{Debug: e.cfg.Debug, Logger: e.cfg.Logger})
+
+	e.Engine.NoRoute(e.buildNoRouteChain(defs, rootMW, fail404)...)
+	noMethodChain := make([]gin.HandlerFunc, 0, len(rootMW)+1)
+	noMethodChain = append(noMethodChain, rootMW...)
+	noMethodChain = append(noMethodChain, fail405)
+	e.Engine.NoMethod(noMethodChain...)
+}
+
+func (e *Engine) buildNoRouteChain(defs []*fallbackDef, rootMW []gin.HandlerFunc, fail404 gin.HandlerFunc) []gin.HandlerFunc {
+	wrapped := make(map[int]gin.HandlerFunc, len(defs))
+	for _, def := range defs {
+		wrapped[def.id] = web.WrapWith(def.handler, web.WrapOptions{Debug: e.cfg.Debug, Logger: e.cfg.Logger})
+	}
+
+	defMiddleware := make([][]gin.HandlerFunc, len(defs))
+	capacity := 2 + len(rootMW)
+	for i, def := range defs {
+		defMiddleware[i] = def.group.effectiveMiddleware()
+		capacity += len(defMiddleware[i])
+	}
+	chain := make([]gin.HandlerFunc, 0, capacity)
+
+	chain = append(chain, func(c *gin.Context) {
+		selected := defaultFallbackID
+		bestLen := -1
+		rest := ""
+		path := c.Request.URL.Path
+		for _, def := range defs {
+			candidateRest, matched := matchFallbackPrefix(path, def.prefix)
+			if !matched {
+				continue
+			}
+			prefixLen := len(normalizeFallbackPrefix(def.prefix))
+			if prefixLen >= bestLen {
+				bestLen = prefixLen
+				selected = def.id
+				rest = candidateRest
+			}
+		}
+		c.Set(fallbackSelectionKey{}, selected)
+		c.Params = c.Params[:0]
+		if selected != defaultFallbackID {
+			c.Params = append(c.Params, gin.Param{Key: "fallback", Value: rest})
+		}
+		c.Next()
+	})
+
+	for i, def := range defs {
+		id := def.id
+		for _, mw := range defMiddleware[i] {
+			middleware := mw
+			chain = append(chain, func(c *gin.Context) {
+				if c.GetInt(fallbackSelectionKey{}) != id {
+					return
+				}
+				middleware(c)
+			})
+		}
+	}
+	for _, mw := range rootMW {
+		middleware := mw
+		chain = append(chain, func(c *gin.Context) {
+			if c.GetInt(fallbackSelectionKey{}) != defaultFallbackID {
+				return
+			}
+			middleware(c)
+		})
+	}
+	chain = append(chain, func(c *gin.Context) {
+		selected := c.GetInt(fallbackSelectionKey{})
+		if handler, ok := wrapped[selected]; ok {
+			handler(c)
+			return
+		}
+		fail404(c)
+	})
+	return chain
 }
 
 // ServeHTTP lazily builds the engine, then serves the request.

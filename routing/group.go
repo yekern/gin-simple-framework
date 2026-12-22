@@ -27,7 +27,6 @@ type RouterGroup struct {
 	wheres     map[string]Constraint
 	timeout    time.Duration
 	timeoutSet bool
-	fallback   web.DataHandlerFunc
 }
 
 func joinRoutePath(base, relative string) string {
@@ -143,9 +142,24 @@ func (g *RouterGroup) Without(names ...string) *RouterGroup {
 	return child
 }
 
+func (g *RouterGroup) effectiveMiddleware() []gin.HandlerFunc {
+	excluded := make(map[string]bool)
+	for _, name := range g.without {
+		excluded[name] = true
+	}
+	var chain []gin.HandlerFunc
+	for _, entry := range g.middleware {
+		if entry.named && excluded[entry.name] {
+			continue
+		}
+		chain = append(chain, entry.handlers...)
+	}
+	return chain
+}
+
 // Fallback registers a fallback handler on this group.
 func (g *RouterGroup) Fallback(h web.DataHandlerFunc) {
-	g.fallback = h
+	g.engine.registerFallback(g, h)
 }
 
 // GET registers a GET route.
@@ -206,11 +220,16 @@ func (g *RouterGroup) Handle(method, path string, h http.Handler) *Route {
 func (g *RouterGroup) Resource(name string, r Resource) {
 	base := strings.Trim(name, "/")
 	if base == "" {
+		g.engine.recordResourceError(fmt.Errorf("routing: resource name must not be empty"))
 		return
 	}
 	param := r.Parameter
 	if param == "" {
 		param = "id"
+	}
+	if !resourceParamPattern.MatchString(param) {
+		g.engine.recordResourceError(fmt.Errorf("routing: resource %q parameter %q is invalid", base, param))
+		return
 	}
 	collection := "/" + base
 	member := collection + "/:" + param

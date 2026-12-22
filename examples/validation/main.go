@@ -1,17 +1,17 @@
-// validation 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 validation 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// validation 包用法示例：自定义规则、翻译消息与 routing/gin 接入。
 package main
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"regexp"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/yekern/gin-simple-framework/config"
 	"github.com/yekern/gin-simple-framework/i18n"
+	"github.com/yekern/gin-simple-framework/logging"
 	"github.com/yekern/gin-simple-framework/routing"
 	"github.com/yekern/gin-simple-framework/validation"
 	"github.com/yekern/gin-simple-framework/web"
@@ -35,14 +35,25 @@ func validateUsername(fl validator.FieldLevel) bool {
 func main() {
 	env := config.NewEnv(".env")
 	appCfg := config.AppFromEnv(env)
+	logCfg := logging.ConfigFromEnv(env)
 	webCfg := web.ConfigFromEnv(env)
 	if err := env.Err(); err != nil {
-		log.Fatal(err)
+		slog.Error("配置错误", "err", err)
+		return
 	}
+	logger, closeLog, err := logging.New(logCfg)
+	if err != nil {
+		slog.Error("日志初始化失败", "err", err)
+		return
+	}
+	defer closeLog()
+	slog.SetDefault(logger)
+	webCfg.Logger = logger
 
 	tr, err := i18n.New(appCfg.Locale, appCfg.FallbackLocale)
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("翻译器初始化失败", "err", err)
+		return
 	}
 
 	// 可选：用翻译器覆盖校验消息 / 字段显示名（同名 key 优先于 validation 内置消息）
@@ -55,12 +66,14 @@ func main() {
 		validation.WithDefaultLocale(appCfg.Locale),
 	) // 不传 WithTranslator 时用内置 zh-CN/en 消息
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("校验器初始化失败", "err", err)
+		return
 	}
 
 	// 自定义规则：tag、校验函数、兜底消息（翻译器里有 validation.<tag> 时优先）
 	if err := v.Register("username_safe", validateUsername, "用户名只能包含字母、数字和下划线"); err != nil {
-		log.Fatal(err)
+		logger.Error("注册校验规则失败", "err", err)
+		return
 	}
 
 	bad := &CreateUserReq{
@@ -80,7 +93,8 @@ func main() {
 			fmt.Printf("  field=%s rule=%s param=%q message=%s\n", f.Field, f.Rule, f.Param, f.Message)
 		}
 	} else if err != nil {
-		log.Fatal(err) // 非法用法等非校验错误
+		logger.Error("校验失败", "err", err) // 非法用法等非校验错误
+		return
 	}
 
 	// 同一份结构体切英文：内置规则用 en 内置消息；自定义规则没配英文消息时用注册时传入的兜底消息
@@ -98,7 +112,8 @@ func main() {
 		Age:      20,
 	}
 	if err := v.Validate(context.Background(), ok); err != nil {
-		log.Fatal(err)
+		logger.Error("校验失败", "err", err)
+		return
 	}
 	fmt.Println("valid: ok")
 
@@ -107,7 +122,8 @@ func main() {
 	webCfg.Validator = v
 	r, err := routing.New(webCfg)
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("路由初始化失败", "err", err)
+		return
 	}
 	r.Use(web.Locale(tr))
 	_ = r // 业务路由如 api.POST("/users", CreateUser)

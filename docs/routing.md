@@ -1,6 +1,6 @@
 # routing 设计（gin 路由增强）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/routing/main.go`、`examples/http/main.go`、`examples/app/internal/routes/routes.go`
 > 包路径：`github.com/yekern/gin-simple-framework/routing`
 > 关联文档：[web.md](web.md)、[console.md](console.md)、[validation.md](validation.md)
@@ -200,7 +200,7 @@ api.Fallback(func(c *web.Context) (any, error) { // 前缀 fallback：只处理 
 ```
 
 - 默认没有自定义 fallback 时使用上表默认响应；fallback 走 `web.WrapWith`（同一 `cfg.Debug`/`cfg.Logger`，统一成功/错误封套），可用 `Fail`/`BizError`，也可直接写响应；
-- 组级 fallback 前缀取最长匹配；组 fallback 执行该组的继承中间件链（根/组 `Use`/`UseNamed`，应用该组 `Without` 过滤），不执行路由级中间件；未匹配部分去掉前导 `/` 写到 `c.Param("fallback")`（无则为空串）；前缀 fallback 不影响其它前缀的 404；
+- 组级 fallback 前缀取最长匹配；组 fallback 执行该组的继承中间件链（根/组 `Use`/`UseNamed`，应用该组 `Without` 过滤），不执行路由级中间件；未匹配部分去掉前导 `/` 写到 `c.Param("fallback")`（无则为空串）；前缀 fallback 不影响其它前缀的 404；fallback 前缀必须是静态路径，包含 `:param`/`*param` 时 `Build` 报错；
 - 参数约束失败直接返回 `40400` 默认封套，**不进入自定义 Fallback**，也不执行 handler；约束失败作为正常已匹配路由处理（中间件已运行）；
 - 404/405 与普通响应一样经过全局中间件（`RequestID`、`AccessLog`），日志 `component=http`、业务码/状态；`OPTIONS` 预检由 CORS 中间件处理，不在这两个 handler 内特殊处理。
 
@@ -243,7 +243,7 @@ routing/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 正常路由与 Wrap | `GET/POST` 等经 `routing.Engine` 注册；handler 返回 `(data,nil)` 自动成功、error 自动失败、已写响应不重复写；`Match` 多方法/空方法=全部；`Handle(http.Handler)` 不套封套 | `go test ./routing -run TestRouteWrap` |
 | Engine 转发与原生入口 | `r.GET/Group/Use/UseNamed/...` 可用且无歧义；`r.Engine.Static/Run/Handle` 原生 gin 可用；`Handle` 是 raw http.Handler 版本，不套封套 | `go test ./routing -run TestEngineMethods` |

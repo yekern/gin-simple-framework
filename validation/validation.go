@@ -11,11 +11,17 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
 	"github.com/yekern/gin-simple-framework/i18n"
 )
 
 var customTagRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+var (
+	activeMu sync.RWMutex
+	active   *Validator
+)
 
 // Validator wraps a validator/v10 engine configured with the binding tag and
 // json field names, plus message translation state.
@@ -216,6 +222,90 @@ type FieldError struct {
 	Rule    string // binding rule name, e.g. required, email, mobile, min
 	Param   string // rule parameter, e.g. min=8 -> "8"; empty when none
 	Message string // translated message without the field prefix
+}
+
+// InstallGin installs v as gin's global binding validator and as the active
+// validator used by package-level Translate. It replaces any previously
+// installed validator. Call it during startup before serving requests; gin
+// reads binding.Validator without synchronization. v must not be nil.
+func InstallGin(v *Validator) error {
+	if v == nil {
+		return errors.New("validation: InstallGin requires a non-nil validator")
+	}
+	activeMu.Lock()
+	active = v
+	binding.Validator = &ginValidator{v: v}
+	activeMu.Unlock()
+	return nil
+}
+
+// Translate translates err with the active validator installed by InstallGin.
+// When no validator has been installed, a default validator is created lazily.
+// Non-validation errors return (nil, false).
+func Translate(ctx context.Context, err error) (*Errors, bool) {
+	v := activeOrNew()
+	if v == nil {
+		return nil, false
+	}
+	return v.Errors(ctx, err)
+}
+
+func activeOrNew() *Validator {
+	activeMu.RLock()
+	v := active
+	activeMu.RUnlock()
+	if v != nil {
+		return v
+	}
+	activeMu.Lock()
+	defer activeMu.Unlock()
+	if active == nil {
+		created, err := New()
+		if err != nil {
+			return nil
+		}
+		active = created
+	}
+	return active
+}
+
+type ginValidator struct {
+	v *Validator
+}
+
+var _ binding.StructValidator = (*ginValidator)(nil)
+
+func (g *ginValidator) ValidateStruct(obj any) error {
+	if obj == nil {
+		return nil
+	}
+	value := reflect.ValueOf(obj)
+	switch value.Kind() {
+	case reflect.Ptr:
+		if value.IsNil() {
+			return nil
+		}
+		return g.ValidateStruct(value.Elem().Interface())
+	case reflect.Struct:
+		return g.v.Struct(obj)
+	case reflect.Slice, reflect.Array:
+		var errs binding.SliceValidationError
+		for i := range value.Len() {
+			if err := g.ValidateStruct(value.Index(i).Interface()); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if len(errs) == 0 {
+			return nil
+		}
+		return errs
+	default:
+		return nil
+	}
+}
+
+func (g *ginValidator) Engine() any {
+	return g.v.engine
 }
 
 func jsonFieldName(fld reflect.StructField) string {

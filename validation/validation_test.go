@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
 	"github.com/yekern/gin-simple-framework/i18n"
 )
@@ -661,6 +666,223 @@ func TestI18n(t *testing.T) {
 		verrs, ok := v.Errors(i18n.WithLocale(context.Background(), "en"), err)
 		if !ok || verrs.Fields[0].Message != "is required" {
 			t.Fatalf("wrapped errors = %+v, %v", verrs, ok)
+		}
+	})
+}
+
+func TestGin(t *testing.T) {
+	type req struct {
+		Name string `json:"name" binding:"required"`
+	}
+
+	activeMu.Lock()
+	savedActive, savedGin := active, binding.Validator
+	active = nil
+	activeMu.Unlock()
+	t.Cleanup(func() {
+		activeMu.Lock()
+		active = savedActive
+		binding.Validator = savedGin
+		activeMu.Unlock()
+	})
+
+	t.Run("InstallGin rejects nil", func(t *testing.T) {
+		if err := InstallGin(nil); err == nil {
+			t.Fatal("InstallGin(nil) should error")
+		}
+	})
+
+	t.Run("Translate lazily creates a default validator", func(t *testing.T) {
+		source := newValidator(t)
+		raw := source.Struct(&req{})
+		verrs, ok := Translate(context.Background(), raw)
+		if !ok || verrs == nil {
+			t.Fatalf("Translate = %v, %v", verrs, ok)
+		}
+		if verrs.Fields[0].Message != "不能为空" {
+			t.Fatalf("lazy default message = %q", verrs.Fields[0].Message)
+		}
+		if _, ok := Translate(context.Background(), errors.New("not validation")); ok {
+			t.Fatal("Translate should reject non-validation errors")
+		}
+	})
+
+	t.Run("concurrent lazy initialization", func(t *testing.T) {
+		activeMu.Lock()
+		active = nil
+		activeMu.Unlock()
+		source := newValidator(t)
+		raw := source.Struct(&req{})
+		errCh := make(chan error, 8)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				verrs, ok := Translate(context.Background(), raw)
+				if !ok || len(verrs.Fields) != 1 || verrs.Fields[0].Message != "不能为空" {
+					errCh <- fmt.Errorf("concurrent lazy Translate: %+v, %v", verrs, ok)
+				}
+			}()
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("gin ShouldBindJSON uses installed validator", func(t *testing.T) {
+		gin.SetMode(gin.TestMode)
+		tr, err := i18n.New("zh-CN", "en")
+		if err != nil {
+			t.Fatalf("i18n.New: %v", err)
+		}
+		v := newValidator(t, WithTranslator(tr))
+		usernameSafe := func(fl validator.FieldLevel) bool {
+			s := fl.Field().String()
+			for i := range len(s) {
+				c := s[i]
+				if !('a' <= c && c <= 'z') && !('A' <= c && c <= 'Z') && !('0' <= c && c <= '9') && c != '_' {
+					return false
+				}
+			}
+			return s != ""
+		}
+		if err := v.Register("username_safe", usernameSafe, "用户名只能包含字母、数字和下划线"); err != nil {
+			t.Fatalf("Register: %v", err)
+		}
+		if err := InstallGin(v); err != nil {
+			t.Fatalf("InstallGin: %v", err)
+		}
+		engine, ok := binding.Validator.Engine().(*validator.Validate)
+		if !ok || engine != v.engine {
+			t.Fatalf("binding.Validator.Engine() = %T, want installed engine", binding.Validator.Engine())
+		}
+
+		type createReq struct {
+			Username string `json:"username" binding:"required,username_safe"`
+			Email    string `json:"email" binding:"required,email"`
+			Mobile   string `json:"mobile" binding:"required,mobile"`
+		}
+		var bindErr error
+		r := gin.New()
+		r.POST("/users", func(c *gin.Context) {
+			var req createReq
+			if err := c.ShouldBindJSON(&req); err != nil {
+				bindErr = err
+				c.Status(http.StatusOK)
+				return
+			}
+			c.Status(http.StatusNoContent)
+		})
+		httpReq := httptest.NewRequest(http.MethodPost, "/users",
+			strings.NewReader(`{"username":"bad!","email":"bad","mobile":"12345"}`))
+		httpReq.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(httptest.NewRecorder(), httpReq)
+
+		if bindErr == nil {
+			t.Fatal("ShouldBindJSON should return validation errors")
+		}
+		var raw validator.ValidationErrors
+		if !errors.As(bindErr, &raw) {
+			t.Fatalf("bind error = %T, want validator.ValidationErrors", bindErr)
+		}
+		if len(raw) != 3 {
+			t.Fatalf("got %d field errors, want 3: %v", len(raw), raw)
+		}
+		if raw[0].Field() != "username" || raw[0].Tag() != "username_safe" {
+			t.Fatalf("first error = field %q tag %q", raw[0].Field(), raw[0].Tag())
+		}
+		if raw[1].Field() != "email" || raw[1].Tag() != "email" {
+			t.Fatalf("second error = field %q tag %q", raw[1].Field(), raw[1].Tag())
+		}
+		if raw[2].Field() != "mobile" || raw[2].Tag() != "mobile" {
+			t.Fatalf("third error = field %q tag %q", raw[2].Field(), raw[2].Tag())
+		}
+
+		en, ok := Translate(i18n.WithLocale(context.Background(), "en"), bindErr)
+		if !ok {
+			t.Fatal("Translate should accept gin validation errors")
+		}
+		want := "username: 用户名只能包含字母、数字和下划线; email: must be a valid email address; mobile: must be a valid mobile number"
+		if en.Error() != want {
+			t.Fatalf("translated = %q, want %q", en.Error(), want)
+		}
+		zh, ok := Translate(context.Background(), bindErr)
+		if !ok || zh.Fields[1].Message != "邮箱格式不正确" {
+			t.Fatalf("zh translation = %+v, %v", zh, ok)
+		}
+	})
+
+	t.Run("Translate uses active validator and install replaces it", func(t *testing.T) {
+		v := newValidator(t, WithDefaultLocale("en"))
+		if err := InstallGin(v); err != nil {
+			t.Fatalf("InstallGin: %v", err)
+		}
+		raw := v.Struct(&req{})
+		verrs, ok := Translate(context.Background(), raw)
+		if !ok || verrs.Fields[0].Message != "is required" {
+			t.Fatalf("active en translation = %+v, %v", verrs, ok)
+		}
+
+		existing := &Errors{Fields: []FieldError{{Field: "x", Rule: "r", Message: "m"}}}
+		same, ok := Translate(context.Background(), existing)
+		if !ok || same != existing {
+			t.Fatal("Translate should return an existing *Errors unchanged")
+		}
+
+		if err := InstallGin(nil); err == nil {
+			t.Fatal("InstallGin(nil) should error")
+		}
+		verrs, ok = Translate(context.Background(), raw)
+		if !ok || verrs.Fields[0].Message != "is required" {
+			t.Fatalf("failed InstallGin should keep active validator: %+v, %v", verrs, ok)
+		}
+
+		zh := newValidator(t, WithDefaultLocale("zh-CN"))
+		if err := InstallGin(zh); err != nil {
+			t.Fatalf("InstallGin replace: %v", err)
+		}
+		verrs, ok = Translate(context.Background(), zh.Struct(&req{}))
+		if !ok || verrs.Fields[0].Message != "不能为空" {
+			t.Fatalf("replaced active translation = %+v, %v", verrs, ok)
+		}
+	})
+
+	t.Run("concurrent Translate and Validate", func(t *testing.T) {
+		tr, err := i18n.New("zh-CN", "en")
+		if err != nil {
+			t.Fatalf("i18n.New: %v", err)
+		}
+		v := newValidator(t, WithTranslator(tr))
+		if err := InstallGin(v); err != nil {
+			t.Fatalf("InstallGin: %v", err)
+		}
+		raw := v.Struct(&req{})
+		ctx := i18n.WithLocale(context.Background(), "en")
+		errCh := make(chan error, 16)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 100 {
+					if verrs, ok := Translate(ctx, raw); !ok || len(verrs.Fields) != 1 || verrs.Fields[0].Message != "is required" {
+						errCh <- fmt.Errorf("concurrent Translate: %+v, %v", verrs, ok)
+						return
+					}
+					if err := v.Validate(ctx, &req{}); err == nil {
+						errCh <- errors.New("concurrent Validate returned nil")
+						return
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatal(err)
 		}
 	})
 }

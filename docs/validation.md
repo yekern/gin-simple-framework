@@ -1,6 +1,6 @@
 # validation 设计（表单/结构体校验 + 错误翻译）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/validation/main.go`
 > 包路径：`github.com/yekern/gin-simple-framework/validation`
 > 关联文档：[web.md](web.md)、[i18n.md](i18n.md)、[config.md](config.md)

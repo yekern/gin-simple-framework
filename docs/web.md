@@ -1,6 +1,6 @@
 # web 设计（gin 增强封装）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/http/main.go`、`examples/routing/main.go`
 > 包路径：`github.com/yekern/gin-simple-framework/web`
 > 关联文档：[routing.md](routing.md)、[validation.md](validation.md)、[i18n.md](i18n.md)
@@ -328,7 +328,7 @@ web/
 | CORS | `CORSConfigFromEnv` 读取 CORS_* 与默认值，非法 bool/duration 进 `env.Err()`；`CORS` 校验 `*`+credentials、负 MaxAge 返回 error；允许来源预检 204 带 CORS 头、不允许预检 403；普通请求带 `Vary: Origin`；`*` 允许所有来源（credentials 时拒绝）；`AllowOriginFunc` 优先；`AllowWildcard` 模式生效；AllowedOrigins 空返回 no-op（无 CORS 头）；CORS 挂在全局时不拦截普通请求，错误响应不被改写 | `go test ./web -run TestCORS` |
 | Server 与停机 | `Run` 端口占用返回错误；`Serve(ctx, ln)` 使用 `127.0.0.1:0` 可测取消后等待在途请求、超时返回错误；handler 实现 `Build() error` 且失败时不监听；`httptest` 直接测 Engine | `go test ./web -run TestServer` |
 
-## 待确认（少量默认）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

@@ -447,6 +447,23 @@ func TestManagerFailures(t *testing.T) {
 		}
 	})
 
+	t.Run("postgres parse errors redact DSN", func(t *testing.T) {
+		p := plannedConnection{
+			name:   "default",
+			driver: "postgres",
+			cfg:    ConnectionConfig{Password: "TopSecretPw9"},
+		}
+		dsn := "postgres://postgres:TopSecretPw9@127.0.0.1:5432/appdb?sslmode=bogus&timezone=Asia/Shanghai"
+		cause := errors.New("cannot parse `postgres://postgres:xxxxx@127.0.0.1:5432/appdb?sslmode=bogus&timezone=Asia/Shanghai`: sslmode is invalid")
+		err := connectionError(p, dsn, "open", cause)
+		assertErrorContains(t, err, "default", "open failed")
+		for _, leaked := range []string{"postgres://", "xxxxx", "TopSecretPw9", "sslmode="} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Fatalf("error leaked %q: %v", leaked, err)
+			}
+		}
+	})
+
 	t.Run("sqlite open failure", func(t *testing.T) {
 		env := databaseTestEnv(t, map[string]string{
 			"DB_DRIVER":   "sqlite",
@@ -582,6 +599,15 @@ func TestOpenValidation(t *testing.T) {
 				return c
 			},
 			want: "port",
+		},
+		{
+			name: "postgres invalid sslmode",
+			conn: func() ConnectionConfig {
+				c := validPostgres
+				c.SSLMode = "bogus"
+				return c
+			},
+			want: "sslmode",
 		},
 		{
 			name: "postgres empty host",

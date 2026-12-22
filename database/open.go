@@ -26,7 +26,10 @@ import (
 
 const defaultTimezone = "Asia/Shanghai"
 
-var connectionNamePattern = regexp.MustCompile(`^[a-z0-9_]+$`)
+var (
+	connectionNamePattern = regexp.MustCompile(`^[a-z0-9_]+$`)
+	postgresURLPattern    = regexp.MustCompile("postgres(?:ql)?://[^\\s'\"`]+")
+)
 
 // Manager owns the opened database connections and the default connection name.
 type Manager struct {
@@ -47,7 +50,6 @@ type plannedConnection struct {
 // Open validates cfg, then opens and pings every configured connection in
 // ascending name order. On failure it closes any connections already opened.
 func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Manager, error) {
-	_ = logger
 	planned, loc, err := validateConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -83,7 +85,7 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Manager, error
 				return nil, fmt.Errorf("database: connection %q: %w", p.name, err)
 			}
 		}
-		db, sqlDB, err := openConnection(ctx, p, dsn)
+		db, sqlDB, err := openConnection(ctx, p, dsn, loc, cfg.Debug, logger)
 		if err != nil {
 			closeOpened()
 			return nil, err
@@ -240,6 +242,13 @@ func validateConnection(name string, cfg ConnectionConfig) (string, error) {
 	default:
 		return "", fmt.Errorf("database: connection %q: unsupported driver %q", name, cfg.Driver)
 	}
+	if driver == "postgres" {
+		switch cfg.SSLMode {
+		case "", "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+		default:
+			return "", fmt.Errorf("database: connection %q: invalid sslmode", name)
+		}
+	}
 	if cfg.MaxOpenConns < 0 {
 		return "", fmt.Errorf("database: connection %q: max open conns must not be negative", name)
 	}
@@ -269,22 +278,7 @@ func loadTimezone(name string) (*time.Location, error) {
 func buildDSN(driver string, cfg ConnectionConfig, loc *time.Location) (string, error) {
 	switch driver {
 	case "mysql":
-		c := gomysql.NewConfig()
-		c.User = cfg.User
-		c.Passwd = cfg.Password
-		c.Net = "tcp"
-		c.Addr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-		c.DBName = cfg.Database
-		c.ParseTime = true
-		if loc != nil {
-			c.Loc = loc
-		}
-		charset := cfg.Charset
-		if charset == "" {
-			charset = defaultCharset
-		}
-		c.Params = map[string]string{"charset": charset}
-		return c.FormatDSN(), nil
+		return mysqlConnectionConfig(cfg, loc).FormatDSN(), nil
 	case "postgres":
 		u := &url.URL{
 			Scheme: "postgres",
@@ -300,15 +294,48 @@ func buildDSN(driver string, cfg ConnectionConfig, loc *time.Location) (string, 
 		if sslmode == "" {
 			sslmode = defaultSSLMode
 		}
-		query := url.Values{}
-		query.Set("sslmode", sslmode)
-		u.RawQuery = query.Encode()
+		query := "sslmode=" + url.QueryEscape(sslmode)
+		if loc != nil {
+			// gorm's postgres dialector matches timezone=<IANA> in the raw DSN,
+			// so keep the location name (including '/') unescaped.
+			query += "&timezone=" + loc.String()
+		}
+		u.RawQuery = query
 		return u.String(), nil
 	case "sqlite":
 		return cfg.Database, nil
 	default:
 		return "", fmt.Errorf("unsupported driver %q", driver)
 	}
+}
+
+func mysqlConnectionConfig(cfg ConnectionConfig, loc *time.Location) *gomysql.Config {
+	c := gomysql.NewConfig()
+	c.User = cfg.User
+	c.Passwd = cfg.Password
+	c.Net = "tcp"
+	c.Addr = net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	c.DBName = cfg.Database
+	c.ParseTime = true
+	if loc != nil {
+		c.Loc = loc
+	}
+	charset := cfg.Charset
+	if charset == "" {
+		charset = defaultCharset
+	}
+	c.Params = map[string]string{"charset": charset}
+	return c
+}
+
+func mysqlTimeZoneValue(loc *time.Location, now time.Time) string {
+	_, offset := now.In(loc).Zone()
+	sign := '+'
+	if offset < 0 {
+		sign = '-'
+		offset = -offset
+	}
+	return fmt.Sprintf("'%c%02d:%02d'", sign, offset/3600, (offset%3600)/60)
 }
 
 func ensureSQLiteDir(path string) error {
@@ -327,10 +354,6 @@ func ensureSQLiteDir(path string) error {
 
 func newDialector(driver, dsn string) gorm.Dialector {
 	switch driver {
-	case "mysql":
-		// Skip gorm's eager SELECT VERSION() so pool settings and the
-		// context-aware PingContext run before any network round trip.
-		return mysql.New(mysql.Config{DSN: dsn, SkipInitializeWithVersion: true})
 	case "postgres":
 		return postgres.Open(dsn)
 	default:
@@ -338,8 +361,17 @@ func newDialector(driver, dsn string) gorm.Dialector {
 	}
 }
 
-func openConnection(ctx context.Context, p plannedConnection, dsn string) (*gorm.DB, *sql.DB, error) {
-	db, err := gorm.Open(newDialector(p.driver, dsn), &gorm.Config{DisableAutomaticPing: true})
+func openConnection(ctx context.Context, p plannedConnection, dsn string, loc *time.Location, debug bool, logger *slog.Logger) (*gorm.DB, *sql.DB, error) {
+	gormCfg := &gorm.Config{
+		DisableAutomaticPing: true,
+		Logger:               newGormLogger(logger, p.name, debug, p.cfg.SlowThreshold),
+		NowFunc:              func() time.Time { return time.Now().In(loc) },
+	}
+	if p.driver == "mysql" {
+		return openMySQLConnection(ctx, p, dsn, loc, debug, gormCfg)
+	}
+
+	db, err := gorm.Open(wrapDialector(newDialector(p.driver, dsn), debug), gormCfg)
 	if err != nil {
 		return nil, nil, connectionError(p, dsn, "open", err)
 	}
@@ -347,7 +379,53 @@ func openConnection(ctx context.Context, p plannedConnection, dsn string) (*gorm
 	if err != nil {
 		return nil, nil, connectionError(p, dsn, "open", err)
 	}
+	applyPoolSettings(sqlDB, p)
+	if err := sqlDB.PingContext(ctx); err != nil {
+		_ = sqlDB.Close()
+		return nil, nil, connectionError(p, dsn, "ping", err)
+	}
+	return db, sqlDB, nil
+}
 
+func openMySQLConnection(ctx context.Context, p plannedConnection, dsn string, loc *time.Location, debug bool, gormCfg *gorm.Config) (*gorm.DB, *sql.DB, error) {
+	connCfg := mysqlConnectionConfig(p.cfg, loc)
+	err := connCfg.Apply(gomysql.BeforeConnect(func(_ context.Context, cfg *gomysql.Config) error {
+		if cfg.Params == nil {
+			cfg.Params = make(map[string]string)
+		}
+		cfg.Params["time_zone"] = mysqlTimeZoneValue(loc, time.Now())
+		return nil
+	}))
+	if err != nil {
+		return nil, nil, connectionError(p, dsn, "open", err)
+	}
+	connector, err := gomysql.NewConnector(connCfg)
+	if err != nil {
+		return nil, nil, connectionError(p, dsn, "open", err)
+	}
+	sqlDB := sql.OpenDB(connector)
+	applyPoolSettings(sqlDB, p)
+	if err := sqlDB.PingContext(ctx); err != nil {
+		_ = sqlDB.Close()
+		return nil, nil, connectionError(p, dsn, "ping", err)
+	}
+
+	// Skip gorm's eager SELECT VERSION(): the pool is already configured and
+	// pinged with ctx, and the connection initializer has set the session zone.
+	dialector := mysql.New(mysql.Config{
+		Conn:                      sqlDB,
+		DSNConfig:                 connCfg,
+		SkipInitializeWithVersion: true,
+	})
+	db, err := gorm.Open(wrapDialector(dialector, debug), gormCfg)
+	if err != nil {
+		_ = sqlDB.Close()
+		return nil, nil, connectionError(p, dsn, "open", err)
+	}
+	return db, sqlDB, nil
+}
+
+func applyPoolSettings(sqlDB *sql.DB, p plannedConnection) {
 	maxOpen, maxIdle := p.cfg.MaxOpenConns, p.cfg.MaxIdleConns
 	if p.driver == "sqlite" && p.cfg.Database == ":memory:" {
 		maxOpen, maxIdle = 1, 1
@@ -355,12 +433,6 @@ func openConnection(ctx context.Context, p plannedConnection, dsn string) (*gorm
 	sqlDB.SetMaxOpenConns(maxOpen)
 	sqlDB.SetMaxIdleConns(maxIdle)
 	sqlDB.SetConnMaxLifetime(p.cfg.ConnMaxLifetime)
-
-	if err := sqlDB.PingContext(ctx); err != nil {
-		_ = sqlDB.Close()
-		return nil, nil, connectionError(p, dsn, "ping", err)
-	}
-	return db, sqlDB, nil
 }
 
 func connectionError(p plannedConnection, dsn, operation string, err error) error {
@@ -375,6 +447,10 @@ func connectionError(p plannedConnection, dsn, operation string, err error) erro
 	return fmt.Errorf("database: connection %q: %s failed: %w", p.name, operation, safe)
 }
 
+func redactPostgresURLs(message string) string {
+	return postgresURLPattern.ReplaceAllString(message, "[redacted]")
+}
+
 func redactError(err error, secrets ...string) error {
 	if err == nil {
 		return nil
@@ -386,6 +462,10 @@ func redactError(err error, secrets ...string) error {
 			message = strings.ReplaceAll(message, secret, "[redacted]")
 			changed = true
 		}
+	}
+	if postgresURLPattern.MatchString(message) {
+		message = redactPostgresURLs(message)
+		changed = true
 	}
 	if !changed {
 		return err

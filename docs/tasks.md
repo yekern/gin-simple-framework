@@ -3,7 +3,7 @@
 > 状态：草稿｜日期：2026-12-22
 > 设计依据：[`docs/README.md`](README.md) 列出的 16 份模块设计文档
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**阶段 1 web/routing 进行中（T13 已完成，下一步 T14）**；任务状态以本文总表为唯一来源
+> 当前阶段：**阶段 1 web/routing 进行中（T14 已完成，下一步 T15）**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -82,7 +82,7 @@ Queue：    T30 queue 核心 → T31 Worker 基本执行 → T32 Worker DLQ/租�
 | T11 | CORS：`CORSConfig`/`CORSConfigFromEnv`/`Validate`/`CORS` 薄封装 `github.com/gin-contrib/cors`；关闭时 no-op、预检 204/403、`*`+credentials 校验、AllowWildcard、大小写/空项处理 | `web/cors.go`、`web/cors_test.go` | T01、T09 | `go test -count=1 -v ./web -run '^TestCORS$'` | 已完成 |
 | T12 | `web.Server`：`ConfigFromEnv`/`ServerConfigFromEnv`、`Run`、`Serve(ctx,ln)`、`Build() error` 探测、信号与 ctx 取消、在途请求等待、关机超时；同步 `examples/config` 可编译 | `web/server.go`、`web/config.go`、`web/server_test.go` | T02、T09 | `go test -count=1 -v ./web -run '^TestServer$'`；`go build -o /dev/null ./examples/config` | 已完成 |
 | T13 | `routing.New(web.Config)` 创建 Engine：gin 模式、TrustedProxies（空传 nil）、validator 安装、Recovery、WrapWith Debug/Logger；Engine 显式转发/根组作用域骨架 | `routing/engine.go`、`routing/group.go`、对应测试 | T08、T09、T12 | `go test -count=1 -v ./routing -run '^(TestConfigDebug\|TestValidatorWiring\|TestEngineMethods)$'` | 已完成 |
-| T14 | routing 核心注册与构建：GET/POST/.../ANY、Group/Use、Route 链式对象、Name 前缀、`UseNamed`、路由表收集、`Build()` 校验/注册/panic 转 error、`URL()`、`Routes()`/RouteInfo、Build 后 lateErr | `routing/route.go`、`routing/engine.go`（Build/URL/Routes）、`routing/group.go`、对应测试 | T13 | `go test -count=1 -v ./routing -run '^(TestRouteWrap\|TestRouteChain\|TestNamedRoutes\|TestBuild)$'` | 待开始 |
+| T14 | routing 核心注册与构建：GET/POST/.../ANY、Group/Use、Route 链式对象、Name 前缀、`UseNamed`、路由表收集、`Build()` 校验/注册/panic 转 error、`URL()`、`Routes()`/RouteInfo、Build 后 lateErr | `routing/route.go`、`routing/engine.go`（Build/URL/Routes）、`routing/group.go`、对应测试 | T13 | `go test -count=1 -v ./routing -run '^(TestRouteWrap\|TestRouteChain\|TestNamedRoutes\|TestBuild)$'` | 已完成 |
 | T15 | routing 参数约束与作用域配置：`Constraint`/内置规则/`Matches`/`In`、组/路由 `Where`、`Timeout`、`Without` 命名中间件过滤、组/路由中间件顺序与约束检查 | `routing/constraint.go`、routing 测试 | T14、T10 | `go test -count=1 -v ./routing -run '^(TestConstraints\|TestTimeout\|TestWithout)$'` | 待开始 |
 | T16 | routing 资源路由与错误响应：`Resource` 5 个 CRUD 动作/名称/Parameter、`Match`、`Match/Handle`、`UseNamed`、`Fallback`（全局/前缀）、默认 404/405 封套与 `Allow`、Build 冲突校验和启动失败；同步 `examples/validation`、`examples/http`、`examples/routing` 改用项目 logging 组件并可编译 | `routing/resource.go`、`routing/engine.go`（Fallback/404/405）、`routing/group.go`、对应测试、`examples/{http,routing,validation}/**/*.go` | T14、T15 | `go test -count=1 -v ./routing -run '^(TestResource\|TestNotFound\|TestBuild)$'`；`go build ./examples/validation ./examples/http ./examples/routing` | 待开始 |
 
@@ -176,5 +176,5 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 - 设计文档：16 份模块文档已存在（`config.md`、`logging.md`、`i18n.md`、`validation.md`、`web.md` 已实现；`routing.md` 已确认；其余为草稿，各模块首个任务开工前需确认到已确认）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）
-- 产品代码：**T01–T13 已完成**（`config.Env`、`config.AppFromEnv`、logging 配置/构造、`daily`/`single` 写入与清理、`Into`/`From`、`i18n.Translator`、`validation.Validator`、`InstallGin`/`Translate`、`web.Context`/`BizError`/`Wrap`/`WrapWith`/`WrapMiddleware`、统一封套与错误分类、`BindAndValid`、`Recovery`/`RequestID`/`AccessLog`/`BodyLimit`/`Timeout`/`Locale`、`CORSConfig`/`CORSConfigFromEnv`/`CORS`、`Config`/`ConfigFromEnv`/`ServerConfig`/`ServerConfigFromEnv`/`Server`/`Run`/`Serve`/`Shutdown`、`routing.New`/`Engine`/`RouterGroup`/`Route` 基础转发与作用域骨架）
-- 下一步：等待确认后执行 **T14**（routing 核心注册与构建：Route 链式、命名、`Build` 校验、`URL`/`Routes`）
+- 产品代码：**T01–T14 已完成**（`config.Env`、`config.AppFromEnv`、logging 配置/构造、`daily`/`single` 写入与清理、`Into`/`From`、`i18n.Translator`、`validation.Validator`、`InstallGin`/`Translate`、`web.Context`/`BizError`/`Wrap`/`WrapWith`/`WrapMiddleware`、统一封套与错误分类、`BindAndValid`、`Recovery`/`RequestID`/`AccessLog`/`BodyLimit`/`Timeout`/`Locale`、`CORSConfig`/`CORSConfigFromEnv`/`CORS`、`Config`/`ConfigFromEnv`/`ServerConfig`/`ServerConfigFromEnv`/`Server`/`Run`/`Serve`/`Shutdown`、`routing.New`/`Engine`/`RouterGroup`/`Route` 基础转发与作用域骨架、routing 注册/Build 校验/`URL`/`Routes`）
+- 下一步：等待确认后执行 **T15**（routing 参数约束与作用域配置：`Constraint` 内置规则、`Where`、`Timeout`、`Without`）

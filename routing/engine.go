@@ -3,7 +3,12 @@ package routing
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -33,6 +38,7 @@ type Engine struct {
 	built    bool
 	buildErr error
 	lateErr  []error
+	mu       sync.Mutex
 }
 
 // New creates an Engine from cfg: configures trusted proxies, installs the
@@ -167,48 +173,247 @@ func (e *Engine) Fallback(h web.DataHandlerFunc) {
 	e.root.Fallback(h)
 }
 
-func (e *Engine) registerRoute(r *Route) {
-	chain := r.effectiveMiddleware()
-	if r.handler != nil {
-		chain = append(chain, web.WrapWith(r.handler, web.WrapOptions{Debug: e.cfg.Debug, Logger: e.cfg.Logger}))
-	} else if r.rawHandler != nil {
-		raw := r.rawHandler
-		chain = append(chain, func(c *gin.Context) {
-			raw.ServeHTTP(c.Writer, c.Request)
-		})
-	} else {
-		return
+// RouteInfo describes one recorded route for route listing and debugging.
+type RouteInfo struct {
+	Methods    []string
+	Path       string
+	Name       string
+	Middleware []string
+}
+
+func routeParamSet(path string) map[string]bool {
+	params := make(map[string]bool)
+	for _, segment := range strings.Split(path, "/") {
+		if len(segment) < 2 || (segment[0] != ':' && segment[0] != '*') {
+			continue
+		}
+		params[segment[1:]] = true
+	}
+	return params
+}
+
+func routeLabel(r *Route) string {
+	methods := strings.Join(r.methods, ",")
+	if methods == "" {
+		methods = "*"
+	}
+	if r.name != "" {
+		return fmt.Sprintf("%s %s %q", methods, r.path, r.name)
+	}
+	return methods + " " + r.path
+}
+
+func (e *Engine) validateRoutes() []error {
+	var errs []error
+	seenMethods := make(map[string]*Route)
+	seenNames := make(map[string]*Route)
+
+	for _, route := range e.routes {
+		label := routeLabel(route)
+		if route.timeoutSet && route.timeout < 0 {
+			errs = append(errs, fmt.Errorf("routing: %s has negative timeout %s", label, route.timeout))
+		}
+		if route.group != nil && route.group.timeoutSet && route.group.timeout < 0 {
+			errs = append(errs, fmt.Errorf("routing: %s group has negative timeout %s", label, route.group.timeout))
+		}
+
+		if len(route.wheres) > 0 {
+			params := routeParamSet(route.path)
+			keys := make([]string, 0, len(route.wheres))
+			for param := range route.wheres {
+				keys = append(keys, param)
+			}
+			sort.Strings(keys)
+			for _, param := range keys {
+				if !params[param] {
+					errs = append(errs, fmt.Errorf("routing: %s Where(%q) parameter is not in path %q", label, param, route.path))
+				}
+			}
+		}
+
+		if route.name != "" {
+			if previous, ok := seenNames[route.name]; ok {
+				errs = append(errs, fmt.Errorf("routing: duplicate route name %q for %s and %s", route.name, routeLabel(previous), label))
+			} else {
+				seenNames[route.name] = route
+			}
+		}
+
+		methods := route.methods
+		if len(methods) == 0 {
+			methods = []string{"*"}
+		}
+		expanded := methods
+		if len(methods) == 1 && methods[0] == "*" {
+			expanded = anyMethods
+		}
+		for _, method := range expanded {
+			key := method + " " + route.path
+			if previous, ok := seenMethods[key]; ok {
+				errs = append(errs, fmt.Errorf("routing: duplicate route %s %s (first registered by %s)", method, route.path, routeLabel(previous)))
+				break
+			}
+			seenMethods[key] = route
+		}
+	}
+	return errs
+}
+
+func (e *Engine) registerRoute(r *Route) error {
+	chain := r.buildChain(e.cfg)
+	if len(chain) == 0 {
+		return nil
 	}
 	methods := r.methods
 	if len(methods) == 0 {
 		methods = []string{"*"}
 	}
+	var errs []error
 	for _, method := range methods {
 		if method == "*" {
 			for _, m := range anyMethods {
-				e.Engine.Handle(m, r.path, chain...)
+				if err := e.registerGinRoute(m, r.path, chain); err != nil {
+					errs = append(errs, err)
+				}
 			}
 			continue
 		}
-		e.Engine.Handle(method, r.path, chain...)
+		if err := e.registerGinRoute(method, r.path, chain); err != nil {
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) registerGinRoute(method, path string, chain []gin.HandlerFunc) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("routing: register %s %s: %v", method, path, recovered)
+		}
+	}()
+	e.Engine.Handle(method, path, chain...)
+	return nil
+}
+
+func sortedRouteMethods(methods []string) []string {
+	if len(methods) == 0 || (len(methods) == 1 && methods[0] == "*") {
+		return []string{"*"}
+	}
+	seen := make(map[string]bool, len(methods))
+	out := make([]string, 0, len(methods))
+	for _, method := range methods {
+		method = strings.ToUpper(strings.TrimSpace(method))
+		if method == "" || seen[method] {
+			continue
+		}
+		seen[method] = true
+		out = append(out, method)
+	}
+	if len(out) == 0 {
+		return []string{"*"}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Routes returns route metadata in registration order.
+func (e *Engine) Routes() []RouteInfo {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	infos := make([]RouteInfo, 0, len(e.routes))
+	for _, route := range e.routes {
+		infos = append(infos, RouteInfo{
+			Methods:    sortedRouteMethods(route.methods),
+			Path:       route.path,
+			Name:       route.name,
+			Middleware: route.effectiveNamedMiddleware(),
+		})
+	}
+	return infos
+}
+
+// URL builds a path for a named route from the currently recorded routes. It
+// works both before and after Build.
+func (e *Engine) URL(name string, params map[string]string) (string, error) {
+	if name == "" {
+		return "", errors.New("routing: route name must not be empty")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var matches []*Route
+	for _, route := range e.routes {
+		if route.name == name {
+			matches = append(matches, route)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return "", fmt.Errorf("routing: route %q not found", name)
+	case 1:
+		return buildRouteURL(matches[0].path, params)
+	default:
+		return "", fmt.Errorf("routing: duplicate route name %q", name)
+	}
+}
+
+func buildRouteURL(pattern string, params map[string]string) (string, error) {
+	segments := strings.Split(pattern, "/")
+	for i, segment := range segments {
+		if len(segment) < 2 || (segment[0] != ':' && segment[0] != '*') {
+			continue
+		}
+		param := segment[1:]
+		value, ok := params[param]
+		if !ok {
+			return "", fmt.Errorf("routing: missing parameter %q for route %q", param, pattern)
+		}
+		switch segment[0] {
+		case ':':
+			segments[i] = url.PathEscape(value)
+		case '*':
+			parts := strings.Split(value, "/")
+			for j := range parts {
+				parts[j] = url.PathEscape(parts[j])
+			}
+			segments[i] = strings.Join(parts, "/")
+		}
+	}
+	return strings.Join(segments, "/"), nil
 }
 
 // Build validates and registers recorded routes into gin once.
 func (e *Engine) Build() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.built {
+		if len(e.lateErr) == 0 {
+			return e.buildErr
+		}
 		return errors.Join(append([]error{e.buildErr}, e.lateErr...)...)
 	}
-	e.built = true
-	for _, r := range e.routes {
-		e.registerRoute(r)
+	errs := e.validateRoutes()
+	if len(errs) == 0 {
+		for _, route := range e.routes {
+			if err := e.registerRoute(route); err != nil {
+				errs = append(errs, err)
+			}
+		}
 	}
+	if len(errs) > 0 {
+		e.buildErr = errors.Join(errs...)
+	}
+	e.built = true
 	return e.buildErr
 }
 
 // ServeHTTP lazily builds the engine, then serves the request.
 func (e *Engine) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if err := e.Build(); err != nil {
+		logger := e.cfg.Logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.With("component", "http").Error("routing build failed", "error", err.Error())
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"code":50000,"msg":"系统内部错误","data":null}`))

@@ -234,6 +234,8 @@ func (g *RouterGroup) addRoute(methods []string, path string, handler web.DataHa
 		handler:    handler,
 		rawHandler: raw,
 	}
+	g.engine.mu.Lock()
+	defer g.engine.mu.Unlock()
 	if g.engine.built {
 		g.engine.lateErr = append(g.engine.lateErr, fmt.Errorf("routing: route registered after Build: %s %s", strings.Join(methods, ","), route.path))
 		return route

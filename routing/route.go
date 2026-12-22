@@ -81,7 +81,7 @@ func (r *Route) Without(names ...string) *Route {
 	return r
 }
 
-func (r *Route) effectiveMiddleware() []gin.HandlerFunc {
+func (r *Route) excludedNames() map[string]bool {
 	excluded := make(map[string]bool)
 	if r.group != nil {
 		for _, name := range r.group.without {
@@ -91,7 +91,11 @@ func (r *Route) effectiveMiddleware() []gin.HandlerFunc {
 	for _, name := range r.without {
 		excluded[name] = true
 	}
+	return excluded
+}
 
+func (r *Route) effectiveMiddleware() []gin.HandlerFunc {
+	excluded := r.excludedNames()
 	chain := make([]gin.HandlerFunc, 0, len(r.middleware))
 	if r.group != nil {
 		for _, entry := range r.group.middleware {
@@ -102,5 +106,49 @@ func (r *Route) effectiveMiddleware() []gin.HandlerFunc {
 		}
 	}
 	chain = append(chain, r.middleware...)
+	return chain
+}
+
+func (r *Route) effectiveNamedMiddleware() []string {
+	if r.group == nil {
+		return nil
+	}
+	excluded := r.excludedNames()
+	var names []string
+	for _, entry := range r.group.middleware {
+		if entry.name == "" || excluded[entry.name] {
+			continue
+		}
+		names = append(names, entry.name)
+	}
+	return names
+}
+
+func (r *Route) effectiveTimeout() (time.Duration, bool) {
+	if r.timeoutSet {
+		return r.timeout, true
+	}
+	if r.group != nil && r.group.timeoutSet {
+		return r.group.timeout, true
+	}
+	return 0, false
+}
+
+func (r *Route) buildChain(cfg web.Config) []gin.HandlerFunc {
+	if r.handler == nil && r.rawHandler == nil {
+		return nil
+	}
+	chain := r.effectiveMiddleware()
+	if timeout, ok := r.effectiveTimeout(); ok && timeout > 0 {
+		chain = append(chain, web.Timeout(timeout))
+	}
+	if r.handler != nil {
+		chain = append(chain, web.WrapWith(r.handler, web.WrapOptions{Debug: cfg.Debug, Logger: cfg.Logger}))
+		return chain
+	}
+	raw := r.rawHandler
+	chain = append(chain, func(c *gin.Context) {
+		raw.ServeHTTP(c.Writer, c.Request)
+	})
 	return chain
 }

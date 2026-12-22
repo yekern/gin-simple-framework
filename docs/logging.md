@@ -1,6 +1,6 @@
 # logging 设计（log/slog + 按日切割）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/logging/main.go`
 > 包路径：`github.com/yekern/gin-simple-framework/logging`
 

@@ -1,5 +1,4 @@
-// logging 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 logging 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// logging 包的用法示例：console + 文件输出、组件 logger 与 context 传递。
 package main
 
 import (

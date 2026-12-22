@@ -18,6 +18,25 @@ func New(cfg Config) (*slog.Logger, func() error, error) {
 	return newLogger(cfg, os.Stdout, os.Stderr, time.Now)
 }
 
+type loggerKey struct{}
+
+// Into returns a context carrying logger. A nil logger stores slog.Default().
+// It never changes the global default logger.
+func Into(ctx context.Context, logger *slog.Logger) context.Context {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return context.WithValue(ctx, loggerKey{}, logger)
+}
+
+// From returns the logger stored in ctx, falling back to slog.Default().
+func From(ctx context.Context) *slog.Logger {
+	if logger, ok := ctx.Value(loggerKey{}).(*slog.Logger); ok && logger != nil {
+		return logger
+	}
+	return slog.Default()
+}
+
 func newLogger(cfg Config, stdout, stderr io.Writer, now func() time.Time) (*slog.Logger, func() error, error) {
 	level, err := parseLevel(cfg.Level)
 	if err != nil {

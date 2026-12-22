@@ -3,7 +3,7 @@
 > 状态：草稿｜日期：2026-12-22
 > 设计依据：[`docs/README.md`](README.md) 列出的 16 份模块设计文档
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**阶段 6 装配收口进行中（T50 已完成，下一步 T51）**；任务状态以本文总表为唯一来源
+> 当前阶段：**阶段 6 装配收口进行中（T51 已完成，下一步 T52）**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -144,7 +144,7 @@ Queue：    T30 queue 核心 → T31 Worker 基本执行 → T32 Worker DLQ/租�
 | T48 | 后端示例最终编译校验：只校验、不修改示例代码；确认 database/redis/cache/queue/schedule/auth/filesystem/console 示例全部可编译且统一使用项目 logging 组件；失败回到对应模块任务修复并更新其验收 | `examples/{database,redis,cache,queue,schedule,auth,filesystem,console}/**/*.go` | T01–T45 | `go build ./examples/database ./examples/redis ./examples/cache ./examples/queue ./examples/schedule ./examples/auth ./examples/filesystem ./examples/console` | 已完成 |
 | T49 | app 示例编译收敛：确保 `examples/app` 下的 application/routes/handler/model/seeders/migrations/commands/jobs/lang 全部与框架实现 API 一致并可编译 | `examples/app/**/*.go` | T46、T47、T48 | `go build ./examples/app/...` | 已完成 |
 | T50 | app 业务链路测试：路由注册、手动 JWT guard 注入、`/auth/login` 登录→`/me`、用户创建/查询 cache、SQLite 迁移/Seeder、Queue 回调、最小环境变量与简单 API；必要时修正本示例代码 | `examples/app/**/*_test.go`、`examples/app/internal/routes/routes_test.go`（必要时修正示例代码） | T49 | `go test -count=1 -v ./examples/app -run '^(TestHTTPFlow\|TestDBCommands\|TestSimpleAPIHelp\|TestMinimalConfig)$'`；`go test -count=1 -v ./examples/app/internal/routes -run '^TestAuthOptional$'` | 已完成 |
-| T51 | 单二进制命令 E2E：`serve`、`route:list`、`db:migrate`、`db:seed`、`db:migrate:status`、`queue:work --once`、`schedule:run`、`user:count`、`--help/list`、默认命令、退出码、优雅停机与资源清理 | `examples/app/**/*_test.go`（必要时补测试 helper） | T50 | `go test -count=1 -v ./examples/app -run '^(TestSingleBinaryRoles\|TestDefaultCommands\|TestScheduleCommands\|TestShutdown)$'` | 待开始 |
+| T51 | 单二进制命令 E2E：`serve`、`route:list`、`db:migrate`、`db:seed`、`db:migrate:status`、`queue:work --once`、`schedule:run`、`user:count`、`--help/list`、默认命令、退出码、优雅停机与资源清理 | `examples/app/**/*_test.go`（必要时补测试 helper） | T50 | `go test -count=1 -v ./examples/app -run '^(TestSingleBinaryRoles\|TestDefaultCommands\|TestScheduleCommands\|TestShutdown)$'` | 已完成 |
 | T52 | 全仓回归与收尾：运行 §6 全部最终验收命令；回填各设计文档实际变更并把 16 份设计文档状态改为 `已实现`；更新 `docs/tasks.md` 全部状态与文档头为 `已实现`；按 `config.md` 验收表核对示例 `.env.example` 最小化与各组件 `TestConfigDefaults`；更新 `CHANGELOG.md`（不存在则创建，含版本变更/升级须知）；输出最终验收报告 | `docs/**`、`CHANGELOG.md` | T51 | 见 §6（全量测试/race/CGO/构建/vet/gofmt/CHANGELOG/文档状态/链接检查） | 待开始 |
 
 ## 5. 任务执行时的审查点
@@ -182,4 +182,5 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 - 产品代码：**T48 已完成**（后端示例最终编译校验：`go build ./examples/database ./examples/redis ./examples/cache ./examples/queue ./examples/schedule ./examples/auth ./examples/filesystem ./examples/console` 通过；八个示例 `*.go` 无标准库 `log` 导入/调用）
 - 产品代码：**T49 已完成**（`go build ./examples/app/...` 通过；移除 `cmd/app/main.go` 中“尚未实现不能编译”的过期说明；示例无标准库 `log`）
 - 产品代码：**T50 已完成**（新增 `examples/app/app_test.go` 与 `examples/app/internal/routes/routes_test.go`：`TestHTTPFlow` 覆盖种子登录→`/me`、鉴权 40100、用户校验/开库/密码哈希、欢迎邮件入队与 Worker 消费及 QueueEvents 回调、用户查询缓存命中、非数字 id 40400 与不存在 40400；`TestDBCommands` 覆盖 SQLite 迁移重复执行、状态表、全部与指定 Seeder；`TestSimpleAPIHelp` 覆盖空 Packages 简单 API `/ping` 与最小命令表；`TestMinimalConfig` 校验 `.env.example` 最小键并用临时目录启动完整示例；`TestAuthOptional` 覆盖缺包/缺 Redis/缺或短 `JWT_SECRET` 启动错误、无路由不要求 JWT、手动 guard 注册登录与受保护 `/me` 路由）
-- 下一步：等待确认后执行 **T51**（单二进制命令 E2E：`serve`、`route:list`、`db:migrate`、`db:seed`、`db:migrate:status`、`queue:work --once`、`schedule:run`、`user:count`、`--help/list`、默认命令、退出码、优雅停机与资源清理）
+- 产品代码：**T51 已完成**（新增 `examples/app/e2e_test.go` 编译并执行真实 `./cmd/app` 二进制：`TestSingleBinaryRoles` 覆盖 route:list、db:migrate、db:seed、db:migrate:status、user:count、queue:work --once 及欢迎邮件 handler 日志；`TestDefaultCommands` 覆盖 `--help`/`list`/`help db:seed`/`--version`、未知命令退出码 2 与无参数默认 serve；`TestScheduleCommands` 覆盖 schedule:run 心跳执行与 schedule:work SIGTERM 退出；`TestShutdown` 覆盖显式 serve、SIGTERM 优雅停机、端口关闭、日志关闭记录与 SQLite 文件存在；修复 `routing.New` 先设置 gin 模式再 `gin.New()`，避免 `APP_DEBUG=false` 时 CLI 输出混入 GIN-debug 警告）
+- 下一步：等待确认后执行 **T52**（全仓回归与收尾：运行 §6 全部最终验收命令；回填各设计文档实际变更并把 16 份设计文档状态改为 `已实现`；更新 `docs/tasks.md` 全部状态与文档头为 `已实现`；按 `config.md` 验收表核对示例 `.env.example` 最小化与各组件 `TestConfigDefaults`；更新 `CHANGELOG.md`（不存在则创建，含版本变更/升级须知）；输出最终验收报告）

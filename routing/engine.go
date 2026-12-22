@@ -66,6 +66,11 @@ type Engine struct {
 // New creates an Engine from cfg: configures trusted proxies, installs the
 // validator into gin, sets gin mode from Debug, and installs Recovery.
 func New(cfg web.Config) (*Engine, error) {
+	if cfg.Debug {
+		gin.SetMode(gin.DebugMode)
+	} else {
+		gin.SetMode(gin.ReleaseMode)
+	}
 	g := gin.New()
 
 	proxies := cfg.TrustedProxies
@@ -88,11 +93,6 @@ func New(cfg web.Config) (*Engine, error) {
 		return nil, fmt.Errorf("routing: install validator: %w", err)
 	}
 
-	if cfg.Debug {
-		gin.SetMode(gin.DebugMode)
-	} else {
-		gin.SetMode(gin.ReleaseMode)
-	}
 	g.Use(web.Recovery(cfg.Logger))
 
 	e := &Engine{Engine: g, cfg: cfg}

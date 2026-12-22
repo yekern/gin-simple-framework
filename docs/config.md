@@ -79,6 +79,7 @@ func (e *Env) Float64(key string, fallback float64) float64
 func (e *Env) Duration(key string, fallback time.Duration) time.Duration
 func (e *Env) List(key string) []string // 逗号分隔，去空白、丢空项
 func (e *Env) Require(key string) string // 缺失或为空：记入 Err()，返回 ""
+func (e *Env) AddError(key, reason string) // 组件补充校验失败时记入 Err()，错误只含键名与原因
 func (e *Env) Group(prefix string) *Env // 返回带前缀的分组视图，错误仍汇总到根 Env
 func (e *Env) Err() error // nil 表示无错误；否则汇总全部问题
 ```
@@ -171,6 +172,7 @@ func ConfigFromEnv(env *config.Env) Config {
 - **类型解析**：`Duration` 用 `time.ParseDuration`（如 `10s`、`2m`）；`Bool`、`Int`/`Int64`、`Float64` 用标准解析。解析失败不 panic、不退出：记入 `env.Err()`，返回 fallback（`Require` 返回 `""`）。
 - **`List`**：按逗号拆分，`strings.TrimSpace` 后去掉空项；未设置返回空切片。
 - **`Require`**：缺失或值为空串记错，返回 `""`。错误只含键名和原因，不含值。
+- **`AddError`**：组件对无法用类型化 getter 表达的校验失败（如负 Duration）调用 `AddError(key, reason)`，记入同一个错误汇总并遵循前缀视图；错误同样只含键名和原因，不含值。
 - **`Err()`**：聚合所有问题；同一问题重复检查不重复累积；可通过 `errors.Is/As` 判断或直接打印。
 - **key 命名**：大写蛇形；全局应用配置统一用 `APP_*`（`APP_NAME`、`APP_ENV`、`APP_DEBUG`、`APP_TIMEZONE`、`APP_LOCALE`、`APP_FALLBACK_LOCALE`）；子系统用自己前缀（`HTTP_*`、`CORS_*`、`DB_*`、`REDIS_*`、`CACHE_*`、`QUEUE_*`、`SCHEDULE_*`、`FILESYSTEM_*`、`JWT_*`、`LOG_*`）。不再使用裸 `TIMEZONE`，也不再使用 `HTTP_MODE`、`DB_LOG_SQL_VALUES` 等分散的调试开关。
 - **组件读取**：每个组件提供 `XxxConfigFromEnv(env *config.Env) XxxConfig`，内部用上面的类型化方法读 key、填默认值，不使用结构体 tag 反射。调用顺序：先调用所有 `FromEnv`，最后统一检查 `env.Err()`。

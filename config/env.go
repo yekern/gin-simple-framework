@@ -237,6 +237,12 @@ func (e *Env) Group(prefix string) *Env {
 	}
 }
 
+// AddError records a configuration problem for key under this view's prefix.
+// The error message includes only the absolute key and reason, never a value.
+func (e *Env) AddError(key, reason string) {
+	e.state.addKey(e.prefix+key, reason, nil)
+}
+
 // Err returns all configuration problems collected so far, or nil if none.
 func (e *Env) Err() error {
 	return e.state.err()

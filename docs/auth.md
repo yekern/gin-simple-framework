@@ -1,6 +1,6 @@
 # auth 设计（JWT + 多 Guards）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/auth/main.go`、`examples/auth/models.go`、`examples/auth/.env.example`
 > 关联文档：[config.md](config.md)、[web.md](web.md)、[database.md](database.md)、[logging.md](logging.md)
 > 包路径：`github.com/yekern/gin-simple-framework/auth`
@@ -430,7 +430,7 @@ examples/auth/
 | 密码辅助 | HashPassword 生成 bcrypt 可被 CheckPassword 验证；错误密码/空 hash 返回 ErrInvalidCredentials；>72 字节密码报错；hash 不含明文 | `go test ./auth -run TestPassword` |
 | 并发/竞态 | 并发 Issue/Parse/Authenticate/Middleware（只读 Guard）在 `go test -race ./auth` 下无竞态 | `go test -race ./auth` |
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

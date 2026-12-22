@@ -1,6 +1,6 @@
 # cache 设计（Store 驱动 + 泛型助手）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/cache/main.go`、`examples/cache/.env.example`
 > 关联文档：[redis.md](redis.md)（Redis 连接管理器）
 > 包路径：`github.com/yekern/gin-simple-framework/cache`
@@ -311,7 +311,7 @@ cache/
 | 日志 | Cache 错误日志带 `component=cache`、`op`、`key`、`err`，不含 value；不另建日志输出 | `go test ./cache -run TestLog` |
 | 并发/竞态 | 并发读写/Remember/Pull/Increment 在 `go test -race ./cache` 下通过 | `go test -race ./cache` |
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

@@ -1,6 +1,6 @@
 # filesystem 设计（磁盘 + 驱动 + 泛用 API）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/filesystem/main.go`、`examples/filesystem/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/filesystem`
 
@@ -413,7 +413,7 @@ filesystem/
 | 日志 | 非 `ErrNotFound`/`ErrInvalidPath`/`ErrUnsupported` 错误产生 `component=filesystem`、`disk`、`op`、`path` 的 error 日志；不含内容/密钥 | `go test ./filesystem -run TestLogging` |
 | Close | 实现 `io.Closer` 的驱动被调用一次；重复 Close 不报错 | `go test ./filesystem -run TestClose` |
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

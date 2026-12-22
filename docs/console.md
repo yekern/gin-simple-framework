@@ -1,6 +1,6 @@
 # console 设计（自定义命令行）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/console/main.go`、`examples/console/commands/`
 > 包路径：`github.com/yekern/gin-simple-framework/console`（框架命令在 `console/commands`）
 > 关联文档：[database.md](database.md)、[queue.md](queue.md)、[schedule.md](schedule.md)、[web.md](web.md)、[routing.md](routing.md)
@@ -310,7 +310,7 @@ console/commands/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 注册校验 | `Register` 接受合法命令；nil、空名、非法名（大写/空格/非法字符）、重复名、保留名 `help`/`list` 返回 error 且整批不加入；`New` 默认 name/version/logger | `go test ./console -run TestRegister` |
 | 帮助与列表 | 空参数、`-h`/`--help`、`help`、`list` 打印应用帮助（命令按名字排序，含说明）并返回 nil；`--version` 打印 `<name> <version>`；`help <cmd>` 打印命令帮助（含描述、flags 默认值）；未知命令/`help 不存在` 返回 `UsageError`（退出码 2）；未知命令不执行任何命令 | `go test ./console -run TestHelp` |

@@ -1,5 +1,5 @@
-// console 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 console 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// console 用法示例：Application 注册命令、内置 help/list/--version 与自定义 greet 命令。
+// 框架自带命令（serve/route:list/db:*/queue:work/schedule:*）按需注册，见下方注释。
 package main
 
 import (
@@ -43,6 +43,8 @@ func main() {
 	//   consolecommands.HTTPServe(srv)
 	//   consolecommands.RouteList(engine)
 	//   consolecommands.DBMigrate(dbMgr.Default())
+	//   consolecommands.DBRollback(dbMgr.Default())
+	//   consolecommands.DBMigrateStatus(dbMgr.Default())
 	//   consolecommands.DBSeed(dbMgr.Default(), seeders.All()...)
 	//   consolecommands.QueueWork(q, "high", "default")
 	//   consolecommands.ScheduleRun(s)

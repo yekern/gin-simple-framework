@@ -288,8 +288,8 @@ Schema 构建器的类型、列修饰、Comment、方言映射、表操作与支
 - 排序：按登记的 ID 字符串升序执行（ID 约定 `YYYYMMDD_描述`，与文件名一致），不依赖 `init` 顺序。
 - 迁移记录表固定为 `schema_migrations`（列：`id` 主键、`batch`、`applied_at`）；首次使用时自动建表。
 - `Migrate`：读取已执行 ID，按 ID 升序执行未执行迁移的 `Up`；**本次调用只计算一次 `batch = max(已有 batch)+1`**（无记录时为 1），本次所有成功的迁移写入同一 `batch`，`applied_at` 为各自执行时间；某个失败立即停止并返回错误，已成功的保留记录。不把多个迁移包进大事务（MySQL DDL 隐式提交）；单个迁移需要原子性时自己用 `s.DB().Transaction(...)`。
-- `Rollback` 回滚最后一批（最大 `batch` 的所有记录），按 ID 逆序调用 `Down`，每个成功后删除对应记录；`Down` 返回错误（含 `ErrIrreversible`）立即停止并返回。
-- `MigrateStatus` 按 ID 升序返回 `{ID, Applied, Batch, AppliedAt}`；未执行的 `Batch=0`、`AppliedAt` 零值。
+- `Rollback` 回滚最后一批（最大 `batch` 的所有记录），按 ID 逆序调用 `Down`，每个成功后删除对应记录；`Down` 返回错误（含 `ErrIrreversible`）立即停止并返回；最后一批记录中的迁移未登记时同样返回错误并停止（不执行该条 `Down`，已完成的保留）。
+- `MigrateStatus` 对全部已登记的迁移按 ID 升序返回 `{ID, Applied, Batch, AppliedAt}`；未执行的 `Batch=0`、`AppliedAt` 零值。
 - 不做并发迁移锁：多个实例同时执行 `Migrate` 不保证互斥，迁移由单个 CLI/发布步骤执行。
 - 测试隔离：`database.Register` 是进程级注册表；不同 Go 包测试天然相互隔离；`database` 包内多个测试需要独立注册表时通过包内 `resetRegistryForTest()`（仅测试文件可用，不导出）恢复；不提供公开 Reset API，生产代码只在迁移文件 `init()` 中注册。
 - 迁移不引用业务 model，历史迁移不随模型变化；不用 `AutoMigrate` 整表同步。

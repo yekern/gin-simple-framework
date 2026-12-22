@@ -1,6 +1,6 @@
 # console 设计（自定义命令行）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/console/main.go`、`examples/console/commands/`
 > 包路径：`github.com/yekern/gin-simple-framework/console`（框架命令在 `console/commands`）
 > 关联文档：[database.md](database.md)、[queue.md](queue.md)、[schedule.md](schedule.md)、[web.md](web.md)、[routing.md](routing.md)
@@ -323,7 +323,7 @@ console/commands/
 | `console/commands` serve | `HTTPServe(srv)` 调 `srv.Run(ctx)`；`ctx` 取消后优雅停机返回 nil；`web.Server` 的监听/信号/停机行为已在 web 包测试覆盖 | `go test ./console/commands -run TestServe` |
 | `console/commands` 输出格式 | DBMigrate 成功输出 `migrate: ok`；DBRollback `rollback: ok`；DBSeed 输出 `seed: ok (<N>)`；DBMigrateStatus 表头 `ID STATUS BATCH APPLIED_AT`，pending `pending - -`、applied 为 RFC3339；QueueWork --once 单行 `processed=... id=... job=... queue=... attempts=... outcome=... err=...`；RouteList 表头 `METHOD PATH NAME MIDDLEWARE`，ANY `*`、空值 `-`，过滤规则一致；Table 左对齐两空格分隔 | `go test ./console/commands -run "Test(DB|Queue|RouteList|Table)"` |
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

@@ -1,6 +1,6 @@
 # config 设计（环境变量 / .env）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/config/main.go`、`examples/config/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/config`
 

@@ -556,6 +556,183 @@ func TestEnvFile(t *testing.T) {
 	})
 }
 
+func TestApp(t *testing.T) {
+	const (
+		kName     = "APP_NAME"
+		kEnv      = "APP_ENV"
+		kDebug    = "APP_DEBUG"
+		kTimezone = "APP_TIMEZONE"
+		kLocale   = "APP_LOCALE"
+		kFallback = "APP_FALLBACK_LOCALE"
+	)
+	appKeys := []string{kName, kEnv, kDebug, kTimezone, kLocale, kFallback}
+
+	t.Run("defaults", func(t *testing.T) {
+		unsetEnv(t, appKeys...)
+		env := missingEnv(t)
+		app := AppFromEnv(env)
+		want := App{
+			Name:           "app",
+			Env:            "production",
+			Debug:          false,
+			Timezone:       "Asia/Shanghai",
+			Locale:         "zh-CN",
+			FallbackLocale: "en",
+		}
+		if app != want {
+			t.Fatalf("got %+v, want %+v", app, want)
+		}
+		if err := env.Err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("explicit values", func(t *testing.T) {
+		unsetEnv(t, appKeys...)
+		t.Setenv(kName, "my-app")
+		t.Setenv(kEnv, "local")
+		t.Setenv(kDebug, "true")
+		t.Setenv(kTimezone, "UTC")
+		t.Setenv(kLocale, "en")
+		t.Setenv(kFallback, "zh-CN")
+
+		env := missingEnv(t)
+		app := AppFromEnv(env)
+		want := App{
+			Name:           "my-app",
+			Env:            "local",
+			Debug:          true,
+			Timezone:       "UTC",
+			Locale:         "en",
+			FallbackLocale: "zh-CN",
+		}
+		if app != want {
+			t.Fatalf("got %+v, want %+v", app, want)
+		}
+		if err := env.Err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("PRC normalized", func(t *testing.T) {
+		unsetEnv(t, appKeys...)
+		t.Setenv(kTimezone, "PRC")
+
+		env := missingEnv(t)
+		app := AppFromEnv(env)
+		if app.Timezone != "Asia/Shanghai" {
+			t.Fatalf("PRC should normalize to Asia/Shanghai, got %q", app.Timezone)
+		}
+		if err := env.Err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("empty values fall back to defaults", func(t *testing.T) {
+		unsetEnv(t, appKeys...)
+		t.Setenv(kEnv, "")
+		t.Setenv(kTimezone, "")
+		t.Setenv(kLocale, "")
+		t.Setenv(kFallback, "")
+
+		env := missingEnv(t)
+		app := AppFromEnv(env)
+		if app.Env != "production" {
+			t.Fatalf("empty APP_ENV should fall back to production, got %q", app.Env)
+		}
+		if app.Timezone != "Asia/Shanghai" {
+			t.Fatalf("empty APP_TIMEZONE should fall back to Asia/Shanghai, got %q", app.Timezone)
+		}
+		if app.Locale != "zh-CN" {
+			t.Fatalf("empty APP_LOCALE should fall back to zh-CN, got %q", app.Locale)
+		}
+		if app.FallbackLocale != "en" {
+			t.Fatalf("empty APP_FALLBACK_LOCALE should fall back to en, got %q", app.FallbackLocale)
+		}
+		if err := env.Err(); err != nil {
+			t.Fatalf("empty string values should not be errors: %v", err)
+		}
+	})
+
+	t.Run("invalid timezone recorded without value", func(t *testing.T) {
+		const badTimezone = "Secret/Not_A_Zone"
+		unsetEnv(t, appKeys...)
+		t.Setenv(kTimezone, badTimezone)
+
+		env := missingEnv(t)
+		app := AppFromEnv(env)
+		if app.Timezone != "Asia/Shanghai" {
+			t.Fatalf("invalid timezone should fall back to Asia/Shanghai, got %q", app.Timezone)
+		}
+		err := env.Err()
+		if err == nil {
+			t.Fatal("expected invalid timezone error")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, kTimezone) {
+			t.Fatalf("error should contain %s: %s", kTimezone, msg)
+		}
+		if strings.Contains(msg, badTimezone) {
+			t.Fatalf("error leaked timezone value: %s", msg)
+		}
+
+		// Repeated reads keep the same single error.
+		AppFromEnv(env)
+		again := env.Err()
+		if again == nil || again.Error() != msg {
+			t.Fatalf("repeated calls changed error:\nbefore: %s\nafter:  %v", msg, again)
+		}
+		if count := strings.Count(again.Error(), kTimezone); count != 1 {
+			t.Fatalf("duplicate error for %s: count=%d msg=%s", kTimezone, count, again.Error())
+		}
+	})
+
+	t.Run("grouped env reports full timezone key", func(t *testing.T) {
+		const prefix = "MY_"
+		unsetEnv(t, prefix+kTimezone)
+		t.Setenv(prefix+kTimezone, "Invalid/Zone")
+
+		env := missingEnv(t)
+		AppFromEnv(env.Group(prefix))
+		err := env.Err()
+		if err == nil {
+			t.Fatal("expected invalid timezone error")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, prefix+kTimezone) {
+			t.Fatalf("error should use full key %s%s: %s", prefix, kTimezone, msg)
+		}
+	})
+
+	t.Run("invalid debug aggregates with timezone", func(t *testing.T) {
+		const badDebug = "not-a-bool-secret"
+		unsetEnv(t, appKeys...)
+		t.Setenv(kDebug, badDebug)
+		t.Setenv(kTimezone, "Invalid/Zone")
+
+		env := missingEnv(t)
+		app := AppFromEnv(env)
+		if app.Debug {
+			t.Fatal("invalid APP_DEBUG should fall back to false")
+		}
+		err := env.Err()
+		if err == nil {
+			t.Fatal("expected aggregated error")
+		}
+		msg := err.Error()
+		for _, key := range []string{kDebug, kTimezone} {
+			if !strings.Contains(msg, key) {
+				t.Fatalf("error should contain %s: %s", key, msg)
+			}
+		}
+		for _, leaked := range []string{badDebug, "Invalid/Zone"} {
+			if strings.Contains(msg, leaked) {
+				t.Fatalf("error leaked value %q: %s", leaked, msg)
+			}
+		}
+	})
+}
+
 func TestGroup(t *testing.T) {
 	const (
 		prefix      = "GOFRAMEWORK_T01_GRP_"

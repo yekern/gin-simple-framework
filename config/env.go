@@ -12,9 +12,20 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/joho/godotenv"
 )
+
+// App holds the global APP_* configuration shared by every subsystem.
+type App struct {
+	Name           string // APP_NAME, default "app"
+	Env            string // APP_ENV, default "production"
+	Debug          bool   // APP_DEBUG, default false
+	Timezone       string // APP_TIMEZONE, default "Asia/Shanghai"; "PRC" normalized to "Asia/Shanghai"
+	Locale         string // APP_LOCALE, default "zh-CN"
+	FallbackLocale string // APP_FALLBACK_LOCALE, default "en"
+}
 
 // Env provides typed access to environment variables with error aggregation.
 type Env struct {
@@ -22,6 +33,43 @@ type Env struct {
 	files   map[string]string
 	environ map[string]string
 	state   *errorState
+}
+
+// AppFromEnv reads the global APP_* settings with their defaults. Empty values
+// for APP_ENV, APP_TIMEZONE, APP_LOCALE, and APP_FALLBACK_LOCALE fall back to
+// their defaults; "PRC" is normalized to "Asia/Shanghai". An invalid timezone
+// is recorded in env.Err and the default timezone is returned.
+func AppFromEnv(env *Env) App {
+	return App{
+		Name:           env.String("APP_NAME", "app"),
+		Env:            nonEmpty(env.String("APP_ENV", ""), "production"),
+		Debug:          env.Bool("APP_DEBUG", false),
+		Timezone:       appTimezone(env),
+		Locale:         nonEmpty(env.String("APP_LOCALE", ""), "zh-CN"),
+		FallbackLocale: nonEmpty(env.String("APP_FALLBACK_LOCALE", ""), "en"),
+	}
+}
+
+const defaultTimezone = "Asia/Shanghai"
+
+func nonEmpty(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func appTimezone(env *Env) string {
+	fullKey := env.prefix + "APP_TIMEZONE"
+	tz := nonEmpty(env.String("APP_TIMEZONE", ""), defaultTimezone)
+	if tz == "PRC" {
+		tz = defaultTimezone
+	}
+	if _, err := time.LoadLocation(tz); err != nil {
+		env.state.addKey(fullKey, "invalid timezone", err)
+		return defaultTimezone
+	}
+	return tz
 }
 
 // NewEnv creates an Env from real environment variables and the given .env

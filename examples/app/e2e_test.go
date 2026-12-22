@@ -120,14 +120,16 @@ func runBinary(t *testing.T, bin, dir string, env []string, args ...string) (str
 }
 
 type runningBinary struct {
-	cmd    *exec.Cmd
-	stdout bytes.Buffer
-	stderr bytes.Buffer
+	cmd     *exec.Cmd
+	stdout  bytes.Buffer
+	stderr  bytes.Buffer
+	done    chan struct{}
+	waitErr error
 }
 
 func startBinary(t *testing.T, bin, dir string, env []string, args ...string) *runningBinary {
 	t.Helper()
-	p := &runningBinary{}
+	p := &runningBinary{done: make(chan struct{})}
 	p.cmd = exec.Command(bin, args...)
 	p.cmd.Dir = dir
 	p.cmd.Env = env
@@ -136,34 +138,52 @@ func startBinary(t *testing.T, bin, dir string, env []string, args ...string) *r
 	if err := p.cmd.Start(); err != nil {
 		t.Fatalf("start %v: %v", args, err)
 	}
+	go func() {
+		p.waitErr = p.cmd.Wait()
+		close(p.done)
+	}()
+	t.Cleanup(p.cleanup)
 	return p
+}
+
+func (p *runningBinary) cleanup() {
+	if p == nil || p.cmd == nil || p.cmd.Process == nil {
+		return
+	}
+	select {
+	case <-p.done:
+		return
+	default:
+	}
+	_ = p.cmd.Process.Kill()
+	<-p.done
 }
 
 func (p *runningBinary) signalAndWait(t *testing.T, sig os.Signal, timeout time.Duration) int {
 	t.Helper()
-	done := make(chan error, 1)
-	go func() { done <- p.cmd.Wait() }()
 	if err := p.cmd.Process.Signal(sig); err != nil {
 		select {
-		case waitErr := <-done:
-			t.Fatalf("process exited before signal: %v; stdout=%q stderr=%q", waitErr, p.stdout.String(), p.stderr.String())
+		case <-p.done:
+			t.Fatalf("process exited before signal: %v; stdout=%q stderr=%q", p.waitErr, p.stdout.String(), p.stderr.String())
 		default:
-			t.Fatalf("signal %v: %v", sig, err)
+			_ = p.cmd.Process.Kill()
+			<-p.done
+			t.Fatalf("signal %v: %v; stdout=%q stderr=%q", sig, err, p.stdout.String(), p.stderr.String())
 		}
 	}
 	select {
-	case err := <-done:
-		if err == nil {
+	case <-p.done:
+		if p.waitErr == nil {
 			return 0
 		}
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if errors.As(p.waitErr, &exitErr) {
 			return exitErr.ExitCode()
 		}
-		t.Fatalf("wait after signal: %v; stdout=%q stderr=%q", err, p.stdout.String(), p.stderr.String())
+		t.Fatalf("wait after signal: %v; stdout=%q stderr=%q", p.waitErr, p.stdout.String(), p.stderr.String())
 	case <-time.After(timeout):
 		_ = p.cmd.Process.Kill()
-		<-done
+		<-p.done
 		t.Fatalf("process did not exit within %s after %v; stdout=%q stderr=%q", timeout, sig, p.stdout.String(), p.stderr.String())
 	}
 	return -1
@@ -180,6 +200,23 @@ func freeAddr(t *testing.T) string {
 		t.Fatalf("close probe listener: %v", err)
 	}
 	return addr
+}
+
+func waitForDir(t *testing.T, path string, proc *runningBinary) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			return
+		}
+		select {
+		case <-proc.done:
+			t.Fatalf("process exited before creating %s: %v; stdout=%q stderr=%q", path, proc.waitErr, proc.stdout.String(), proc.stderr.String())
+		default:
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("process did not create %s within timeout", path)
 }
 
 func waitForHTTP(t *testing.T, url string) *http.Response {
@@ -360,8 +397,16 @@ func TestScheduleCommands(t *testing.T) {
 		t.Fatalf("schedule:run output missing heartbeat log:\nstdout=%s\nstderr=%s", stdout, stderr)
 	}
 
-	workCmd := startBinary(t, bin, tmp, env, "schedule:work")
-	time.Sleep(600 * time.Millisecond)
+	workMR := miniredis.RunT(t)
+	workHost, workPort := miniRedisHostPort(t, workMR)
+	workTmp := t.TempDir()
+	workValues := cloneValues(values)
+	workValues["REDIS_HOST"] = workHost
+	workValues["REDIS_PORT"] = strconv.Itoa(workPort)
+	workValues["DB_DATABASE"] = filepath.Join(workTmp, "database.sqlite")
+	workValues["FILESYSTEM_ROOT"] = filepath.Join(workTmp, "storage")
+	workCmd := startBinary(t, bin, tmp, binaryEnv(workValues), "schedule:work")
+	waitForDir(t, workValues["FILESYSTEM_ROOT"], workCmd)
 	exit := workCmd.signalAndWait(t, syscall.SIGTERM, 5*time.Second)
 	if exit != 0 {
 		t.Fatalf("schedule:work exit = %d stdout=%q stderr=%q", exit, workCmd.stdout.String(), workCmd.stderr.String())

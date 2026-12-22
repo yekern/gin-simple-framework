@@ -1,6 +1,6 @@
 # schedule 设计（定时任务 / Cron）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/schedule/main.go`、`examples/schedule/.env.example`
 > 关联文档：[config.md](config.md)、[logging.md](logging.md)、[queue.md](queue.md)
 > 包路径：`github.com/yekern/gin-simple-framework/schedule`
@@ -364,7 +364,7 @@ examples/schedule/
 | WithoutOverlapping | 任务运行期间持锁：另一个实例同时 Run 跳过（reason=overlapping）；运行结束后锁释放，下一次可运行；`WithoutOverlappingFor(d)` 指定 TTL；长任务在 d/2 续租，Extend 返回 false 记 warn；任务失败/超时/panic 后仍释放锁；Locker=nil 时 Check 报错；d<=0 时 Check 报错；acquire error fail-closed 且触发 After/OnFailure、不触发 Before/OnSuccess | `go test ./schedule -run TestWithoutOverlapping` |
 | Redis 锁适配器 | `NewRedisLocker(client)` 用 miniredis/redis 测试：Acquire 互斥、Extend 续期、Release 只释放自己的锁、过期后可再获取、Locker key 带 schedule LockPrefix 和 redis 连接前缀；释放/续期返回 false 不误删他人锁 | `go test ./schedule -run TestRedisLocker` |
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

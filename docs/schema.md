@@ -1,6 +1,6 @@
 # schema 设计（自研 Schema 构建器）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 关联代码：`database/schema.go`、`database/schema_sql.go`
 > 用法示例：`examples/database/migrations/`
 > 关联文档：[database.md](database.md)（连接、迁移执行、工厂、填充）
@@ -234,7 +234,7 @@ database/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | SQL 生成（三方言） | 对 mysql/postgres/sqlite 断言生成的 SQL：Create 建表、类型映射、主键、Nullable/Default/DefaultRaw、Unsigned、索引/唯一索引、表/列注释；Table 的加列/删列/改列名/Change、建删索引、表注释；Drop/Rename/Truncate table | `go test ./database -run TestSchemaSQL` |
 | 类型与修饰校验 | 空表名/列名/索引名、重复列/重复索引、Create 索引引用不存在列、空 Create、空 Table 闭包、AutoIncrement 非整数、非法 Default 类型、DefaultRaw 为空、SQLite Change()/加列限制（Primary/Unique/NotNull 无默认/AutoIncrement）返回 `ErrUnsupported`，且都不执行任何 SQL | `go test ./database -run TestSchemaValidation` |

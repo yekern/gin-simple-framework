@@ -1,6 +1,6 @@
 # database 设计（gorm + 迁移 + 工厂 + 填充）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/database/main.go`、`examples/database/migrations/`
 > Schema 详细设计：[schema.md](schema.md)
 > 包路径：`github.com/yekern/gin-simple-framework/database`
@@ -470,7 +470,7 @@ database/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 配置读取（单连接） | 不设 `DB_CONNECTIONS`：统一读取 `DB_HOST`/`DB_PORT`/`DB_USER`/`DB_PASSWORD`/`DB_DATABASE`；按 `DB_DRIVER` 取默认端口/用户、只读对应专用 key；连接名固定为 `default`；mysql/postgres 缺 `DB_DATABASE` 进 `env.Err()`；sqlite 默认 `storage/database.sqlite` 且不要求 host/port/user | `go test ./database -run TestConfigSingle` |
 | 配置读取（多连接） | `DB_CONNECTIONS=main,read`：解析每个连接的 `DB_MAIN_*`/`DB_READ_*`（含各自池/慢 SQL 设置）；默认连接为列表第一个（main）；命名连接继承不带前缀的基配置（DRIVER/HOST/PORT/USER/PASSWORD/DATABASE/CHARSET/SSLMODE/池/慢 SQL），只覆盖显式设置项；未列出的 `DB_<NAME>_*` 不读取；sqlite 多连接继承/覆盖 `DATABASE` 规则正确；大小写/空名/重复名处理正确 | `go test ./database -run TestConfigMulti` |
@@ -490,7 +490,7 @@ database/
 | Faker | 相同 seed 输出序列一致；`Mobile` 符合 `^1[3-9]\d{9}$`；`Int(min,max)` 边界与交换；`String(n)` 长度与字符集；并发调用安全 | `go test ./database -run TestFaker` |
 | Factory | definition 收到工厂自己的 Faker 并生成字段；默认多次 Make 数据有变化；`WithSeed` 可复现且不修改原工厂；`State` 不影响原工厂；`Make` 不写库；`Create` 回填主键；`CreateMany` 写库条数正确；`n <= 0` 返回空切片 | `go test ./database -run TestFactory` |
 | Seed | `seeders.All()` 顺序执行；按 `Name()` 筛选单独执行一个 seeder（不存在返回错误）；新增 seeder 文件只需加列表一行；重复/空 Name() 报错且不执行；遇错停止；不自动去重（二次调用会再执行） | `go test ./database -run TestSeed` |
-| 工厂/Seeder 示例 | `factories.UserFactory.Definition` + `NewUserFactory()` 一个文件；`seeders.UserSeeder` 实现 `Name()`/`Run()` 一个文件 + `All()`；示例为未实现包前的目标用法（静态审查：API 名与 database.md 一致；实现后 `go build ./examples/database` 通过） | 代码审查；实现后 `go build ./examples/database` |
+| 工厂/Seeder 示例 | `factories.UserFactory.Definition` + `NewUserFactory()` 一个文件；`seeders.UserSeeder` 实现 `Name()`/`Run()` 一个文件 + `All()`；示例 API 名与 database.md 一致且可编译 | `go build -o /dev/null ./examples/database` |
 
 Schema 的 SQL 生成、校验、方言兼容测试见 `schema.md` 的验收表。
 

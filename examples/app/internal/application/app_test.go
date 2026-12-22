@@ -1,0 +1,1036 @@
+package application
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gorm.io/gorm"
+
+	"github.com/yekern/gin-simple-framework/config"
+	"github.com/yekern/gin-simple-framework/console"
+	"github.com/yekern/gin-simple-framework/database"
+	"github.com/yekern/gin-simple-framework/queue"
+	"github.com/yekern/gin-simple-framework/routing"
+	"github.com/yekern/gin-simple-framework/schedule"
+	"github.com/yekern/gin-simple-framework/validation"
+	"github.com/yekern/gin-simple-framework/web"
+)
+
+// newAppTestEnv clears configuration environment variables owned by the app,
+// applies values, and returns an Env backed by process env only.
+func newAppTestEnv(t *testing.T, values map[string]string) *config.Env {
+	t.Helper()
+
+	prefixes := []string{
+		"APP_", "LOG_", "HTTP_", "CORS_", "SCHEDULE_",
+		"DB_", "REDIS_", "CACHE_", "QUEUE_", "FILESYSTEM_", "JWT_",
+	}
+	matches := func(key string) bool {
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(key, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+
+	type savedVar struct{ key, value string }
+	var saved []savedVar
+	for _, item := range os.Environ() {
+		key, value, ok := strings.Cut(item, "=")
+		if ok && matches(key) {
+			saved = append(saved, savedVar{key: key, value: value})
+			_ = os.Unsetenv(key)
+		}
+	}
+	t.Cleanup(func() {
+		for _, item := range os.Environ() {
+			key, _, ok := strings.Cut(item, "=")
+			if ok && matches(key) {
+				_ = os.Unsetenv(key)
+			}
+		}
+		for _, item := range saved {
+			_ = os.Setenv(item.key, item.value)
+		}
+	})
+
+	base := map[string]string{
+		"LOG_CONSOLE": "false",
+		"LOG_FILE":    filepath.Join(t.TempDir(), "app.log"),
+	}
+	for key, value := range values {
+		base[key] = value
+	}
+	for key, value := range base {
+		if err := os.Setenv(key, value); err != nil {
+			t.Fatalf("setenv %s: %v", key, err)
+		}
+	}
+	return config.NewEnv(filepath.Join(t.TempDir(), ".env"))
+}
+
+type testCommand struct {
+	name string
+	desc string
+	out  string
+	run  func(context.Context, *console.Context) error
+}
+
+func (c testCommand) Name() string {
+	if c.name == "" {
+		return "test"
+	}
+	return c.name
+}
+
+func (c testCommand) Description() string { return c.desc }
+
+func (c testCommand) Run(ctx context.Context, cmd *console.Context) error {
+	if c.run != nil {
+		return c.run(ctx, cmd)
+	}
+	if c.out != "" {
+		cmd.Line(c.out)
+	}
+	return nil
+}
+
+type fakePackage struct {
+	name        string
+	onConfigure func(env *config.Env)
+	onInit      func(ctx context.Context, a *App) error
+}
+
+func (p *fakePackage) Name() string { return p.name }
+
+func (p *fakePackage) Configure(env *config.Env) {
+	if p.onConfigure != nil {
+		p.onConfigure(env)
+	}
+}
+
+func (p *fakePackage) Init(ctx context.Context, a *App) error {
+	if p.onInit != nil {
+		return p.onInit(ctx, a)
+	}
+	return nil
+}
+
+type fakeCommandPackage struct {
+	*fakePackage
+	commands []console.Command
+}
+
+func (p *fakeCommandPackage) Commands(*App) []console.Command { return p.commands }
+
+type testSeeder struct {
+	name  string
+	onRun func()
+}
+
+func (s testSeeder) Name() string { return s.name }
+
+func (s testSeeder) Run(context.Context, *gorm.DB) error {
+	if s.onRun != nil {
+		s.onRun()
+	}
+	return nil
+}
+
+type testJob struct{}
+
+func (testJob) Handle(context.Context) error { return nil }
+
+func TestOptionsWiring(t *testing.T) {
+	ctx := context.Background()
+	env := newAppTestEnv(t, map[string]string{
+		"APP_NAME":            "wired-app",
+		"APP_ENV":             "local",
+		"APP_DEBUG":           "true",
+		"APP_TIMEZONE":        "UTC",
+		"APP_LOCALE":          "zh-CN",
+		"APP_FALLBACK_LOCALE": "en",
+	})
+
+	beforeDefault := slog.Default()
+	var events []string
+	var gotApp *App
+	var validationCalled, closed bool
+
+	app, err := New(ctx, Options{
+		Version: "9.9.9",
+		Env:     env,
+		Messages: map[string]map[string]string{
+			"zh-CN": {"greeting": "你好 :name"},
+			"en":    {"greeting": "Hello :name"},
+		},
+		Validation: func(v *validation.Validator) error {
+			validationCalled = true
+			if v == nil {
+				return errors.New("nil validator")
+			}
+			return nil
+		},
+		Schedule: func(s *schedule.Schedule, a *App) {
+			gotApp = a
+			events = append(events, "schedule")
+			s.Call("heartbeat", func(context.Context) error { return nil }).EveryMinute()
+		},
+		Routes: func(r *routing.Engine, a *App) error {
+			gotApp = a
+			events = append(events, "routes")
+			r.GET("/ping", func(*web.Context) (any, error) {
+				return map[string]string{"message": "pong"}, nil
+			})
+			return nil
+		},
+		Commands: func(a *App) []console.Command {
+			gotApp = a
+			events = append(events, "commands")
+			return []console.Command{testCommand{name: "hello", desc: "say hello", out: "hello wired"}}
+		},
+		Configure: func(a *App) error {
+			gotApp = a
+			events = append(events, "configure")
+			a.OnClose(func() error {
+				closed = true
+				return nil
+			})
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if slog.Default() != beforeDefault {
+		t.Fatal("New must not change slog.Default")
+	}
+
+	if app.Env != env {
+		t.Fatal("App.Env is not the injected env")
+	}
+	if app.Config.Name != "wired-app" || app.Config.Env != "local" || !app.Config.Debug || app.Config.Timezone != "UTC" {
+		t.Fatalf("unexpected App.Config: %+v", app.Config)
+	}
+	if app.Logger == nil || app.Translator == nil || app.Validator == nil || app.Schedule == nil ||
+		app.Engine == nil || app.Server == nil || app.Console == nil {
+		t.Fatal("core fields must be initialized")
+	}
+	if app.DB != nil || app.Redis != nil || app.Cache != nil || app.Queue != nil || app.Filesystem != nil {
+		t.Fatal("disabled module fields must be nil")
+	}
+	if gotApp != app {
+		t.Fatal("callbacks did not receive the built App")
+	}
+	if !validationCalled {
+		t.Fatal("Validation callback was not called")
+	}
+	if want := "schedule,routes,commands,configure"; strings.Join(events, ",") != want {
+		t.Fatalf("callback order = %q, want %q", strings.Join(events, ","), want)
+	}
+	if got := app.Translator.Translate("en", "greeting", map[string]string{"name": "Ada"}); got != "Hello Ada" {
+		t.Fatalf("translate en = %q", got)
+	}
+	if got := app.Translator.Translate("zh-CN", "greeting", map[string]string{"name": "Ada"}); got != "你好 Ada" {
+		t.Fatalf("translate zh-CN = %q", got)
+	}
+
+	tasks := app.Schedule.Tasks()
+	if len(tasks) != 1 || tasks[0].Name != "heartbeat" {
+		t.Fatalf("schedule tasks = %+v", tasks)
+	}
+
+	rec := httptest.NewRecorder()
+	app.Engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ping", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "pong") {
+		t.Fatalf("GET /ping = %d %s", rec.Code, rec.Body.String())
+	}
+
+	var out, errOut bytes.Buffer
+	app.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
+	if err := app.Console.Execute(ctx, []string{"hello"}); err != nil {
+		t.Fatalf("execute hello: %v", err)
+	}
+	if !strings.Contains(out.String(), "hello wired") {
+		t.Fatalf("hello output = %q", out.String())
+	}
+	out.Reset()
+	if err := app.Console.Execute(ctx, []string{"--version"}); err != nil {
+		t.Fatalf("execute --version: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "wired-app 9.9.9" {
+		t.Fatalf("version output = %q", out.String())
+	}
+	out.Reset()
+	if err := app.Console.Execute(ctx, []string{"--help"}); err != nil {
+		t.Fatalf("execute --help: %v", err)
+	}
+	help := out.String()
+	for _, name := range []string{"serve", "route:list", "schedule:run", "schedule:work"} {
+		if !strings.Contains(help, name) {
+			t.Fatalf("help missing core command %q:\n%s", name, help)
+		}
+	}
+	for _, name := range []string{"db:migrate", "queue:work"} {
+		if strings.Contains(help, name) {
+			t.Fatalf("help unexpectedly lists disabled command %q:\n%s", name, help)
+		}
+	}
+
+	if err := app.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if !closed {
+		t.Fatal("Configure OnClose callback was not called")
+	}
+
+	t.Run("run sets global logger and closes resources", func(t *testing.T) {
+		runEnv := newAppTestEnv(t, map[string]string{"APP_NAME": "run-app"})
+		oldDefault := slog.Default()
+		t.Cleanup(func() { slog.SetDefault(oldDefault) })
+
+		var resourceClosed bool
+		pkg := &fakePackage{
+			name: "tracker",
+			onInit: func(_ context.Context, a *App) error {
+				a.OnClose(func() error {
+					resourceClosed = true
+					return nil
+				})
+				return nil
+			},
+		}
+		code := Run(ctx, []string{"schedule:run"}, Options{Env: runEnv, Packages: []Package{pkg}})
+		if code != 0 {
+			t.Fatalf("Run exit code = %d, want 0", code)
+		}
+		if !resourceClosed {
+			t.Fatal("Run did not close resources before returning")
+		}
+		if slog.Default() == oldDefault {
+			t.Fatal("Run must set slog.Default to the app logger")
+		}
+	})
+
+	t.Run("run failure logs and keeps default logger", func(t *testing.T) {
+		badEnv := newAppTestEnv(t, map[string]string{"APP_DEBUG": "not-a-bool"})
+		oldDefault := slog.Default()
+		var logs bytes.Buffer
+		captured := slog.New(slog.NewTextHandler(&logs, nil))
+		slog.SetDefault(captured)
+		t.Cleanup(func() { slog.SetDefault(oldDefault) })
+
+		code := Run(ctx, []string{"list"}, Options{Env: badEnv})
+		if code != 1 {
+			t.Fatalf("Run exit code = %d, want 1", code)
+		}
+		if !strings.Contains(logs.String(), "APP_DEBUG") {
+			t.Fatalf("failure log = %q, want APP_DEBUG", logs.String())
+		}
+		if slog.Default() != captured {
+			t.Fatal("failed Run must not replace the global default logger")
+		}
+	})
+}
+
+func TestOptionsRequiresPackage(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("seeders require database", func(t *testing.T) {
+		_, err := New(ctx, Options{
+			Env:     newAppTestEnv(t, nil),
+			Seeders: []database.Seeder{testSeeder{name: "demo"}},
+		})
+		if err == nil {
+			t.Fatal("expected error without database package")
+		}
+		if !strings.Contains(err.Error(), "Database") {
+			t.Fatalf("error = %v, want Database hint", err)
+		}
+	})
+
+	t.Run("seeders require database not just queue", func(t *testing.T) {
+		_, err := New(ctx, Options{
+			Env:      newAppTestEnv(t, nil),
+			Packages: []Package{&fakePackage{name: "queue"}},
+			Seeders:  []database.Seeder{testSeeder{name: "demo"}},
+		})
+		if err == nil {
+			t.Fatal("expected error without database package")
+		}
+	})
+
+	t.Run("jobs require queue", func(t *testing.T) {
+		_, err := New(ctx, Options{
+			Env:    newAppTestEnv(t, nil),
+			Jobs:   []any{testJob{}},
+			Routes: nil,
+		})
+		if err == nil {
+			t.Fatal("expected error without queue package")
+		}
+		if !strings.Contains(err.Error(), "Queue") {
+			t.Fatalf("error = %v, want Queue hint", err)
+		}
+	})
+
+	t.Run("queue events require queue", func(t *testing.T) {
+		_, err := New(ctx, Options{
+			Env:         newAppTestEnv(t, nil),
+			QueueEvents: func(q *queue.Queue) *queue.Queue { return q },
+		})
+		if err == nil {
+			t.Fatal("expected error without queue package")
+		}
+		if !strings.Contains(err.Error(), "Queue") {
+			t.Fatalf("error = %v, want Queue hint", err)
+		}
+	})
+
+	t.Run("seeders allowed with database package", func(t *testing.T) {
+		env := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":   "sqlite",
+			"DB_DATABASE": filepath.Join(t.TempDir(), "seed.sqlite"),
+		})
+		app, err := New(ctx, Options{
+			Env:      env,
+			Packages: []Package{Database()},
+			Seeders:  []database.Seeder{testSeeder{name: "demo"}},
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if app.DB == nil {
+			t.Fatal("App.DB is nil")
+		}
+		if err := app.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	})
+
+	t.Run("jobs allowed with queue package", func(t *testing.T) {
+		env := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":    "sqlite",
+			"DB_DATABASE":  filepath.Join(t.TempDir(), "jobs.sqlite"),
+			"QUEUE_DRIVER": "database",
+		})
+		app, err := New(ctx, Options{
+			Env:      env,
+			Packages: []Package{Database(), Queue()},
+			Jobs:     []any{testJob{}},
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if app.Queue == nil {
+			t.Fatal("App.Queue is nil")
+		}
+		if err := app.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	})
+}
+
+func TestPackages(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("rejects invalid list before configure", func(t *testing.T) {
+		configured := 0
+		valid := &fakePackage{
+			name: "valid",
+			onConfigure: func(*config.Env) {
+				configured++
+			},
+		}
+		for _, tc := range []struct {
+			name     string
+			packages []Package
+		}{
+			{name: "nil", packages: []Package{valid, nil}},
+			{name: "unnamed", packages: []Package{valid, &fakePackage{name: ""}}},
+			{name: "duplicate", packages: []Package{valid, valid}},
+		} {
+			_, err := New(ctx, Options{Env: newAppTestEnv(t, nil), Packages: tc.packages})
+			if err == nil {
+				t.Fatalf("%s: expected error", tc.name)
+			}
+		}
+		if configured != 0 {
+			t.Fatalf("Configure called %d times for invalid package list", configured)
+		}
+	})
+
+	t.Run("configure all before init in order", func(t *testing.T) {
+		var events []string
+		makePkg := func(name string) *fakePackage {
+			return &fakePackage{
+				name: name,
+				onConfigure: func(*config.Env) {
+					events = append(events, "configure:"+name)
+				},
+				onInit: func(context.Context, *App) error {
+					events = append(events, "init:"+name)
+					return nil
+				},
+			}
+		}
+		app, err := New(ctx, Options{
+			Env:      newAppTestEnv(t, nil),
+			Packages: []Package{makePkg("a"), makePkg("b")},
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if err := app.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if got, want := strings.Join(events, ","), "configure:a,configure:b,init:a,init:b"; got != want {
+			t.Fatalf("events = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("configure errors aggregate and skip init", func(t *testing.T) {
+		var events []string
+		p1 := &fakePackage{
+			name: "p1",
+			onConfigure: func(env *config.Env) {
+				events = append(events, "configure:p1")
+				env.AddError("TEST_BAD", "bad value")
+			},
+			onInit: func(context.Context, *App) error {
+				events = append(events, "init:p1")
+				return nil
+			},
+		}
+		p2 := &fakePackage{
+			name: "p2",
+			onConfigure: func(*config.Env) {
+				events = append(events, "configure:p2")
+			},
+			onInit: func(context.Context, *App) error {
+				events = append(events, "init:p2")
+				return nil
+			},
+		}
+		_, err := New(ctx, Options{
+			Env:      newAppTestEnv(t, nil),
+			Packages: []Package{p1, p2},
+		})
+		if err == nil {
+			t.Fatal("expected config error")
+		}
+		if !strings.Contains(err.Error(), "TEST_BAD") {
+			t.Fatalf("error = %v, want TEST_BAD", err)
+		}
+		if got, want := strings.Join(events, ","), "configure:p1,configure:p2"; got != want {
+			t.Fatalf("events = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("init failure stops and closes initialized in reverse", func(t *testing.T) {
+		var events []string
+		makePkg := func(name string, initErr error) *fakePackage {
+			return &fakePackage{
+				name: name,
+				onInit: func(_ context.Context, a *App) error {
+					events = append(events, "init:"+name)
+					if initErr != nil {
+						return initErr
+					}
+					a.OnClose(func() error {
+						events = append(events, "close:"+name)
+						return nil
+					})
+					return nil
+				},
+			}
+		}
+		boom := errors.New("boom")
+		_, err := New(ctx, Options{
+			Env: newAppTestEnv(t, nil),
+			Packages: []Package{
+				makePkg("p1", nil),
+				makePkg("p2", nil),
+				makePkg("p3", boom),
+				makePkg("p4", nil),
+			},
+		})
+		if !errors.Is(err, boom) {
+			t.Fatalf("error = %v, want boom", err)
+		}
+		want := "init:p1,init:p2,init:p3,close:p2,close:p1"
+		if got := strings.Join(events, ","); got != want {
+			t.Fatalf("events = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("module ordering dependencies fail at init", func(t *testing.T) {
+		cacheEnv := newAppTestEnv(t, map[string]string{"CACHE_DRIVER": "redis"})
+		_, err := New(ctx, Options{
+			Env:      cacheEnv,
+			Packages: []Package{Cache(), Redis()},
+		})
+		if err == nil || !strings.Contains(err.Error(), "requires a redis manager") {
+			t.Fatalf("cache before redis error = %v", err)
+		}
+
+		queueEnv := newAppTestEnv(t, map[string]string{"QUEUE_DRIVER": "database"})
+		_, err = New(ctx, Options{
+			Env:      queueEnv,
+			Packages: []Package{Queue()},
+		})
+		if err == nil || !strings.Contains(err.Error(), "requires a database manager") {
+			t.Fatalf("queue before database error = %v", err)
+		}
+	})
+
+	t.Run("commands and options wired into packages", func(t *testing.T) {
+		var seederRan bool
+		var queueEventCalls int
+		env := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":       "sqlite",
+			"DB_DATABASE":     filepath.Join(t.TempDir(), "app.sqlite"),
+			"CACHE_DRIVER":    "memory",
+			"QUEUE_DRIVER":    "database",
+			"FILESYSTEM_ROOT": filepath.Join(t.TempDir(), "fs"),
+		})
+		listedCommands := &fakeCommandPackage{
+			fakePackage: &fakePackage{name: "module"},
+			commands: []console.Command{
+				testCommand{name: "mod:hello", desc: "module command", out: "module hi"},
+			},
+		}
+		unlistedCommands := &fakeCommandPackage{
+			fakePackage: &fakePackage{name: "unlisted"},
+			commands: []console.Command{
+				testCommand{name: "mod:leak", desc: "must not register"},
+			},
+		}
+		_ = unlistedCommands
+
+		app, err := New(ctx, Options{
+			Env:      env,
+			Packages: []Package{Database(), Cache(), Queue(), Filesystem(), listedCommands},
+			Seeders: []database.Seeder{testSeeder{
+				name:  "demo",
+				onRun: func() { seederRan = true },
+			}},
+			QueueEvents: func(q *queue.Queue) *queue.Queue {
+				queueEventCalls++
+				return q
+			},
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() {
+			if err := app.Close(); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+		}()
+
+		if app.DB == nil || app.Cache == nil || app.Queue == nil || app.Filesystem == nil {
+			t.Fatal("enabled package fields must be non-nil")
+		}
+		if app.Redis != nil {
+			t.Fatal("Redis must stay nil when not listed")
+		}
+		if queueEventCalls != 1 {
+			t.Fatalf("QueueEvents called %d times, want 1", queueEventCalls)
+		}
+
+		var out, errOut bytes.Buffer
+		app.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
+		if err := app.Console.Execute(ctx, []string{"--help"}); err != nil {
+			t.Fatalf("help: %v", err)
+		}
+		help := out.String()
+		for _, name := range []string{
+			"serve", "route:list", "schedule:run", "schedule:work",
+			"db:migrate", "db:migrate:rollback", "db:migrate:status", "db:seed",
+			"queue:work", "mod:hello",
+		} {
+			if !strings.Contains(help, name) {
+				t.Fatalf("help missing %q:\n%s", name, help)
+			}
+		}
+		if strings.Contains(help, "mod:leak") {
+			t.Fatalf("unlisted package command was registered:\n%s", help)
+		}
+
+		out.Reset()
+		if err := app.Console.Execute(ctx, []string{"mod:hello"}); err != nil {
+			t.Fatalf("mod:hello: %v", err)
+		}
+		if !strings.Contains(out.String(), "module hi") {
+			t.Fatalf("mod:hello output = %q", out.String())
+		}
+		if err := app.Console.Execute(ctx, []string{"mod:leak"}); err == nil {
+			t.Fatal("unlisted command must not be executable")
+		}
+
+		out.Reset()
+		if err := app.Console.Execute(ctx, []string{"db:seed"}); err != nil {
+			t.Fatalf("db:seed: %v", err)
+		}
+		if !seederRan {
+			t.Fatal("Options.Seeders was not passed to the database package command")
+		}
+	})
+
+	t.Run("invalid jobs fail queue init", func(t *testing.T) {
+		env := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":    "sqlite",
+			"DB_DATABASE":  filepath.Join(t.TempDir(), "jobs.sqlite"),
+			"QUEUE_DRIVER": "database",
+		})
+		_, err := New(ctx, Options{
+			Env:      env,
+			Packages: []Package{Database(), Queue()},
+			Jobs:     []any{struct{}{}},
+		})
+		if err == nil {
+			t.Fatal("expected invalid job error")
+		}
+		if !strings.Contains(err.Error(), "Handle") {
+			t.Fatalf("error = %v, want Handle hint", err)
+		}
+	})
+
+	t.Run("reuse package instance sequentially", func(t *testing.T) {
+		shared := Database()
+		env1 := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":   "sqlite",
+			"DB_DATABASE": filepath.Join(t.TempDir(), "one.sqlite"),
+		})
+		app1, err := New(ctx, Options{Env: env1, Packages: []Package{shared}})
+		if err != nil {
+			t.Fatalf("first New: %v", err)
+		}
+		db1 := app1.DB
+		if err := app1.Close(); err != nil {
+			t.Fatalf("first Close: %v", err)
+		}
+
+		env2 := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":   "sqlite",
+			"DB_DATABASE": filepath.Join(t.TempDir(), "two.sqlite"),
+		})
+		app2, err := New(ctx, Options{Env: env2, Packages: []Package{shared}})
+		if err != nil {
+			t.Fatalf("second New: %v", err)
+		}
+		defer func() {
+			if err := app2.Close(); err != nil {
+				t.Errorf("second Close: %v", err)
+			}
+		}()
+		if app2.DB == nil || app2.DB == db1 {
+			t.Fatal("reused package instance leaked runtime state between apps")
+		}
+		if err := app2.DB.Default().Exec("CREATE TABLE reuse_check (id integer)").Error; err != nil {
+			t.Fatalf("second app database unusable: %v", err)
+		}
+	})
+
+	t.Run("empty packages skip external config", func(t *testing.T) {
+		env := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":         "mysql",
+			"DB_PORT":           "not-a-number",
+			"REDIS_PORT":        "not-a-number",
+			"REDIS_MODE":        "bogus",
+			"CACHE_DRIVER":      "no-such-driver",
+			"QUEUE_DRIVER":      "no-such-driver",
+			"QUEUE_TIMEOUT":     "not-a-duration",
+			"FILESYSTEM_DRIVER": "no-such-driver",
+		})
+		app, err := New(ctx, Options{Env: env})
+		if err != nil {
+			t.Fatalf("New with empty Packages: %v", err)
+		}
+		defer func() {
+			if err := app.Close(); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+		}()
+		if app.DB != nil || app.Redis != nil || app.Cache != nil || app.Queue != nil || app.Filesystem != nil {
+			t.Fatal("external modules must stay nil with empty Packages")
+		}
+
+		var out, errOut bytes.Buffer
+		app.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
+		if err := app.Console.Execute(ctx, []string{"--help"}); err != nil {
+			t.Fatalf("help: %v", err)
+		}
+		help := out.String()
+		for _, name := range []string{"serve", "route:list", "schedule:run", "schedule:work"} {
+			if !strings.Contains(help, name) {
+				t.Fatalf("help missing %q:\n%s", name, help)
+			}
+		}
+		for _, name := range []string{"db:migrate", "queue:work"} {
+			if strings.Contains(help, name) {
+				t.Fatalf("help unexpectedly lists %q:\n%s", name, help)
+			}
+		}
+	})
+}
+
+func TestClose(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("reverse order joins errors and is idempotent", func(t *testing.T) {
+		errFirst := errors.New("first")
+		errSecond := errors.New("second")
+		var order []string
+
+		app := &App{}
+		app.OnClose(func() error {
+			order = append(order, "first")
+			return errFirst
+		})
+		app.OnClose(nil)
+		app.OnClose(func() error {
+			order = append(order, "second")
+			return errSecond
+		})
+
+		err := app.Close()
+		if !errors.Is(err, errFirst) || !errors.Is(err, errSecond) {
+			t.Fatalf("Close error = %v, want both joined errors", err)
+		}
+		if got, want := strings.Join(order, ","), "second,first"; got != want {
+			t.Fatalf("close order = %q, want %q", got, want)
+		}
+		if err := app.Close(); err != nil {
+			t.Fatalf("second Close = %v, want nil", err)
+		}
+		if len(order) != 2 {
+			t.Fatalf("closers ran again: %v", order)
+		}
+	})
+
+	t.Run("New registers logger and package closers", func(t *testing.T) {
+		var closed bool
+		pkg := &fakePackage{
+			name: "resource",
+			onInit: func(_ context.Context, a *App) error {
+				a.OnClose(func() error {
+					closed = true
+					return nil
+				})
+				return nil
+			},
+		}
+		app, err := New(ctx, Options{
+			Env:      newAppTestEnv(t, nil),
+			Packages: []Package{pkg},
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if len(app.closers) != 2 {
+			t.Fatalf("registered closers = %d, want logger + package", len(app.closers))
+		}
+		if err := app.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if !closed {
+			t.Fatal("package closer was not called")
+		}
+		if len(app.closers) != 0 {
+			t.Fatalf("closers not cleared after Close: %d", len(app.closers))
+		}
+		if err := app.Close(); err != nil {
+			t.Fatalf("second Close: %v", err)
+		}
+	})
+
+	t.Run("New failure path closes initialized resources", func(t *testing.T) {
+		var events []string
+		pkg := &fakePackage{
+			name: "resource",
+			onInit: func(_ context.Context, a *App) error {
+				a.OnClose(func() error {
+					events = append(events, "close:resource")
+					return nil
+				})
+				return nil
+			},
+		}
+		routeErr := errors.New("route failed")
+		_, err := New(ctx, Options{
+			Env:      newAppTestEnv(t, nil),
+			Packages: []Package{pkg},
+			Routes: func(*routing.Engine, *App) error {
+				return routeErr
+			},
+		})
+		if !errors.Is(err, routeErr) {
+			t.Fatalf("New error = %v, want route failure", err)
+		}
+		if got, want := strings.Join(events, ","), "close:resource"; got != want {
+			t.Fatalf("events = %q, want %q", got, want)
+		}
+
+		events = nil
+		configureErr := errors.New("configure failed")
+		_, err = New(ctx, Options{
+			Env:      newAppTestEnv(t, nil),
+			Packages: []Package{pkg},
+			Configure: func(*App) error {
+				return configureErr
+			},
+		})
+		if !errors.Is(err, configureErr) {
+			t.Fatalf("New error = %v, want configure failure", err)
+		}
+		if got, want := strings.Join(events, ","), "close:resource"; got != want {
+			t.Fatalf("events = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestConfigErrors(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("core config errors fail early", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			values map[string]string
+			key    string
+		}{
+			{name: "invalid app debug", values: map[string]string{"APP_DEBUG": "maybe"}, key: "APP_DEBUG"},
+			{name: "invalid timezone", values: map[string]string{"APP_TIMEZONE": "Not/AZone"}, key: "APP_TIMEZONE"},
+			{name: "invalid schedule timeout", values: map[string]string{"SCHEDULE_TIMEOUT": "bad"}, key: "SCHEDULE_TIMEOUT"},
+			{name: "invalid http timeout", values: map[string]string{"HTTP_SHUTDOWN_TIMEOUT": "bad"}, key: "HTTP_SHUTDOWN_TIMEOUT"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := New(ctx, Options{Env: newAppTestEnv(t, tc.values)})
+				if err == nil {
+					t.Fatal("expected configuration error")
+				}
+				if !strings.Contains(err.Error(), tc.key) {
+					t.Fatalf("error = %v, want key %s", err, tc.key)
+				}
+			})
+		}
+	})
+
+	t.Run("missing database hides password", func(t *testing.T) {
+		const password = "top-secret-password"
+		env := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":   "mysql",
+			"DB_HOST":     "127.0.0.1",
+			"DB_USER":     "app",
+			"DB_PASSWORD": password,
+		})
+		_, err := New(ctx, Options{Env: env, Packages: []Package{Database()}})
+		if err == nil {
+			t.Fatal("expected DB_DATABASE error")
+		}
+		if !strings.Contains(err.Error(), "DB_DATABASE") {
+			t.Fatalf("error = %v, want DB_DATABASE", err)
+		}
+		if strings.Contains(err.Error(), password) {
+			t.Fatalf("error leaked password: %v", err)
+		}
+	})
+
+	t.Run("invalid enabled module config", func(t *testing.T) {
+		env := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":   "mysql",
+			"DB_DATABASE": "appdb",
+			"DB_PORT":     "not-a-port",
+		})
+		_, err := New(ctx, Options{Env: env, Packages: []Package{Database()}})
+		if err == nil || !strings.Contains(err.Error(), "DB_PORT") {
+			t.Fatalf("error = %v, want DB_PORT", err)
+		}
+	})
+
+	t.Run("logging init failure", func(t *testing.T) {
+		env := newAppTestEnv(t, map[string]string{"LOG_LEVEL": "verbose"})
+		_, err := New(ctx, Options{Env: env})
+		if err == nil {
+			t.Fatal("expected logging error")
+		}
+		if !strings.Contains(err.Error(), "level") {
+			t.Fatalf("error = %v, want level error", err)
+		}
+	})
+
+	t.Run("cors validation failure", func(t *testing.T) {
+		env := newAppTestEnv(t, map[string]string{
+			"CORS_ALLOWED_ORIGINS":   "*",
+			"CORS_ALLOW_CREDENTIALS": "true",
+		})
+		_, err := New(ctx, Options{Env: env})
+		if err == nil || !strings.Contains(err.Error(), "CORS") {
+			t.Fatalf("error = %v, want CORS error", err)
+		}
+	})
+
+	t.Run("i18n message error", func(t *testing.T) {
+		_, err := New(ctx, Options{
+			Env: newAppTestEnv(t, nil),
+			Messages: map[string]map[string]string{
+				"en": {"": "empty key"},
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "i18n") {
+			t.Fatalf("error = %v, want i18n error", err)
+		}
+	})
+
+	t.Run("validation extension error", func(t *testing.T) {
+		validationErr := errors.New("bad rule")
+		_, err := New(ctx, Options{
+			Env: newAppTestEnv(t, nil),
+			Validation: func(*validation.Validator) error {
+				return validationErr
+			},
+		})
+		if !errors.Is(err, validationErr) {
+			t.Fatalf("error = %v, want validation failure", err)
+		}
+	})
+
+	t.Run("routes failure propagates", func(t *testing.T) {
+		routeErr := errors.New("auth guard invalid")
+		_, err := New(ctx, Options{
+			Env: newAppTestEnv(t, nil),
+			Routes: func(*routing.Engine, *App) error {
+				return routeErr
+			},
+		})
+		if !errors.Is(err, routeErr) {
+			t.Fatalf("error = %v, want route failure", err)
+		}
+	})
+
+	t.Run("command registration failure", func(t *testing.T) {
+		_, err := New(ctx, Options{
+			Env: newAppTestEnv(t, nil),
+			Commands: func(*App) []console.Command {
+				return []console.Command{
+					testCommand{name: "dup"},
+					testCommand{name: "dup"},
+				}
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "dup") {
+			t.Fatalf("error = %v, want duplicate command error", err)
+		}
+	})
+}

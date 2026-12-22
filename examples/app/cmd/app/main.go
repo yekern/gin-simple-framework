@@ -6,8 +6,6 @@
 //	./app schedule:run / schedule:work
 //	./app db:migrate / db:migrate:rollback / db:migrate:status / db:seed [name]
 //	./app user:count                   业务自定义命令
-//
-// 目前框架各包尚未实现，这个文件暂时不能编译；先看用法。
 package main
 
 import (

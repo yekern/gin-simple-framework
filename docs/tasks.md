@@ -3,7 +3,7 @@
 > 状态：草稿｜日期：2026-12-22
 > 设计依据：[`docs/README.md`](README.md) 列出的 16 份模块设计文档
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**阶段 6 装配收口进行中（T48 已完成，下一步 T49）**；任务状态以本文总表为唯一来源
+> 当前阶段：**阶段 6 装配收口进行中（T49 已完成，下一步 T50）**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -142,7 +142,7 @@ Queue：    T30 queue 核心 → T31 Worker 基本执行 → T32 Worker DLQ/租�
 | T46 | `examples/app/internal/application` 核心装配：`Options`、`Package`/`CommandPackage`、`New` 校验/Configure/Init/OnClose、`Run`、日志/全局 logger、核心里程碑、依赖校验（Seeders/Jobs/QueueEvents）；`Packages` 为空时不读外部配置（简单 API 由 T50 的 `TestSimpleAPIHelp` 验收） | `examples/app/internal/application/app.go`、`packages.go`、对应测试 | T01–T45 | `go test -count=1 -v ./examples/app/internal/application -run '^(TestOptionsWiring\|TestOptionsRequiresPackage\|TestPackages\|TestClose\|TestConfigErrors)$'` | 已完成 |
 | T47 | 核心示例最终编译校验：只校验、不修改示例代码；确认 config/logging/i18n/validation/http/routing 示例全部可编译且不再使用标准库 `log`（`examples/http`、`examples/i18n`、`examples/routing`、`examples/validation` 已改项目 logging 组件）；失败回到对应模块任务修复并更新其验收 | `examples/{config,logging,i18n,validation,http,routing}/**/*.go` | T01–T16 | `go build ./examples/config ./examples/logging ./examples/i18n ./examples/validation ./examples/http ./examples/routing` | 已完成 |
 | T48 | 后端示例最终编译校验：只校验、不修改示例代码；确认 database/redis/cache/queue/schedule/auth/filesystem/console 示例全部可编译且统一使用项目 logging 组件；失败回到对应模块任务修复并更新其验收 | `examples/{database,redis,cache,queue,schedule,auth,filesystem,console}/**/*.go` | T01–T45 | `go build ./examples/database ./examples/redis ./examples/cache ./examples/queue ./examples/schedule ./examples/auth ./examples/filesystem ./examples/console` | 已完成 |
-| T49 | app 示例编译收敛：确保 `examples/app` 下的 application/routes/handler/model/seeders/migrations/commands/jobs/lang 全部与框架实现 API 一致并可编译 | `examples/app/**/*.go` | T46、T47、T48 | `go build ./examples/app/...` | 待开始 |
+| T49 | app 示例编译收敛：确保 `examples/app` 下的 application/routes/handler/model/seeders/migrations/commands/jobs/lang 全部与框架实现 API 一致并可编译 | `examples/app/**/*.go` | T46、T47、T48 | `go build ./examples/app/...` | 已完成 |
 | T50 | app 业务链路测试：路由注册、手动 JWT guard 注入、`/auth/login` 登录→`/me`、用户创建/查询 cache、SQLite 迁移/Seeder、Queue 回调、最小环境变量与简单 API；必要时修正本示例代码 | `examples/app/**/*_test.go`、`examples/app/internal/routes/routes_test.go`（必要时修正示例代码） | T49 | `go test -count=1 -v ./examples/app -run '^(TestHTTPFlow\|TestDBCommands\|TestSimpleAPIHelp\|TestMinimalConfig)$'`；`go test -count=1 -v ./examples/app/internal/routes -run '^TestAuthOptional$'` | 待开始 |
 | T51 | 单二进制命令 E2E：`serve`、`route:list`、`db:migrate`、`db:seed`、`db:migrate:status`、`queue:work --once`、`schedule:run`、`user:count`、`--help/list`、默认命令、退出码、优雅停机与资源清理 | `examples/app/**/*_test.go`（必要时补测试 helper） | T50 | `go test -count=1 -v ./examples/app -run '^(TestSingleBinaryRoles\|TestDefaultCommands\|TestScheduleCommands\|TestShutdown)$'` | 待开始 |
 | T52 | 全仓回归与收尾：运行 §6 全部最终验收命令；回填各设计文档实际变更并把 16 份设计文档状态改为 `已实现`；更新 `docs/tasks.md` 全部状态与文档头为 `已实现`；按 `config.md` 验收表核对示例 `.env.example` 最小化与各组件 `TestConfigDefaults`；更新 `CHANGELOG.md`（不存在则创建，含版本变更/升级须知）；输出最终验收报告 | `docs/**`、`CHANGELOG.md` | T51 | 见 §6（全量测试/race/CGO/构建/vet/gofmt/CHANGELOG/文档状态/链接检查） | 待开始 |
@@ -180,4 +180,5 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 - 产品代码：**T46 已完成**（`examples/app/internal/application` 核心装配：`Options`/`Package`/`CommandPackage`、`New` 先校验包列表与 Seeders/Jobs/QueueEvents 依赖再统一 Configure→一次 `env.Err()`→按列表顺序 Init、失败路径按关闭栈逆序清理、`OnClose`/`Close` 幂等与错误汇总、`Run` 设置全局 logger 并在返回前关闭资源、`Packages` 为空不读取外部模块配置；新增 `app_test.go` 覆盖 `TestOptionsWiring`/`TestOptionsRequiresPackage`/`TestPackages`/`TestClose`/`TestConfigErrors`）
 - 产品代码：**T47 已完成**（核心示例最终编译校验：`go build ./examples/config ./examples/logging ./examples/i18n ./examples/validation ./examples/http ./examples/routing` 通过；六个示例 `*.go` 无标准库 `log` 导入/调用）
 - 产品代码：**T48 已完成**（后端示例最终编译校验：`go build ./examples/database ./examples/redis ./examples/cache ./examples/queue ./examples/schedule ./examples/auth ./examples/filesystem ./examples/console` 通过；八个示例 `*.go` 无标准库 `log` 导入/调用）
-- 下一步：等待确认后执行 **T49**（app 示例编译收敛：确保 `examples/app` 下的 application/routes/handler/model/seeders/migrations/commands/jobs/lang 全部与框架实现 API 一致并可编译）
+- 产品代码：**T49 已完成**（`go build ./examples/app/...` 通过；移除 `cmd/app/main.go` 中“尚未实现不能编译”的过期说明；示例无标准库 `log`）
+- 下一步：等待确认后执行 **T50**（app 业务链路测试：路由注册、手动 JWT guard 注入、`/auth/login` 登录→`/me`、用户创建/查询 cache、SQLite 迁移/Seeder、Queue 回调、最小环境变量与简单 API；必要时修正本示例代码）

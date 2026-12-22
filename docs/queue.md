@@ -1,6 +1,6 @@
 # queue 设计（驱动接口 + 注册表 + Worker）
 
-> 状态：草稿｜日期：2026-12-22
+> 状态：已确认｜日期：2026-12-22
 > 用法示例：`examples/queue/main.go`、`examples/queue/jobs/`、`examples/queue/.env.example`
 > 关联文档：[redis.md](redis.md)、[database.md](database.md)、[schema.md](schema.md)、[logging.md](logging.md)、[cache.md](cache.md)（同样的驱动注册表风格）
 > 包路径：`github.com/yekern/gin-simple-framework/queue`
@@ -610,7 +610,7 @@ examples/queue/
 | 事件回调 | `OnSuccess/OnFailure/OnRetry/OnDeadLetter` 返回副本不改原 q；成功只触发 OnSuccess；失败每次触发 OnFailure，随后按结果触发 OnRetry 或 OnDeadLetter（死信关闭/写死信失败不触发 DeadLettered）；Release/Delete 返回 false 时不触发对应成功/重试事件；回调顺序符合规则；多个回调按注册顺序执行；回调 panic 被 recover 且不影响其他回调和 worker；回调 ctx 无取消且带 job logger；与 Redis/database 驱动场景均覆盖 | `go test ./queue -run TestEvents` |
 | 并发/竞态 | 并发 Dispatch/OnQueue/Delay/Worker 在 `go test -race ./queue` 下通过 | `go test -race ./queue` |
 
-## 待确认（默认值）
+## 默认值（已确认）
 
 | 项 | 默认 |
 |---|---|

@@ -1,10 +1,12 @@
 package database
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -376,6 +378,176 @@ func TestSchemaSQL(t *testing.T) {
 			}
 			check(func() error { return recorder.schema.TruncateTable("users") }, truncate)
 		})
+
+		t.Run(dialect+"/alter operations", func(t *testing.T) {
+			recorder := newSchemaRecorder(t, dialect)
+			if recorder.schema.DB() != recorder.schema.db {
+				t.Fatal("DB() did not return the bound gorm handle")
+			}
+			switch dialect {
+			case "mysql":
+				err := recorder.schema.Table("users", func(t *Table) {
+					t.String("phone", 20).Nullable().Index().Comment("手机号")
+					t.Integer("age").NotNull().Default(18).Change()
+					t.RenameColumn("name", "full_name")
+					t.Unique("uniq_users_phone", "phone")
+					t.DropIndex("users_old_index")
+					t.Comment("用户表（v2）")
+					t.DropColumn("legacy")
+				})
+				if err != nil {
+					t.Fatalf("Table: %v", err)
+				}
+				assertStatements(t, recorder.statements(), []string{
+					"ALTER TABLE `users` ADD COLUMN `phone` VARCHAR(20) NULL COMMENT '手机号'",
+					"CREATE INDEX `users_phone_index` ON `users` (`phone`)",
+					"ALTER TABLE `users` MODIFY COLUMN `age` INT NOT NULL DEFAULT 18",
+					"ALTER TABLE `users` RENAME COLUMN `name` TO `full_name`",
+					"CREATE UNIQUE INDEX `uniq_users_phone` ON `users` (`phone`)",
+					"DROP INDEX `users_old_index` ON `users`",
+					"ALTER TABLE `users` COMMENT='用户表（v2）'",
+					"ALTER TABLE `users` DROP COLUMN `legacy`",
+				})
+			case "postgres":
+				err := recorder.schema.Table("users", func(t *Table) {
+					t.String("phone", 20).Nullable().Index().Comment("手机号")
+					t.Integer("age").NotNull().Default(18).Change()
+					t.RenameColumn("name", "full_name")
+					t.Unique("uniq_users_phone", "phone")
+					t.DropIndex("users_old_index")
+					t.Comment("用户表（v2）")
+					t.DropColumn("legacy")
+				})
+				if err != nil {
+					t.Fatalf("Table: %v", err)
+				}
+				assertStatements(t, recorder.statements(), []string{
+					"ALTER TABLE \"users\" ADD COLUMN \"phone\" VARCHAR(20) NULL",
+					"COMMENT ON COLUMN \"users\".\"phone\" IS '手机号'",
+					"CREATE INDEX \"users_phone_index\" ON \"users\" (\"phone\")",
+					"ALTER TABLE \"users\" ALTER COLUMN \"age\" DROP IDENTITY IF EXISTS",
+					"ALTER TABLE \"users\" ALTER COLUMN \"age\" DROP DEFAULT",
+					"ALTER TABLE \"users\" ALTER COLUMN \"age\" TYPE INTEGER",
+					"ALTER TABLE \"users\" ALTER COLUMN \"age\" SET NOT NULL",
+					"ALTER TABLE \"users\" ALTER COLUMN \"age\" SET DEFAULT 18",
+					"ALTER TABLE \"users\" RENAME COLUMN \"name\" TO \"full_name\"",
+					"CREATE UNIQUE INDEX \"uniq_users_phone\" ON \"users\" (\"phone\")",
+					"DROP INDEX \"users_old_index\"",
+					"COMMENT ON TABLE \"users\" IS '用户表（v2）'",
+					"ALTER TABLE \"users\" DROP COLUMN \"legacy\"",
+				})
+			case "sqlite":
+				err := recorder.schema.Table("users", func(t *Table) {
+					t.String("phone", 20).Nullable().Index().Comment("手机号")
+					t.Integer("age").NotNull().Default(18)
+					t.RenameColumn("name", "full_name")
+					t.Unique("uniq_users_phone", "phone")
+					t.DropIndex("users_old_index")
+					t.Comment("用户表（v2）")
+					t.DropColumn("legacy")
+				})
+				if err != nil {
+					t.Fatalf("Table: %v", err)
+				}
+				assertStatements(t, recorder.statements(), []string{
+					"ALTER TABLE \"users\" ADD COLUMN \"phone\" VARCHAR(20) NULL",
+					"CREATE INDEX \"users_phone_index\" ON \"users\" (\"phone\")",
+					"ALTER TABLE \"users\" ADD COLUMN \"age\" INTEGER NOT NULL DEFAULT 18",
+					"ALTER TABLE \"users\" RENAME COLUMN \"name\" TO \"full_name\"",
+					"CREATE UNIQUE INDEX \"uniq_users_phone\" ON \"users\" (\"phone\")",
+					"DROP INDEX \"users_old_index\"",
+					"ALTER TABLE \"users\" DROP COLUMN \"legacy\"",
+				})
+			}
+		})
+
+		t.Run(dialect+"/change column variants", func(t *testing.T) {
+			if dialect == "sqlite" {
+				t.Skip("sqlite change is covered as ErrUnsupported in validation tests")
+			}
+			recorder := newSchemaRecorder(t, dialect)
+			err := recorder.schema.Table("users", func(t *Table) {
+				t.String("name", 255).Nullable().Comment("姓名").Change()
+				t.DateTime("seen_at").DefaultRaw("CURRENT_TIMESTAMP").Change()
+			})
+			if err != nil {
+				t.Fatalf("Table: %v", err)
+			}
+			var want []string
+			if dialect == "mysql" {
+				want = []string{
+					"ALTER TABLE `users` MODIFY COLUMN `name` VARCHAR(255) NULL COMMENT '姓名'",
+					"ALTER TABLE `users` MODIFY COLUMN `seen_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP",
+				}
+			} else {
+				want = []string{
+					"ALTER TABLE \"users\" ALTER COLUMN \"name\" DROP DEFAULT",
+					"ALTER TABLE \"users\" ALTER COLUMN \"name\" TYPE VARCHAR(255)",
+					"ALTER TABLE \"users\" ALTER COLUMN \"name\" DROP NOT NULL",
+					"COMMENT ON COLUMN \"users\".\"name\" IS '姓名'",
+					"ALTER TABLE \"users\" ALTER COLUMN \"seen_at\" DROP DEFAULT",
+					"ALTER TABLE \"users\" ALTER COLUMN \"seen_at\" TYPE TIMESTAMP",
+					"ALTER TABLE \"users\" ALTER COLUMN \"seen_at\" SET NOT NULL",
+					"ALTER TABLE \"users\" ALTER COLUMN \"seen_at\" SET DEFAULT CURRENT_TIMESTAMP",
+				}
+			}
+			assertStatements(t, recorder.statements(), want)
+		})
+
+		t.Run(dialect+"/change identity column", func(t *testing.T) {
+			if dialect == "sqlite" {
+				t.Skip("sqlite change is unsupported")
+			}
+			recorder := newSchemaRecorder(t, dialect)
+			err := recorder.schema.Table("seqs", func(t *Table) {
+				t.ID().Change()
+				t.Integer("seq").AutoIncrement().Change()
+				t.Integer("plain").Change()
+			})
+			if err != nil {
+				t.Fatalf("Table: %v", err)
+			}
+			var want []string
+			if dialect == "mysql" {
+				want = []string{
+					"ALTER TABLE `seqs` MODIFY COLUMN `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY",
+					"ALTER TABLE `seqs` MODIFY COLUMN `seq` INT NOT NULL AUTO_INCREMENT",
+					"ALTER TABLE `seqs` MODIFY COLUMN `plain` INT NOT NULL",
+				}
+			} else {
+				want = []string{
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"id\" DROP IDENTITY IF EXISTS",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"id\" DROP DEFAULT",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"id\" TYPE BIGINT",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"id\" SET NOT NULL",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"id\" ADD GENERATED BY DEFAULT AS IDENTITY",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"seq\" DROP IDENTITY IF EXISTS",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"seq\" DROP DEFAULT",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"seq\" TYPE INTEGER",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"seq\" SET NOT NULL",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"seq\" ADD GENERATED BY DEFAULT AS IDENTITY",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"plain\" DROP IDENTITY IF EXISTS",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"plain\" DROP DEFAULT",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"plain\" TYPE INTEGER",
+					"ALTER TABLE \"seqs\" ALTER COLUMN \"plain\" SET NOT NULL",
+				}
+			}
+			assertStatements(t, recorder.statements(), want)
+		})
+
+		t.Run(dialect+"/exec", func(t *testing.T) {
+			recorder := newSchemaRecorder(t, dialect)
+			statement := "UPDATE users SET status = ? WHERE status = ?"
+			if dialect == "postgres" {
+				statement = "UPDATE users SET status = $1 WHERE status = $2"
+			}
+			recorder.capture.reset()
+			if err := recorder.schema.Exec(statement, 1, 0); err != nil {
+				t.Fatalf("Exec: %v", err)
+			}
+			// gorm's DryRun logger explains placeholders in every dialect.
+			assertStatements(t, recorder.statements(), []string{"UPDATE users SET status = 1 WHERE status = 0"})
+		})
 	}
 }
 
@@ -431,6 +603,38 @@ func TestSchemaEscaping(t *testing.T) {
 				t.Fatalf("Create: %v", err)
 			}
 			assertStatements(t, recorder.statements(), tc.want)
+
+			recorder.capture.reset()
+			err = recorder.schema.Table(tc.table, func(t *Table) {
+				t.String(tc.column, 10).Default("O'Brien \\ path").Comment("it's \\ ok")
+				t.Comment("表's \\ ok")
+				t.RenameColumn(tc.column, tc.column+"2")
+			})
+			if err != nil {
+				t.Fatalf("Table: %v", err)
+			}
+			var alterWant []string
+			switch tc.dialect {
+			case "mysql":
+				alterWant = []string{
+					"ALTER TABLE `sch`.`us``ers` ADD COLUMN `na``me` VARCHAR(10) NOT NULL DEFAULT 'O''Brien \\\\ path' COMMENT 'it''s \\\\ ok'",
+					"ALTER TABLE `sch`.`us``ers` COMMENT='表''s \\\\ ok'",
+					"ALTER TABLE `sch`.`us``ers` RENAME COLUMN `na``me` TO `na``me2`",
+				}
+			case "postgres":
+				alterWant = []string{
+					"ALTER TABLE \"sch\".\"us\"\"ers\" ADD COLUMN \"na\"\"me\" VARCHAR(10) NOT NULL DEFAULT 'O''Brien \\ path'",
+					"COMMENT ON COLUMN \"sch\".\"us\"\"ers\".\"na\"\"me\" IS 'it''s \\ ok'",
+					"COMMENT ON TABLE \"sch\".\"us\"\"ers\" IS '表''s \\ ok'",
+					"ALTER TABLE \"sch\".\"us\"\"ers\" RENAME COLUMN \"na\"\"me\" TO \"na\"\"me2\"",
+				}
+			case "sqlite":
+				alterWant = []string{
+					"ALTER TABLE \"sch\".\"us\"\"ers\" ADD COLUMN \"na\"\"me\" VARCHAR(10) NOT NULL DEFAULT 'O''Brien \\ path'",
+					"ALTER TABLE \"sch\".\"us\"\"ers\" RENAME COLUMN \"na\"\"me\" TO \"na\"\"me2\"",
+				}
+			}
+			assertStatements(t, recorder.statements(), alterWant)
 		})
 	}
 }
@@ -483,6 +687,64 @@ func TestSchemaComments(t *testing.T) {
 			"COMMENT ON COLUMN \"articles\".\"title\" IS '标题'",
 		}
 		assertStatements(t, recorder.statements(), want)
+	})
+
+	t.Run("mysql alters comments inline and on table", func(t *testing.T) {
+		recorder := newSchemaRecorder(t, "mysql")
+		err := recorder.schema.Table("articles", func(t *Table) {
+			t.Comment("文章表 v2")
+			t.String("summary", 200).Comment("摘要")
+			t.String("body", 0).Comment("正文").Change()
+		})
+		if err != nil {
+			t.Fatalf("Table: %v", err)
+		}
+		assertStatements(t, recorder.statements(), []string{
+			"ALTER TABLE `articles` COMMENT='文章表 v2'",
+			"ALTER TABLE `articles` ADD COLUMN `summary` VARCHAR(200) NOT NULL COMMENT '摘要'",
+			"ALTER TABLE `articles` MODIFY COLUMN `body` VARCHAR(255) NOT NULL COMMENT '正文'",
+		})
+	})
+
+	t.Run("postgres alters comments via COMMENT ON", func(t *testing.T) {
+		recorder := newSchemaRecorder(t, "postgres")
+		err := recorder.schema.Table("articles", func(t *Table) {
+			t.Comment("文章表 v2")
+			t.String("summary", 200).Comment("摘要")
+			t.String("body", 0).Comment("正文").Change()
+		})
+		if err != nil {
+			t.Fatalf("Table: %v", err)
+		}
+		assertStatements(t, recorder.statements(), []string{
+			"COMMENT ON TABLE \"articles\" IS '文章表 v2'",
+			"ALTER TABLE \"articles\" ADD COLUMN \"summary\" VARCHAR(200) NOT NULL",
+			"COMMENT ON COLUMN \"articles\".\"summary\" IS '摘要'",
+			"ALTER TABLE \"articles\" ALTER COLUMN \"body\" DROP DEFAULT",
+			"ALTER TABLE \"articles\" ALTER COLUMN \"body\" TYPE VARCHAR(255)",
+			"ALTER TABLE \"articles\" ALTER COLUMN \"body\" SET NOT NULL",
+			"COMMENT ON COLUMN \"articles\".\"body\" IS '正文'",
+		})
+	})
+
+	t.Run("sqlite accepts alter comments without comment SQL", func(t *testing.T) {
+		recorder := newSchemaRecorder(t, "sqlite")
+		err := recorder.schema.Table("articles", func(t *Table) {
+			t.Comment("文章表 v2")
+			t.String("summary", 200).Nullable().Comment("摘要")
+		})
+		if err != nil {
+			t.Fatalf("Table: %v", err)
+		}
+		got := recorder.statements()
+		assertStatements(t, got, []string{
+			"ALTER TABLE \"articles\" ADD COLUMN \"summary\" VARCHAR(200) NULL",
+		})
+		for _, statement := range got {
+			if strings.Contains(strings.ToUpper(statement), "COMMENT") {
+				t.Fatalf("sqlite emitted comment SQL: %q", statement)
+			}
+		}
 	})
 
 	t.Run("sqlite accepts comments without comment SQL", func(t *testing.T) {
@@ -571,6 +833,18 @@ func TestSchemaValidation(t *testing.T) {
 					t.Integer("b").AutoIncrement()
 				}},
 				{name: "change in create", fn: func(t *Table) { t.String("name", 10).Change() }},
+				{name: "create index unknown column", fn: func(t *Table) {
+					t.String("name", 10)
+					t.Index("idx_missing", "missing")
+				}},
+				{name: "create unique index unknown column", fn: func(t *Table) {
+					t.String("name", 10)
+					t.Unique("uniq_missing", "name", "missing")
+				}},
+				{name: "drop column in create", fn: func(t *Table) {
+					t.String("name", 10)
+					t.DropColumn("name")
+				}},
 			}
 
 			for _, tc := range invalidCreate {
@@ -598,6 +872,54 @@ func TestSchemaValidation(t *testing.T) {
 			t.Run("create/empty table name segment", func(t *testing.T) {
 				assertValidationNoSQL(t, dialect, false, func(s *Schema) error {
 					return s.Create("a..b", func(t *Table) { t.ID() })
+				})
+			})
+
+			alterCases := []struct {
+				name            string
+				fn              func(t *Table)
+				wantUnsupported bool
+				skipOther       bool
+			}{
+				{name: "empty closure", fn: nil},
+				{name: "empty column name", fn: func(t *Table) { t.String("", 10).Nullable() }},
+				{name: "drop empty column", fn: func(t *Table) { t.DropColumn("") }},
+				{name: "drop empty index", fn: func(t *Table) { t.DropIndex(" ") }},
+				{name: "rename empty old", fn: func(t *Table) { t.RenameColumn("", "b") }},
+				{name: "rename empty new", fn: func(t *Table) { t.RenameColumn("a", "") }},
+				{name: "rename same name", fn: func(t *Table) { t.RenameColumn("a", "a") }},
+				{name: "index without columns", fn: func(t *Table) { t.Index("idx") }},
+				{name: "index with empty column", fn: func(t *Table) { t.Index("idx", "") }},
+				{name: "invalid default type", fn: func(t *Table) { t.Integer("n").Default(struct{}{}) }},
+				{name: "empty default raw", fn: func(t *Table) { t.String("name", 10).DefaultRaw(" ") }},
+				{name: "auto increment non integer", fn: func(t *Table) { t.Float("f").AutoIncrement() }, wantUnsupported: true},
+				{name: "change on sqlite", fn: func(t *Table) { t.String("name", 20).Change() }, wantUnsupported: true, skipOther: true},
+				{name: "sqlite primary add", fn: func(t *Table) { t.Integer("new_id").Primary() }, wantUnsupported: true, skipOther: true},
+				{name: "sqlite unique add", fn: func(t *Table) { t.String("email", 50).Unique() }, wantUnsupported: true, skipOther: true},
+				{name: "sqlite auto increment add", fn: func(t *Table) { t.Integer("seq").AutoIncrement() }, wantUnsupported: true, skipOther: true},
+				{name: "sqlite id add", fn: func(t *Table) { t.ID() }, wantUnsupported: true, skipOther: true},
+				{name: "sqlite not null without default", fn: func(t *Table) { t.String("nick", 20) }, wantUnsupported: true, skipOther: true},
+			}
+			for _, tc := range alterCases {
+				if tc.skipOther && dialect != "sqlite" {
+					continue
+				}
+				wantUnsupported := tc.wantUnsupported && dialect == "sqlite"
+				t.Run("alter/"+tc.name, func(t *testing.T) {
+					assertValidationNoSQL(t, dialect, wantUnsupported, func(s *Schema) error {
+						return s.Table("items", tc.fn)
+					})
+				})
+			}
+
+			t.Run("alter/empty table name", func(t *testing.T) {
+				assertValidationNoSQL(t, dialect, false, func(s *Schema) error {
+					return s.Table("", func(t *Table) { t.String("name", 10).Nullable() })
+				})
+			})
+			t.Run("exec/empty sql", func(t *testing.T) {
+				assertValidationNoSQL(t, dialect, false, func(s *Schema) error {
+					return s.Exec("  ")
 				})
 			})
 
@@ -646,6 +968,8 @@ func TestSchemaValidation(t *testing.T) {
 			{name: "drop if exists", run: func() error { return s.DropTableIfExists("items") }},
 			{name: "rename", run: func() error { return s.RenameTable("items", "next") }},
 			{name: "truncate", run: func() error { return s.TruncateTable("items") }},
+			{name: "table", run: func() error { return s.Table("items", func(t *Table) { t.String("name", 10).Nullable() }) }},
+			{name: "exec", run: func() error { return s.Exec("SELECT 1") }},
 		}
 		for _, op := range ops {
 			t.Run(op.name, func(t *testing.T) {
@@ -833,6 +1157,133 @@ func TestSchemaSQLite(t *testing.T) {
 		}
 	})
 
+	t.Run("alter add rename drop index and preserve data", func(t *testing.T) {
+		schema, db := newSQLiteSchemaForTest(t)
+		if err := schema.Create("users", func(t *Table) {
+			t.ID()
+			t.String("name", 32).NotNull()
+			t.String("email", 64).NotNull().Unique()
+		}); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if err := db.Exec("INSERT INTO users (name, email) VALUES (?, ?)", "alice", "alice@example.com").Error; err != nil {
+			t.Fatalf("insert alice: %v", err)
+		}
+
+		if err := schema.Table("users", func(t *Table) {
+			t.String("phone", 20).Nullable().Default("n/a").Index()
+			t.Integer("age").NotNull().Default(0)
+			t.RenameColumn("name", "full_name")
+			t.Comment("用户表 v2")
+		}); err != nil {
+			t.Fatalf("Table alter: %v", err)
+		}
+
+		var row struct {
+			FullName string
+			Email    string
+			Phone    string
+			Age      int
+		}
+		if err := db.Raw("SELECT full_name, email, phone, age FROM users WHERE email = ?", "alice@example.com").Scan(&row).Error; err != nil {
+			t.Fatalf("select altered row: %v", err)
+		}
+		if row.FullName != "alice" || row.Phone != "n/a" || row.Age != 0 {
+			t.Fatalf("altered row = %+v", row)
+		}
+		var indexNames []string
+		if err := db.Raw("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'users'").Scan(&indexNames).Error; err != nil {
+			t.Fatalf("select indexes: %v", err)
+		}
+		hasPhoneIndex := false
+		for _, name := range indexNames {
+			if name == "users_phone_index" {
+				hasPhoneIndex = true
+			}
+		}
+		if !hasPhoneIndex {
+			t.Fatalf("users_phone_index missing: %v", indexNames)
+		}
+
+		if err := schema.Table("users", func(t *Table) {
+			t.DropIndex("users_phone_index")
+			t.DropColumn("age")
+		}); err != nil {
+			t.Fatalf("Table drop index and column: %v", err)
+		}
+		indexNames = nil
+		if err := db.Raw("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'users'").Scan(&indexNames).Error; err != nil {
+			t.Fatalf("select indexes after drop: %v", err)
+		}
+		for _, name := range indexNames {
+			if name == "users_phone_index" {
+				t.Fatalf("users_phone_index still present: %v", indexNames)
+			}
+		}
+		var columns []string
+		if err := db.Raw("SELECT name FROM pragma_table_info('users')").Scan(&columns).Error; err != nil {
+			t.Fatalf("pragma_table_info: %v", err)
+		}
+		for _, column := range columns {
+			if column == "age" {
+				t.Fatalf("age column still present: %v", columns)
+			}
+		}
+		var count int64
+		if err := db.Raw("SELECT COUNT(*) FROM users").Scan(&count).Error; err != nil {
+			t.Fatalf("count users: %v", err)
+		}
+		if count != 1 {
+			t.Fatalf("users count = %d, want 1", count)
+		}
+
+		if err := schema.Exec("UPDATE users SET phone = ? WHERE email = ?", "123", "alice@example.com"); err != nil {
+			t.Fatalf("Exec update: %v", err)
+		}
+		var phone string
+		if err := db.Raw("SELECT phone FROM users WHERE email = ?", "alice@example.com").Scan(&phone).Error; err != nil {
+			t.Fatalf("select phone: %v", err)
+		}
+		if phone != "123" {
+			t.Fatalf("phone = %q, want 123", phone)
+		}
+	})
+
+	t.Run("unsupported alter operations fail before SQL", func(t *testing.T) {
+		schema, db := newSQLiteSchemaForTest(t)
+		if err := schema.Create("users", func(t *Table) {
+			t.ID()
+			t.String("name", 32).NotNull()
+		}); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		cases := []struct {
+			name string
+			fn   func(t *Table)
+		}{
+			{name: "change", fn: func(t *Table) { t.String("name", 255).Change() }},
+			{name: "primary", fn: func(t *Table) { t.Integer("new_id").Primary() }},
+			{name: "unique", fn: func(t *Table) { t.String("email", 50).Unique() }},
+			{name: "auto increment", fn: func(t *Table) { t.Integer("seq").AutoIncrement() }},
+			{name: "not null without default", fn: func(t *Table) { t.String("nick", 20) }},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				err := schema.Table("users", tc.fn)
+				if !errors.Is(err, ErrUnsupported) {
+					t.Fatalf("err = %v, want ErrUnsupported", err)
+				}
+			})
+		}
+		var columns []string
+		if err := db.Raw("SELECT name FROM pragma_table_info('users')").Scan(&columns).Error; err != nil {
+			t.Fatalf("pragma_table_info: %v", err)
+		}
+		if len(columns) != 2 {
+			t.Fatalf("columns changed after rejected alter: %v", columns)
+		}
+	})
+
 	t.Run("invalid sqlite additions fail before SQL", func(t *testing.T) {
 		schema, db := newSQLiteSchemaForTest(t)
 		cases := []struct {
@@ -858,4 +1309,143 @@ func TestSchemaSQLite(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestSchemaIntegration(t *testing.T) {
+	type dialectCase struct {
+		name string
+		env  string
+		open func(dsn string) (*gorm.DB, error)
+	}
+	cases := []dialectCase{
+		{
+			name: "mysql",
+			env:  "TEST_MYSQL_DSN",
+			open: func(dsn string) (*gorm.DB, error) {
+				return gorm.Open(mysqldriver.Open(dsn), &gorm.Config{
+					DisableAutomaticPing: true,
+					Logger:               newGormLogger(discardLogger(), "mysql-it", false, time.Hour),
+				})
+			},
+		},
+		{
+			name: "postgres",
+			env:  "TEST_POSTGRES_DSN",
+			open: func(dsn string) (*gorm.DB, error) {
+				return gorm.Open(postgresdriver.Open(dsn), &gorm.Config{
+					DisableAutomaticPing: true,
+					Logger:               newGormLogger(discardLogger(), "postgres-it", false, time.Hour),
+				})
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := os.Getenv(tc.env)
+			if dsn == "" {
+				t.Skipf("%s is not set", tc.env)
+			}
+			db, err := tc.open(dsn)
+			if err != nil {
+				t.Fatalf("gorm.Open: %v", err)
+			}
+			sqlDB, err := db.DB()
+			if err != nil {
+				t.Fatalf("db.DB: %v", err)
+			}
+			t.Cleanup(func() {
+				if err := sqlDB.Close(); err != nil {
+					t.Fatalf("close %s: %v", tc.name, err)
+				}
+			})
+
+			table := fmt.Sprintf("schema_it_%d", time.Now().UnixNano())
+			schema := NewSchema(t.Context(), db)
+			t.Cleanup(func() {
+				// t.Context is canceled before cleanups run, so use a fresh context.
+				if err := NewSchema(context.Background(), db).DropTableIfExists(table); err != nil {
+					t.Errorf("cleanup drop %s: %v", table, err)
+				}
+			})
+
+			if err := schema.Create(table, func(t *Table) {
+				t.Comment("集成测试表")
+				t.ID().Comment("主键")
+				t.String("name", 64).NotNull().Comment("姓名")
+				t.String("email", 128).NotNull().Unique()
+			}); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+
+			if err := schema.Table(table, func(t *Table) {
+				t.Comment("集成测试表 v2")
+				t.String("phone", 20).Nullable().Comment("手机号").Index()
+				t.String("name", 128).NotNull().Comment("姓名 v2").Change()
+				t.RenameColumn("phone", "mobile")
+				t.Unique("uniq_"+table+"_email_mobile", "email", "mobile")
+			}); err != nil {
+				t.Fatalf("Table alter: %v", err)
+			}
+
+			var emailCount int64
+			if err := db.Table(table).Where("email = ?", "alice@example.com").Count(&emailCount).Error; err != nil {
+				t.Fatalf("count after alter: %v", err)
+			}
+			if emailCount != 0 {
+				t.Fatalf("row count = %d, want 0", emailCount)
+			}
+
+			readTableComment := func() string {
+				t.Helper()
+				var comment string
+				switch tc.name {
+				case "mysql":
+					if err := db.Raw("SELECT TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", table).Scan(&comment).Error; err != nil {
+						t.Fatalf("read table comment: %v", err)
+					}
+				case "postgres":
+					if err := db.Raw("SELECT COALESCE(obj_description(c.oid, 'pg_class'), '') FROM pg_class c WHERE c.relname = ?", table).Scan(&comment).Error; err != nil {
+						t.Fatalf("read table comment: %v", err)
+					}
+				}
+				return comment
+			}
+			if got := readTableComment(); got != "集成测试表 v2" {
+				t.Fatalf("table comment = %q, want %q", got, "集成测试表 v2")
+			}
+
+			readColumnMeta := func(column string) (length int64, comment string) {
+				t.Helper()
+				var row struct {
+					Length  int64  `gorm:"column:len"`
+					Comment string `gorm:"column:comment"`
+				}
+				switch tc.name {
+				case "mysql":
+					if err := db.Raw("SELECT COALESCE(CHARACTER_MAXIMUM_LENGTH, 0) AS len, COLUMN_COMMENT AS comment FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?", table, column).Scan(&row).Error; err != nil {
+						t.Fatalf("read column meta: %v", err)
+					}
+				case "postgres":
+					if err := db.Raw(`SELECT COALESCE(ic.character_maximum_length, 0) AS len,
+						COALESCE(col_description(c.oid, a.attnum), '') AS comment
+						FROM information_schema.columns ic
+						JOIN pg_class c ON c.relname = ic.table_name
+						JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = ic.column_name
+						WHERE ic.table_name = ? AND ic.column_name = ?`, table, column).Scan(&row).Error; err != nil {
+						t.Fatalf("read column meta: %v", err)
+					}
+				}
+				return row.Length, row.Comment
+			}
+			length, comment := readColumnMeta("name")
+			if length != 128 || comment != "姓名 v2" {
+				t.Fatalf("name column meta = (%d, %q), want (128, %q)", length, comment, "姓名 v2")
+			}
+			length, comment = readColumnMeta("mobile")
+			if length != 20 || comment != "手机号" {
+				t.Fatalf("mobile column meta = (%d, %q), want (20, %q)", length, comment, "手机号")
+			}
+		})
+	}
 }

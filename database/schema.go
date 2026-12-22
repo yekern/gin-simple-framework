@@ -63,6 +63,25 @@ func (s *Schema) Create(table string, fn func(t *Table)) error {
 	return s.execute(buildCreateStatements(s.dialect, t)...)
 }
 
+// Table alters an existing table by collecting ordered add/change/drop column,
+// index and comment operations.
+func (s *Schema) Table(table string, fn func(t *Table)) error {
+	if err := s.validateDialect(); err != nil {
+		return err
+	}
+	if err := validateTableName(table); err != nil {
+		return err
+	}
+	t := &Table{name: table, alter: true}
+	if fn != nil {
+		fn(t)
+	}
+	if err := validateAlterTable(s.dialect, t); err != nil {
+		return err
+	}
+	return s.execute(buildAlterStatements(s.dialect, t)...)
+}
+
 // DropTable drops an existing table.
 func (s *Schema) DropTable(table string) error {
 	if err := s.validateDialect(); err != nil {
@@ -110,6 +129,30 @@ func (s *Schema) TruncateTable(table string) error {
 	return s.execute(buildTruncateTableStatement(s.dialect, table))
 }
 
+// Exec runs raw SQL through the bound connection. Placeholders follow the
+// selected dialect: MySQL/SQLite use ?, PostgreSQL uses $1/$2. They are never
+// rewritten.
+func (s *Schema) Exec(sql string, args ...any) error {
+	if err := s.validateDialect(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(sql) == "" {
+		return errors.New("database: schema: exec sql must not be empty")
+	}
+	if err := s.db.WithContext(s.ctx).Exec(sql, args...).Error; err != nil {
+		return fmt.Errorf("database: schema: exec %q: %w", sql, err)
+	}
+	return nil
+}
+
+// DB returns the gorm handle bound to the schema.
+func (s *Schema) DB() *gorm.DB {
+	if s == nil {
+		return nil
+	}
+	return s.db
+}
+
 func (s *Schema) execute(statements ...string) error {
 	for _, statement := range statements {
 		if err := s.db.WithContext(s.ctx).Exec(statement).Error; err != nil {
@@ -143,11 +186,14 @@ const (
 	columnUUID
 )
 
-// Table collects columns, indexes and comments for one CREATE TABLE call.
+// Table collects columns, indexes and comments for one CREATE TABLE or
+// ALTER TABLE call.
 type Table struct {
 	name       string
+	alter      bool
 	columns    []*Column
 	indexes    []schemaIndex
+	ops        []tableOp
 	comment    string
 	hasComment bool
 }
@@ -158,7 +204,27 @@ type schemaIndex struct {
 	unique  bool
 }
 
-// Column describes one column in a CREATE TABLE definition.
+type tableOpKind uint8
+
+const (
+	opAddColumn tableOpKind = iota + 1
+	opDropColumn
+	opDropIndex
+	opRenameColumn
+	opIndex
+	opTableComment
+)
+
+type tableOp struct {
+	kind    tableOpKind
+	column  *Column
+	index   schemaIndex
+	oldName string
+	newName string
+	comment string
+}
+
+// Column describes one column in a CREATE TABLE or ALTER TABLE definition.
 type Column struct {
 	table *Table
 	name  string
@@ -178,6 +244,7 @@ type Column struct {
 	unsigned      bool
 	comment       string
 	hasComment    bool
+	columnUnique  bool
 	change        bool
 }
 
@@ -291,32 +358,63 @@ func (t *Table) Timestamps() {
 
 func (t *Table) addColumn(c *Column) *Column {
 	t.columns = append(t.columns, c)
+	if t.alter {
+		t.ops = append(t.ops, tableOp{kind: opAddColumn, column: c})
+	}
 	return c
+}
+
+func (t *Table) addIndex(idx schemaIndex) *Table {
+	if t.alter {
+		t.ops = append(t.ops, tableOp{kind: opIndex, index: idx})
+	} else {
+		t.indexes = append(t.indexes, idx)
+	}
+	return t
 }
 
 // Comment sets the table comment.
 func (t *Table) Comment(text string) *Table {
 	t.comment = text
 	t.hasComment = true
+	if t.alter {
+		t.ops = append(t.ops, tableOp{kind: opTableComment, comment: text})
+	}
 	return t
 }
 
 // Index adds a table-level index.
 func (t *Table) Index(name string, columns ...string) *Table {
-	t.indexes = append(t.indexes, schemaIndex{
+	return t.addIndex(schemaIndex{
 		name:    name,
 		columns: append([]string(nil), columns...),
 	})
-	return t
 }
 
 // Unique adds a table-level unique index.
 func (t *Table) Unique(name string, columns ...string) *Table {
-	t.indexes = append(t.indexes, schemaIndex{
+	return t.addIndex(schemaIndex{
 		name:    name,
 		columns: append([]string(nil), columns...),
 		unique:  true,
 	})
+}
+
+// DropColumn removes an existing column.
+func (t *Table) DropColumn(name string) *Table {
+	t.ops = append(t.ops, tableOp{kind: opDropColumn, oldName: name})
+	return t
+}
+
+// DropIndex removes an existing index.
+func (t *Table) DropIndex(name string) *Table {
+	t.ops = append(t.ops, tableOp{kind: opDropIndex, oldName: name})
+	return t
+}
+
+// RenameColumn renames an existing column.
+func (t *Table) RenameColumn(oldName, newName string) *Table {
+	t.ops = append(t.ops, tableOp{kind: opRenameColumn, oldName: oldName, newName: newName})
 	return t
 }
 
@@ -370,7 +468,8 @@ func (c *Column) Unique(name ...string) *Column {
 	if len(name) > 0 {
 		indexName = name[0]
 	}
-	c.table.indexes = append(c.table.indexes, schemaIndex{
+	c.columnUnique = true
+	c.table.addIndex(schemaIndex{
 		name:    indexName,
 		columns: []string{c.name},
 		unique:  true,
@@ -383,7 +482,7 @@ func (c *Column) Index(name ...string) *Column {
 	if len(name) > 0 {
 		indexName = name[0]
 	}
-	c.table.indexes = append(c.table.indexes, schemaIndex{
+	c.table.addIndex(schemaIndex{
 		name:    indexName,
 		columns: []string{c.name},
 	})
@@ -422,6 +521,9 @@ func validateCreateTable(dialect string, t *Table) error {
 	}
 	if len(t.columns) == 0 {
 		return fmt.Errorf("database: schema: table %q: at least one column is required", t.name)
+	}
+	if len(t.ops) > 0 {
+		return fmt.Errorf("database: schema: table %q: alter operations are only valid in Table", t.name)
 	}
 
 	columnNames := make(map[string]struct{}, len(t.columns))
@@ -495,6 +597,101 @@ func validateCreateTable(dialect string, t *Table) error {
 			if strings.TrimSpace(column) == "" {
 				return fmt.Errorf("database: schema: table %q: index %q has an empty column name", t.name, idx.name)
 			}
+			if _, exists := columnNames[column]; !exists {
+				return fmt.Errorf("database: schema: table %q: index %q references unknown column %q", t.name, idx.name, column)
+			}
+		}
+	}
+	return nil
+}
+
+func validateAlterTable(dialect string, t *Table) error {
+	if t == nil {
+		return errors.New("database: schema: table definition is nil")
+	}
+	if err := validateTableName(t.name); err != nil {
+		return err
+	}
+	if len(t.ops) == 0 {
+		return fmt.Errorf("database: schema: table %q: alter requires at least one operation", t.name)
+	}
+	for _, op := range t.ops {
+		switch op.kind {
+		case opAddColumn:
+			if err := validateAlterColumn(dialect, t.name, op.column); err != nil {
+				return err
+			}
+		case opDropColumn:
+			if strings.TrimSpace(op.oldName) == "" {
+				return fmt.Errorf("database: schema: table %q: drop column name must not be empty", t.name)
+			}
+		case opDropIndex:
+			if strings.TrimSpace(op.oldName) == "" {
+				return fmt.Errorf("database: schema: table %q: drop index name must not be empty", t.name)
+			}
+		case opRenameColumn:
+			if strings.TrimSpace(op.oldName) == "" || strings.TrimSpace(op.newName) == "" {
+				return fmt.Errorf("database: schema: table %q: rename column names must not be empty", t.name)
+			}
+			if op.oldName == op.newName {
+				return fmt.Errorf("database: schema: table %q: rename column %q: names must differ", t.name, op.oldName)
+			}
+		case opIndex:
+			if strings.TrimSpace(op.index.name) == "" {
+				return fmt.Errorf("database: schema: table %q: index name must not be empty", t.name)
+			}
+			if len(op.index.columns) == 0 {
+				return fmt.Errorf("database: schema: table %q: index %q must include at least one column", t.name, op.index.name)
+			}
+			for _, column := range op.index.columns {
+				if strings.TrimSpace(column) == "" {
+					return fmt.Errorf("database: schema: table %q: index %q has an empty column name", t.name, op.index.name)
+				}
+			}
+		case opTableComment:
+		default:
+			return fmt.Errorf("database: schema: table %q: unknown alter operation", t.name)
+		}
+	}
+	return nil
+}
+
+func validateAlterColumn(dialect, table string, c *Column) error {
+	if c == nil {
+		return fmt.Errorf("database: schema: table %q: column definition is nil", table)
+	}
+	if strings.TrimSpace(c.name) == "" {
+		return fmt.Errorf("database: schema: table %q: column name must not be empty", table)
+	}
+	if err := validateColumnDefinition(c); err != nil {
+		return err
+	}
+	if c.hasDefaultRaw && strings.TrimSpace(c.defaultRaw) == "" {
+		return fmt.Errorf("database: schema: column %q: default raw expression must not be empty", c.name)
+	}
+	if c.hasDefault {
+		if _, err := formatDefaultValue(dialect, c.defaultVal); err != nil {
+			return fmt.Errorf("database: schema: column %q: %w", c.name, err)
+		}
+	}
+	if c.autoIncrement && !isIntegerColumnType(c.kind) {
+		if dialect == "sqlite" {
+			return fmt.Errorf("%w: column %q: auto increment requires an integer column", ErrUnsupported, c.name)
+		}
+		return fmt.Errorf("database: schema: column %q: auto increment requires an integer column", c.name)
+	}
+	if dialect == "sqlite" {
+		switch {
+		case c.change:
+			return fmt.Errorf("%w: column %q: change is not supported on sqlite", ErrUnsupported, c.name)
+		case c.primary:
+			return fmt.Errorf("%w: column %q: sqlite cannot add a primary key column", ErrUnsupported, c.name)
+		case c.autoIncrement:
+			return fmt.Errorf("%w: column %q: sqlite cannot add an auto increment column", ErrUnsupported, c.name)
+		case c.columnUnique:
+			return fmt.Errorf("%w: column %q: sqlite cannot add a unique column", ErrUnsupported, c.name)
+		case !c.nullable && !c.hasDefault && !c.hasDefaultRaw:
+			return fmt.Errorf("%w: column %q: sqlite cannot add a not null column without a default", ErrUnsupported, c.name)
 		}
 	}
 	return nil

@@ -453,6 +453,80 @@ func (q *Queue) DLQ() string {
 	return q.cfg.DLQ
 }
 
+// RetryDeadLetters reserves dead letters from the configured DLQ and pushes
+// re-encoded envelopes back to their original queues. limit <= 0 means
+// unlimited. Each replay gets a fresh job ID and DispatchedAt timestamp.
+func (q *Queue) RetryDeadLetters(ctx context.Context, limit int) (int, error) {
+	dlq := q.cfg.DLQ
+	if dlq == "" {
+		return 0, errors.New("queue: dead-letter queue is disabled")
+	}
+
+	processed := 0
+	for limit <= 0 || processed < limit {
+		reserved, err := q.driver.Reserve(ctx, []string{dlq})
+		if err != nil {
+			return processed, fmt.Errorf("queue: reserve dead letter: %w", err)
+		}
+		if reserved == nil {
+			return processed, nil
+		}
+		if reserved.Queue() != dlq {
+			return processed, fmt.Errorf("queue: reserved %q from dead-letter queue %q", reserved.Queue(), dlq)
+		}
+
+		var deadLetter DeadLetter
+		if err := json.Unmarshal(reserved.Payload(), &deadLetter); err != nil {
+			return processed, fmt.Errorf("queue: decode dead letter: %w", err)
+		}
+		var env Envelope
+		if err := json.Unmarshal(deadLetter.Payload, &env); err != nil {
+			return processed, fmt.Errorf("queue: decode dead letter envelope: %w", err)
+		}
+
+		target := deadLetter.Queue
+		if target == "" {
+			target = q.cfg.Queue
+		}
+		if target == dlq {
+			return processed, fmt.Errorf("queue: dead letter targets dead-letter queue %q", target)
+		}
+
+		newID, err := newJobID()
+		if err != nil {
+			return processed, err
+		}
+		env.ID = newID
+		env.DispatchedAt = time.Now().UnixMilli()
+		payload, err := json.Marshal(env)
+		if err != nil {
+			return processed, fmt.Errorf("queue: encode replayed envelope: %w", err)
+		}
+
+		pushCtx, cancelPush := settleContext(ctx)
+		pushErr := q.driver.Push(pushCtx, target, newID, payload, 0)
+		cancelPush()
+		if pushErr != nil {
+			releaseCtx, cancelRelease := settleContext(ctx)
+			_, _ = reserved.Release(releaseCtx, 0)
+			cancelRelease()
+			return processed, fmt.Errorf("queue: retry dead letter push: %w", pushErr)
+		}
+
+		deleteCtx, cancelDelete := settleContext(ctx)
+		deleted, deleteErr := reserved.Delete(deleteCtx)
+		cancelDelete()
+		if deleteErr != nil {
+			return processed, fmt.Errorf("queue: retry dead letter delete: %w", deleteErr)
+		}
+		if !deleted {
+			return processed, fmt.Errorf("queue: retry dead letter delete: %w", ErrLeaseLost)
+		}
+		processed++
+	}
+	return processed, nil
+}
+
 func appendCallback[T any](existing []T, fn T) []T {
 	next := make([]T, len(existing)+1)
 	copy(next, existing)

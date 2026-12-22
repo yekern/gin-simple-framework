@@ -106,13 +106,36 @@ type workerFakeReserved struct {
 	onRelease       func(context.Context)
 	renewResult     bool
 	renewErr        error
+	renewCalls      int
+	renewCtxErrs    []error
+	onRenew         func(context.Context)
 }
 
 func (r *workerFakeReserved) Queue() string   { return r.queue }
 func (r *workerFakeReserved) Payload() []byte { return r.payload }
 func (r *workerFakeReserved) Attempts() int   { return r.attempts }
-func (r *workerFakeReserved) Renew(context.Context) (bool, error) {
-	return r.renewResult, r.renewErr
+
+func (r *workerFakeReserved) Renew(ctx context.Context) (bool, error) {
+	r.mu.Lock()
+	hook := r.onRenew
+	r.mu.Unlock()
+	if hook != nil {
+		hook(ctx)
+	}
+	r.mu.Lock()
+	r.renewCalls++
+	r.renewCtxErrs = append(r.renewCtxErrs, ctx.Err())
+	r.mu.Unlock()
+	if r.renewErr != nil {
+		return false, r.renewErr
+	}
+	return r.renewResult, nil
+}
+
+func (r *workerFakeReserved) renewState() (int, []error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.renewCalls, append([]error(nil), r.renewCtxErrs...)
 }
 
 func (r *workerFakeReserved) Delete(ctx context.Context) (bool, error) {
@@ -179,10 +202,41 @@ type workerFakeDriver struct {
 	mu           sync.Mutex
 	reserveFn    func(context.Context, []string) (Reserved, error)
 	reserveCalls [][]string
+	pushes       []corePushCall
+	pushCtxErrs  []error
+	pushErr      error
 }
 
-func (d *workerFakeDriver) Push(context.Context, string, string, []byte, time.Duration) error {
-	return errors.New("queue: fake worker driver Push not expected")
+func (d *workerFakeDriver) Push(ctx context.Context, queue, id string, payload []byte, delay time.Duration) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.pushErr != nil {
+		d.pushCtxErrs = append(d.pushCtxErrs, ctx.Err())
+		return d.pushErr
+	}
+	d.pushes = append(d.pushes, corePushCall{
+		queue:   queue,
+		id:      id,
+		payload: append([]byte(nil), payload...),
+		delay:   delay,
+	})
+	d.pushCtxErrs = append(d.pushCtxErrs, ctx.Err())
+	return nil
+}
+
+func (d *workerFakeDriver) snapshotPushes() ([]corePushCall, []error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	pushes := make([]corePushCall, len(d.pushes))
+	for i, push := range d.pushes {
+		pushes[i] = corePushCall{
+			queue:   push.queue,
+			id:      push.id,
+			payload: append([]byte(nil), push.payload...),
+			delay:   push.delay,
+		}
+	}
+	return pushes, append([]error(nil), d.pushCtxErrs...)
 }
 
 func (d *workerFakeDriver) Reserve(ctx context.Context, queues []string) (Reserved, error) {
@@ -208,6 +262,34 @@ func (d *workerFakeDriver) calls() [][]string {
 		out[i] = append([]string(nil), call...)
 	}
 	return out
+}
+
+type workerFakeFailerReserved struct {
+	*workerFakeReserved
+	mu          sync.Mutex
+	failCalls   int
+	failErrors  []error
+	failCtxErrs []error
+	failErr     error
+	failResult  bool
+}
+
+func (r *workerFakeFailerReserved) Fail(ctx context.Context, err error) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.failCalls++
+	r.failErrors = append(r.failErrors, err)
+	r.failCtxErrs = append(r.failCtxErrs, ctx.Err())
+	if r.failErr != nil {
+		return false, r.failErr
+	}
+	return r.failResult, nil
+}
+
+func (r *workerFakeFailerReserved) failState() (int, []error, []error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.failCalls, append([]error(nil), r.failErrors...), append([]error(nil), r.failCtxErrs...)
 }
 
 func newWorkerQueue(t *testing.T, drv Driver, cfg Config, logger *slog.Logger, jobs ...any) *Queue {

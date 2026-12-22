@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,10 +9,13 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/yekern/gin-simple-framework/logging"
 )
 
 type corePlainJob struct {
@@ -1329,6 +1333,375 @@ func TestEvents(t *testing.T) {
 		close(errs)
 		for msg := range errs {
 			t.Fatal(msg)
+		}
+	})
+
+	t.Run("success triggers only OnSuccess after settle with logger context", func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		parent := context.WithValue(context.Background(), workerTestCtxKey{}, "event-value")
+		ctx, cancel := context.WithCancel(parent)
+		reserved := &workerFakeReserved{
+			queue:        "default",
+			payload:      workerTestPayload(t, "id-ev-ok", "coreTunedJob", coreTunedJob{}),
+			attempts:     1,
+			deleteResult: true,
+			onDelete: func(context.Context) {
+				cancel()
+			},
+		}
+		drv := &workerFakeDriver{reserveFn: func(context.Context, []string) (Reserved, error) {
+			return reserved, nil
+		}}
+		cfg := coreBaseConfig("core_events_trigger_success")
+		q := newWorkerQueue(t, drv, cfg, logger, coreTunedJob{})
+
+		var events []string
+		var got JobSucceeded
+		var cbCtxErr error
+		var cbCtxValue any
+		var settledCalls int
+		q = q.
+			OnSuccess(func(c context.Context, e JobSucceeded) {
+				events = append(events, "s1")
+				got = e
+				cbCtxErr = c.Err()
+				cbCtxValue = c.Value(workerTestCtxKey{})
+				settledCalls, _, _ = reserved.deleteState()
+				logging.From(c).Info("callback log", "marker", "success")
+			}).
+			OnSuccess(func(context.Context, JobSucceeded) { events = append(events, "s2") }).
+			OnFailure(func(context.Context, JobFailed) { events = append(events, "failure") }).
+			OnRetry(func(context.Context, JobRetrying) { events = append(events, "retry") }).
+			OnDeadLetter(func(context.Context, JobDeadLettered) { events = append(events, "dead_letter") })
+
+		res, err := q.Worker().Work(ctx)
+		if err != nil || res.Outcome != OutcomeSucceeded {
+			t.Fatalf("Work res=%+v err=%v", res, err)
+		}
+		if len(events) != 2 || events[0] != "s1" || events[1] != "s2" {
+			t.Fatalf("events = %v, want [s1 s2]", events)
+		}
+		if got.ID != "id-ev-ok" || got.Job != "coreTunedJob" || got.Queue != "default" ||
+			got.Attempt != 1 || got.MaxAttempts != 3 || got.Duration <= 0 {
+			t.Fatalf("JobSucceeded = %+v", got)
+		}
+		if cbCtxErr != nil || cbCtxValue != "event-value" {
+			t.Fatalf("callback ctx err=%v value=%v", cbCtxErr, cbCtxValue)
+		}
+		if settledCalls != 1 {
+			t.Fatalf("callback ran before settle: delete calls = %d", settledCalls)
+		}
+
+		records := parseLogRecords(t, buf.Bytes())
+		rec := findLogRecord(records, "callback log")
+		if rec == nil {
+			t.Fatalf("missing callback log: %s", buf.String())
+		}
+		if rec["level"] != "INFO" || rec["component"] != "queue" ||
+			rec["job"] != "coreTunedJob" || rec["id"] != "id-ev-ok" ||
+			rec["queue"] != "default" || rec["attempt"] != float64(1) || rec["marker"] != "success" {
+			t.Fatalf("callback log = %v", rec)
+		}
+	})
+
+	t.Run("failure retry triggers OnFailure then OnRetry after settle", func(t *testing.T) {
+		reserved := &workerFakeReserved{
+			queue:         "default",
+			payload:       workerTestPayload(t, "id-ev-retry", "coreTunedJob", coreTunedJob{Fail: true}),
+			attempts:      1,
+			deleteResult:  true,
+			releaseResult: true,
+		}
+		drv := &workerFakeDriver{reserveFn: func(context.Context, []string) (Reserved, error) {
+			return reserved, nil
+		}}
+		cfg := coreBaseConfig("core_events_trigger_retry")
+		cfg.MaxAttempts = 3
+		cfg.Backoff = 5 * time.Second
+		q := newWorkerQueue(t, drv, cfg, nil, coreTunedJob{})
+
+		var events []string
+		var gotFailed JobFailed
+		var gotRetrying JobRetrying
+		var settledReleaseCalls int
+		q = q.
+			OnSuccess(func(context.Context, JobSucceeded) { events = append(events, "success") }).
+			OnFailure(func(_ context.Context, e JobFailed) {
+				events = append(events, "failure")
+				gotFailed = e
+			}).
+			OnRetry(func(_ context.Context, e JobRetrying) {
+				events = append(events, "retry")
+				gotRetrying = e
+				settledReleaseCalls, _, _, _ = reserved.releaseState()
+			}).
+			OnDeadLetter(func(context.Context, JobDeadLettered) { events = append(events, "dead_letter") })
+
+		res, err := q.Worker().Work(context.Background())
+		if err != nil || res.Outcome != OutcomeRetrying {
+			t.Fatalf("Work res=%+v err=%v", res, err)
+		}
+		if len(events) != 2 || events[0] != "failure" || events[1] != "retry" {
+			t.Fatalf("events = %v, want [failure retry]", events)
+		}
+		if gotFailed.ID != "id-ev-retry" || gotFailed.Job != "coreTunedJob" || gotFailed.Queue != "default" ||
+			gotFailed.Attempt != 1 || gotFailed.MaxAttempts != 3 || gotFailed.Err == nil ||
+			gotFailed.Duration < 0 {
+			t.Fatalf("JobFailed = %+v", gotFailed)
+		}
+		if gotRetrying.ID != "id-ev-retry" || gotRetrying.Attempt != 1 || gotRetrying.MaxAttempts != 3 ||
+			gotRetrying.Err == nil || gotRetrying.Delay != 5*time.Second {
+			t.Fatalf("JobRetrying = %+v", gotRetrying)
+		}
+		if settledReleaseCalls != 1 {
+			t.Fatalf("retry callback ran before settle: release calls = %d", settledReleaseCalls)
+		}
+	})
+
+	t.Run("final failure triggers OnFailure then OnDeadLetter", func(t *testing.T) {
+		reserved := &workerFakeReserved{
+			queue:        "default",
+			payload:      workerTestPayload(t, "id-ev-dlq", "coreTunedJob", coreTunedJob{Fail: true}),
+			attempts:     3,
+			deleteResult: true,
+		}
+		drv := &workerFakeDriver{reserveFn: func(context.Context, []string) (Reserved, error) {
+			return reserved, nil
+		}}
+		cfg := coreBaseConfig("core_events_trigger_dlq")
+		cfg.MaxAttempts = 3
+		cfg.DLQ = "failed"
+		q := newWorkerQueue(t, drv, cfg, nil, coreTunedJob{})
+
+		var events []string
+		var gotFailed JobFailed
+		var gotDead JobDeadLettered
+		var deadAfterDelete int
+		var deadPushCount int
+		q = q.
+			OnSuccess(func(context.Context, JobSucceeded) { events = append(events, "success") }).
+			OnFailure(func(_ context.Context, e JobFailed) {
+				events = append(events, "failure")
+				gotFailed = e
+			}).
+			OnRetry(func(context.Context, JobRetrying) { events = append(events, "retry") }).
+			OnDeadLetter(func(_ context.Context, e JobDeadLettered) {
+				events = append(events, "dead_letter")
+				gotDead = e
+				deadAfterDelete, _, _ = reserved.deleteState()
+				pushes, _ := drv.snapshotPushes()
+				deadPushCount = len(pushes)
+			})
+
+		res, err := q.Worker().Work(context.Background())
+		if err != nil || res.Outcome != OutcomeFailed {
+			t.Fatalf("Work res=%+v err=%v", res, err)
+		}
+		if len(events) != 2 || events[0] != "failure" || events[1] != "dead_letter" {
+			t.Fatalf("events = %v, want [failure dead_letter]", events)
+		}
+		if gotFailed.ID != "id-ev-dlq" || gotFailed.Attempt != 3 || gotFailed.MaxAttempts != 3 || gotFailed.Err == nil {
+			t.Fatalf("JobFailed = %+v", gotFailed)
+		}
+		if gotDead.ID != "id-ev-dlq" || gotDead.Job != "coreTunedJob" || gotDead.Queue != "default" ||
+			gotDead.Attempt != 3 || gotDead.MaxAttempts != 3 || gotDead.DLQ != "failed" ||
+			gotDead.Err == nil || gotDead.Duration <= 0 {
+			t.Fatalf("JobDeadLettered = %+v", gotDead)
+		}
+		if deadAfterDelete != 1 || deadPushCount != 1 {
+			t.Fatalf("dead-letter callback ran before settle: deletes=%d pushes=%d", deadAfterDelete, deadPushCount)
+		}
+	})
+
+	t.Run("dead letter push failure suppresses OnDeadLetter", func(t *testing.T) {
+		sentinel := errors.New("push boom")
+		reserved := &workerFakeReserved{
+			queue:        "default",
+			payload:      workerTestPayload(t, "id-ev-push-fail", "coreTunedJob", coreTunedJob{Fail: true}),
+			attempts:     3,
+			deleteResult: true,
+		}
+		drv := &workerFakeDriver{
+			pushErr: sentinel,
+			reserveFn: func(context.Context, []string) (Reserved, error) {
+				return reserved, nil
+			},
+		}
+		cfg := coreBaseConfig("core_events_trigger_push_fail")
+		cfg.MaxAttempts = 3
+		cfg.DLQ = "failed"
+		q := newWorkerQueue(t, drv, cfg, nil, coreTunedJob{})
+		var events []string
+		q = q.
+			OnSuccess(func(context.Context, JobSucceeded) { events = append(events, "success") }).
+			OnFailure(func(context.Context, JobFailed) { events = append(events, "failure") }).
+			OnRetry(func(context.Context, JobRetrying) { events = append(events, "retry") }).
+			OnDeadLetter(func(context.Context, JobDeadLettered) { events = append(events, "dead_letter") })
+
+		res, err := q.Worker().Work(context.Background())
+		if !errors.Is(err, sentinel) || res.Outcome != OutcomeFailed {
+			t.Fatalf("Work res=%+v err=%v", res, err)
+		}
+		if len(events) != 1 || events[0] != "failure" {
+			t.Fatalf("events = %v, want [failure]", events)
+		}
+		if calls, _, _ := reserved.deleteState(); calls != 0 {
+			t.Fatalf("delete calls = %d, want 0", calls)
+		}
+	})
+
+	t.Run("DLQ disabled final failure triggers only OnFailure", func(t *testing.T) {
+		reserved := &workerFakeReserved{
+			queue:        "default",
+			payload:      workerTestPayload(t, "id-ev-no-dlq", "coreTunedJob", coreTunedJob{Fail: true}),
+			attempts:     3,
+			deleteResult: true,
+		}
+		drv := &workerFakeDriver{reserveFn: func(context.Context, []string) (Reserved, error) {
+			return reserved, nil
+		}}
+		cfg := coreBaseConfig("core_events_trigger_no_dlq")
+		cfg.MaxAttempts = 3
+		cfg.DLQ = ""
+		q := newWorkerQueue(t, drv, cfg, nil, coreTunedJob{})
+		var events []string
+		q = q.
+			OnSuccess(func(context.Context, JobSucceeded) { events = append(events, "success") }).
+			OnFailure(func(context.Context, JobFailed) { events = append(events, "failure") }).
+			OnRetry(func(context.Context, JobRetrying) { events = append(events, "retry") }).
+			OnDeadLetter(func(context.Context, JobDeadLettered) { events = append(events, "dead_letter") })
+
+		res, err := q.Worker().Work(context.Background())
+		if err != nil || res.Outcome != OutcomeFailed {
+			t.Fatalf("Work res=%+v err=%v", res, err)
+		}
+		if len(events) != 1 || events[0] != "failure" {
+			t.Fatalf("events = %v, want [failure]", events)
+		}
+		if calls, _, _ := reserved.deleteState(); calls != 1 {
+			t.Fatalf("delete calls = %d, want 1", calls)
+		}
+		if pushes, _ := drv.snapshotPushes(); len(pushes) != 0 {
+			t.Fatalf("pushes = %d, want 0", len(pushes))
+		}
+	})
+
+	t.Run("invalid payload and unknown job trigger failure and dead letter events", func(t *testing.T) {
+		drv := &workerFakeDriver{}
+		var mu sync.Mutex
+		var next Reserved
+		drv.reserveFn = func(context.Context, []string) (Reserved, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return next, nil
+		}
+		cfg := coreBaseConfig("core_events_trigger_invalid")
+		cfg.MaxAttempts = 3
+		cfg.DLQ = "failed"
+		q := newWorkerQueue(t, drv, cfg, nil, coreTunedJob{})
+		var events []string
+		var gotFailed JobFailed
+		var gotDead JobDeadLettered
+		q = q.
+			OnSuccess(func(context.Context, JobSucceeded) { events = append(events, "success") }).
+			OnFailure(func(_ context.Context, e JobFailed) {
+				events = append(events, "failure")
+				gotFailed = e
+			}).
+			OnRetry(func(context.Context, JobRetrying) { events = append(events, "retry") }).
+			OnDeadLetter(func(_ context.Context, e JobDeadLettered) {
+				events = append(events, "dead_letter")
+				gotDead = e
+			})
+
+		bad := &workerFakeReserved{queue: "default", payload: []byte("{bad"), attempts: 1, deleteResult: true}
+		mu.Lock()
+		next = bad
+		mu.Unlock()
+		if _, err := q.Worker().Work(context.Background()); err != nil {
+			t.Fatalf("Work bad payload: %v", err)
+		}
+		if len(events) != 2 || events[0] != "failure" || events[1] != "dead_letter" {
+			t.Fatalf("bad payload events = %v", events)
+		}
+		if gotFailed.Job != "" || gotFailed.ID != "" || gotFailed.Queue != "default" ||
+			gotFailed.Attempt != 1 || gotFailed.MaxAttempts != 3 || gotFailed.Err == nil {
+			t.Fatalf("bad payload JobFailed = %+v", gotFailed)
+		}
+		if gotDead.DLQ != "failed" || gotDead.Err == nil {
+			t.Fatalf("bad payload JobDeadLettered = %+v", gotDead)
+		}
+
+		events = nil
+		unknown := &workerFakeReserved{
+			queue:        "default",
+			payload:      workerTestPayload(t, "id-unknown", "missing_job", map[string]any{}),
+			attempts:     2,
+			deleteResult: true,
+		}
+		mu.Lock()
+		next = unknown
+		mu.Unlock()
+		if _, err := q.Worker().Work(context.Background()); err != nil {
+			t.Fatalf("Work unknown job: %v", err)
+		}
+		if len(events) != 2 || events[0] != "failure" || events[1] != "dead_letter" {
+			t.Fatalf("unknown events = %v", events)
+		}
+		if gotFailed.Job != "missing_job" || gotFailed.ID != "id-unknown" || gotFailed.Attempt != 2 {
+			t.Fatalf("unknown JobFailed = %+v", gotFailed)
+		}
+	})
+
+	t.Run("callback panic is recovered and later callbacks still run", func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		reserved := []*workerFakeReserved{
+			{queue: "default", payload: workerTestPayload(t, "id-ev-panic-1", "coreTunedJob", coreTunedJob{}), attempts: 1, deleteResult: true},
+			{queue: "default", payload: workerTestPayload(t, "id-ev-panic-2", "coreTunedJob", coreTunedJob{}), attempts: 1, deleteResult: true},
+		}
+		var mu sync.Mutex
+		var idx int
+		drv := &workerFakeDriver{}
+		drv.reserveFn = func(context.Context, []string) (Reserved, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if idx >= len(reserved) {
+				return nil, nil
+			}
+			r := reserved[idx]
+			idx++
+			return r, nil
+		}
+		cfg := coreBaseConfig("core_events_trigger_panic")
+		q := newWorkerQueue(t, drv, cfg, logger, coreTunedJob{})
+		var secondCalled int
+		q = q.
+			OnSuccess(func(context.Context, JobSucceeded) { panic("callback boom") }).
+			OnSuccess(func(context.Context, JobSucceeded) { secondCalled++ })
+
+		res, err := q.Worker().Work(context.Background())
+		if err != nil || res.Outcome != OutcomeSucceeded || secondCalled != 1 {
+			t.Fatalf("first Work res=%+v err=%v secondCalled=%d", res, err, secondCalled)
+		}
+		records := parseLogRecords(t, buf.Bytes())
+		rec := findLogRecord(records, "queue callback panicked")
+		if rec == nil {
+			t.Fatalf("missing callback panic log: %s", buf.String())
+		}
+		if rec["level"] != "ERROR" || rec["component"] != "queue" || rec["phase"] != "callback" ||
+			rec["event"] != "success" || rec["job"] != "coreTunedJob" ||
+			rec["id"] != "id-ev-panic-1" || rec["queue"] != "default" {
+			t.Fatalf("callback panic log = %v", rec)
+		}
+		if errString, _ := rec["err"].(string); !strings.Contains(errString, "callback boom") {
+			t.Fatalf("callback panic err = %v", rec["err"])
+		}
+
+		res, err = q.Worker().Work(context.Background())
+		if err != nil || res.Outcome != OutcomeSucceeded || secondCalled != 2 {
+			t.Fatalf("second Work res=%+v err=%v secondCalled=%d", res, err, secondCalled)
 		}
 	})
 }

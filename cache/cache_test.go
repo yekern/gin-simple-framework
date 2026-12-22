@@ -897,6 +897,7 @@ func TestAtomic(t *testing.T) {
 	})
 
 	t.Run("RedisStore", testRedisAtomic)
+	t.Run("FileStore", testFileAtomic)
 }
 
 type failingStore struct {

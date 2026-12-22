@@ -1,6 +1,6 @@
 # cache 设计（Store 驱动 + 泛型助手）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/cache/main.go`、`examples/cache/.env.example`
 > 关联文档：[redis.md](redis.md)（Redis 连接管理器）
 > 包路径：`github.com/yekern/gin-simple-framework/cache`
@@ -297,7 +297,7 @@ cache/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 配置与驱动选择 | `ConfigFromEnv` 读取 `CACHE_DRIVER`/`CACHE_PREFIX`/`CACHE_REDIS_CONNECTION`/`CACHE_FILE_PATH` 与默认值（file 默认 `storage/cache`）；未设 `CACHE_PREFIX` 时取 `APP_NAME`、两者都空回退 `app`；memory/file 无需 redisMgr；redis 按名称取连接，缺失/未知连接返回错误；非法 driver 报错；file 目录创建失败报错 | `go test ./cache -run TestConfig` |
 | 驱动注册与扩展 | 内置 memory/redis/file 已注册；自定义驱动 `RegisterDriver("mongo", factory)` 后 `CACHE_DRIVER=mongo` 能选中并调用工厂；工厂收到 DriverContext（Env/Config/Redis/Logger）；未注册驱动返回错误；空名/非法字符/重复注册/覆盖内置名返回错误；并发注册安全 | `go test ./cache -run TestDriverRegistry` |

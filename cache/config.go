@@ -16,7 +16,10 @@ type Config struct {
 	FilePath        string // directory for driver=file; default storage/cache
 }
 
-const unsetSentinel = "\x00__cache_unset__\x00"
+const (
+	unsetSentinel   = "\x00__cache_unset__\x00"
+	defaultFilePath = "storage/cache"
+)
 
 func lookupString(env *config.Env, key string) (string, bool) {
 	value := env.String(key, unsetSentinel)
@@ -44,6 +47,6 @@ func ConfigFromEnv(env *config.Env) Config {
 		Driver:          driver,
 		Prefix:          prefix,
 		RedisConnection: env.String("CACHE_REDIS_CONNECTION", "default"),
-		FilePath:        env.String("CACHE_FILE_PATH", "storage/cache"),
+		FilePath:        env.String("CACHE_FILE_PATH", defaultFilePath),
 	}
 }

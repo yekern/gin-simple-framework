@@ -895,6 +895,8 @@ func TestAtomic(t *testing.T) {
 			t.Fatalf("counter = %q, want %d", entry.data, workers)
 		}
 	})
+
+	t.Run("RedisStore", testRedisAtomic)
 }
 
 type failingStore struct {

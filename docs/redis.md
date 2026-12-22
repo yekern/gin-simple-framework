@@ -1,6 +1,6 @@
 # redis 设计（go-redis 薄封装 + 连接管理器）
 
-> 状态：已确认｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-22
 > 用法示例：`examples/redis/main.go`、`examples/redis/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/redis`
 
@@ -447,7 +447,7 @@ redis/
 
 ## 验收
 
-| 场景 | 预期 | 测试（计划） |
+| 场景 | 预期 | 测试 |
 |---|---|---|
 | 配置读取（单连接） | 不设 `REDIS_CONNECTIONS`：读取 `REDIS_*` 与默认值；按 `REDIS_MODE` 使用对应项（standalone HOST/PORT；sentinel/cluster ADDRS/MasterName）；连接名固定为 `default` | `go test ./redis -run TestConfigSingle` |
 | 配置读取（多连接继承） | `REDIS_CONNECTIONS=cache,queue` + 公共 `REDIS_HOST/PORT/PASSWORD` + `REDIS_CACHE_DB=1`/`REDIS_QUEUE_DB=2`：cache 继承公共主机密码、DB=1；queue 继承公共主机密码、DB=2；`REDIS_<NAME>_*` 显式值（含空串）覆盖基配置，未设置继承基配置；默认连接为列表第一个（cache）；空名/重复名/非法名报错 | `go test ./redis -run TestConfigMulti` |

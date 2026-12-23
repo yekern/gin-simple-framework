@@ -1,10 +1,10 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-23
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（均已 `已实现`）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；cookie/session/csrf/view 为 `已确认`、待 T103–T118 实现）
 > 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T102，阶段 0–19，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**无未完成任务**；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：**阶段 20（cookie）**待开始；阶段 21–23（session/csrf/view）已规划待开始，T103–T118 待开始；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -45,21 +45,70 @@
 
 已完成阶段：阶段 0–19（T01–T102），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
-当前无进行中或待开始阶段；新阶段按依赖顺序在此登记：
+当前阶段：阶段 20（cookie）待开始；阶段 21–23（session/csrf/view）已规划待开始。新阶段按依赖顺序在此登记：
 
 ```text
-（无）
+阶段 20：cookie  —— T103 普通 Cookie/Jar/配置 → T104 签名/加密与错误 → T105 示例构建/文档/CHANGELOG
+阶段 21：session —— T106 配置/数据/MemoryStore → T107 中间件生命周期 → T108 Flash/ID 轮换
+                    → T109 DatabaseStore → T110 RedisStore → T111 示例/文档/CHANGELOG
+阶段 22：csrf    —— T112 选项/构造/安全请求签发 → T113 非安全校验与表单恢复
+                    → T114 Rotate → T115 示例/文档/CHANGELOG
+阶段 23：view    —— T116 配置/扫描/独立编译布局 → T117 Render/Write/并发 → T118 示例/文档/CHANGELOG
 ```
 
 ## 4. 任务清单
 
-当前无未完成任务。新阶段在此按顺序追加小节与表格，列固定为：
+当前未完成任务：阶段 20–23（cookie/session/csrf/view，T103–T118）。新阶段在此按顺序追加小节与表格，列固定为：
 
 ```text
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 ```
 
 阶段全部完成后，把该阶段的标题、说明与任务表整段迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，§3 只保留一行完成记录。
+
+### 阶段 20：cookie（已确认，T103–T105 待开始）
+
+> 设计依据：[`cookie.md`](cookie.md)（`已确认`）。`cookie` 不进入 `app` 装配；普通/签名/加密 Cookie 显式选择；密钥 `COOKIE_KEY` + `COOKIE_PREVIOUS_KEYS`，签名 HMAC-SHA256、加密 AES-256-GCM，服务端校验内嵌过期时间。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T103 | `cookie.Config`/`DefaultConfig`/`ConfigFromEnv` 与 `cookie.New` 校验（7 个 `COOKIE_*` 键、路径 `/` 归一、SameSite 解析/回退、旧密钥无主密钥时记入 `env.Err()` 并忽略旧密钥、密钥长度与 `SameSite=None` 需 `Secure`、错误不含密钥值）；`Jar` 普通 Cookie 构造器 `Plain/Session/Forever/Forget`（默认属性、MaxAge 向上取整秒最少 1 秒、Expires、会话与 400 天、Forget 负 MaxAge+过去 Expires、可覆盖字段）；`Set/Delete/Get` 通过 `*web.Context` 读写普通 Cookie，缺失返回 `http.ErrNoCookie`，同一请求 Set 后 Get 仍读旧值 | `cookie/config.go`、`cookie/cookie.go`、`cookie/config_test.go`、`cookie/cookie_test.go` | 无 | `go test -count=1 -v ./cookie -run '^(TestConfig\|TestNew\|TestBuilders\|TestPlain)$'` | 待开始 |
+| T104 | 签名与加密 Cookie：密钥派生（SHA-256 域分离）、HMAC-SHA256 签名、AES-256-GCM 随机 nonce + AAD 绑定 Cookie 名、`v1` 版本编解码、服务端过期校验、`COOKIE_PREVIOUS_KEYS` 轮换读取尝试全部密钥；`Signed/Encrypted/GetSigned/GetEncrypted` 与 `ErrInvalid`/`ErrExpired`/`ErrKeyMissing` 错误契约（缺 Cookie 为 `http.ErrNoCookie`；错误文本不含值/密钥/明文；包内可替换时钟，不依赖长等待） | `cookie/codec.go`、`cookie/cookie.go`、`cookie/codec_test.go`、`cookie/cookie_test.go` | T103 | `go test -count=1 -v ./cookie -run '^(TestSigned\|TestEncrypted\|TestErrors)$'` | 待开始 |
+| T105 | 收尾：`examples/cookie` 编译通过；`docs/cookie.md` 状态改 `已实现`（回填实际测试与默认决策保持已确认）；`docs/README.md`、`docs/configuration.md`（新增可选 `COOKIE_*` 汇总）、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/cookie/**`、`docs/cookie.md`、`docs/README.md`、`docs/configuration.md`、`docs/tasks.md`、`CHANGELOG.md` | T104 | `go test -count=1 -v ./cookie -run '^(TestConfig\|TestNew\|TestBuilders\|TestPlain\|TestSigned\|TestEncrypted\|TestErrors)$'`；`go build -o /dev/null ./examples/cookie`；`go vet ./cookie ./examples/cookie`；`test -z "$(gofmt -l cookie examples/cookie)"` | 待开始 |
+
+### 阶段 21：session（已确认，T106–T111 待开始）
+
+> 设计依据：[`session.md`](session.md)（`已确认`）。`session` 不进入 `app` 装配；Cookie 只保存不透明 Session ID；内置 Memory/Database/Redis Store；中间件在 handler 前写 Cookie、handler 后保存。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T106 | `session.Config`/`ConfigFromEnv`（`SESSION_DRIVER` 默认 `database`、`SESSION_LIFETIME=2h`、`SESSION_COOKIE=session`、`SESSION_DB_CONNECTION`/`SESSION_DB_TABLE=sessions`、`SESSION_REDIS_CONNECTION`；非法值记 `env.Err()` 与回退/归一）；`Open`/`New` 校验（Lifetime>0、Cookie/表名、非 nil `cookie.Jar`、driver 对应 Manager/连接、未知驱动；显式 Store 注入）；`Store` 接口与 `MemoryStore`（并发安全、惰性过期、Load/Save/Delete）；`Session` 数据 API `Put/Get/Has/Exists/All/Forget/Flush` 与泛型 `Value/ValueOr/Pull`（JSON 往返、不可编码返回错误、All 深拷贝、nil Session 语义） | `session/config.go`、`session/store.go`、`session/session.go`、`session/config_test.go`、`session/store_test.go`、`session/session_test.go` | T103 | `go test -count=1 -v ./session -run '^(TestConfig\|TestNew\|TestData\|TestStoreMemory)$'`；`go test -race -count=1 ./session -run '^TestStoreMemory$'` | 待开始 |
+| T107 | `Manager` 与 `Middleware()` 请求生命周期：读取/校验 ID Cookie、加载 Store、无效或不存在 ID 重新生成、handler 前写 Session Cookie（继承 Jar 属性且 HttpOnly=true）、已有会话每次请求刷新 TTL、未触碰新会话不落库、加载失败 handler 前 `c.Fail` 中止、保存失败记录 `component=session` 日志、`session.From(c)` 与中间件未挂载返回 nil | `session/session.go`、`session/middleware.go`（或 `session/session.go` 内实现）、`session/middleware_test.go` | T106 | `go test -count=1 -v ./session -run '^TestMiddleware$'` | 待开始 |
+| T108 | Flash 生命周期（`Flash` 当前+下一次、`Now` 仅当前、`Reflash`/`Keep`/`Forget`、保存时 aging）与 ID 轮换（`Regenerate` 保留数据换 ID、`Invalidate` 清空换 ID、`Destroy` 清空并立即过期 Cookie；旧 ID 下次 Save 删除；Cookie 头在响应写出前生效） | `session/session.go`、`session/session_test.go`、`session/flash_test.go`、`session/regenerate_test.go` | T107 | `go test -count=1 -v ./session -run '^(TestFlash\|TestRegenerate)$'` | 待开始 |
+| T109 | `DatabaseStore`：`NewDatabaseStore`、`CreateTable`/`DropTable`（`sessions` 表 id/payload/expires_at 与索引、表名校验）、Load 忽略过期行、Save upsert 刷新 expires_at、Delete、`PurgeExpired`、方言 SQL（SQLite/MySQL/PostgreSQL）与非法方言/空 db 错误；SQLite 单元测试 + MySQL/PostgreSQL 集成测试按 `TEST_MYSQL_DSN`/`TEST_POSTGRES_DSN` 跳过 | `session/database.go`、`session/database_test.go` | T106 | `go test -count=1 -v ./session -run '^TestStoreDatabase$'`；`go test -count=1 -v ./session -run '^TestDatabaseIntegration$'`（未设环境变量时 skip 并注明） | 待开始 |
+| T110 | `RedisStore`：`NewRedisStore` 复用 `*redis.Client`，key `<连接前缀>session:<id>`，Load（`redis.ErrNotFound` 返回 found=false）、Save 带 TTL、Delete；miniredis 单元测试（含 TTL 过期与连接前缀叠加）+ 集群集成测试按 `TEST_REDIS_CLUSTER_ADDRS` 跳过 | `session/redis.go`、`session/redis_test.go` | T106 | `go test -count=1 -v ./session -run '^TestStoreRedis$'`；`go test -count=1 -v ./session -run '^TestRedisCluster$'`（未设环境变量时 skip 并注明） | 待开始 |
+| T111 | 收尾：`examples/session` 编译通过；`docs/session.md` 状态改 `已实现`；`docs/README.md`、`docs/configuration.md`（新增可选 `SESSION_*` 汇总）、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/session/**`、`docs/session.md`、`docs/README.md`、`docs/configuration.md`、`docs/tasks.md`、`CHANGELOG.md` | T106–T110 | `go test -count=1 -v ./session -run '^(TestConfig\|TestNew\|TestData\|TestStoreMemory\|TestMiddleware\|TestFlash\|TestRegenerate\|TestStoreDatabase\|TestStoreRedis)$'`；`go test -race -count=1 ./session -run '^TestStoreMemory$'`；`go build -o /dev/null ./examples/session`；`go vet ./session ./examples/session`；`test -z "$(gofmt -l session examples/session)"` | 待开始 |
+
+### 阶段 22：csrf（已确认，T112–T115 待开始）
+
+> 设计依据：[`csrf.md`](csrf.md)（`已确认`）。基于 `cookie.Jar` 签名 Cookie 的无状态双提交保护，不依赖 Session；所有非安全方法强制校验 token；失败返回 `40300` 封套与 `X-CSRF-Error: token-mismatch`。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T112 | `csrf.Options`/`Protector`/`New`（默认名与 Lifetime、负数/非法名错误、校验 Jar 可签名，未配置 `COOKIE_KEY` 返回错误）；安全方法 GET/HEAD/OPTIONS/TRACE 签发/复用 `XSRF-TOKEN` 签名 Cookie（HttpOnly=false、属性继承 Jar、过期/篡改重签）；`Token(c)` 读写上下文（未挂载返回空）；错误文本不含 token/Cookie/签名 | `csrf/csrf.go`、`csrf/token.go`、`csrf/options_test.go`、`csrf/issue_test.go` | T104 | `go test -count=1 -v ./csrf -run '^(TestOptions\|TestIssue\|TestErrors)$'` | 待开始 |
+| T113 | 非安全方法校验：`X-CSRF-TOKEN` 原始 token、`X-XSRF-TOKEN` 签名 Cookie 值、表单 `_token`（urlencoded/multipart，读取上限 1 MiB 且完整恢复 body）；query/JSON body token 不接受；常量时间比较；失败写 `X-CSRF-Error: token-mismatch`、`c.Fail(40300)` 并 Abort（handler 不执行）；Cookie 缺失/过期/篡改拒绝 | `csrf/csrf.go`、`csrf/token.go`、`csrf/protect_test.go`、`csrf/form_test.go` | T112 | `go test -count=1 -v ./csrf -run '^(TestProtect\|TestFormBody)$'` | 待开始 |
+| T114 | `Rotate(c)`：生成新 token、立即写新签名 Cookie 并更新上下文 `Token(c)`；旧 token 下一次非安全请求失败；响应写出前生效 | `csrf/csrf.go`、`csrf/csrf_test.go` | T113 | `go test -count=1 -v ./csrf -run '^TestRotate$'` | 待开始 |
+| T115 | 收尾：`examples/csrf` 编译通过；`docs/csrf.md` 状态改 `已实现`；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/csrf/**`、`docs/csrf.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T112–T114 | `go test -count=1 -v ./csrf -run '^(TestOptions\|TestIssue\|TestErrors\|TestProtect\|TestFormBody\|TestRotate)$'`；`go build -o /dev/null ./examples/csrf`；`go vet ./csrf ./examples/csrf`；`test -z "$(gofmt -l csrf examples/csrf)"` | 待开始 |
+
+### 阶段 23：view（已确认，T116–T118 待开始）
+
+> 设计依据：[`view.md`](view.md)（`已确认`）。基于 `html/template`；点分视图名；每个视图独立编译其引用闭包，布局 block 互不泄漏；不内置业务/请求 helper。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T116 | `view.Config`/`ConfigFromEnv`（`VIEW_PATH` 默认 `resources/views`、空串归一）、`FS` 模式（`Root` 为 FS 内前缀）、`New`：`.html` 递归扫描、点分视图名映射与冲突检查、`Funcs` 注册、每视图独立编译引用闭包（`{{template}}`/`{{block}}`/`{{define}}` 布局覆盖与页面 block 隔离、缺失引用报错、循环引用终止）、`Exists`/`ErrNotFound` 与含文件名的解析错误 | `view/config.go`、`view/view.go`、`view/compile.go`、`view/view_test.go` | 无 | `go test -count=1 -v ./view -run '^(TestNew\|TestLayouts)$'` | 待开始 |
+| T117 | `Render`（缓冲返回字节、自动转义、`template.HTML` 原样、struct/map/nil 数据、自定义 Funcs 及错误传播、失败返回 nil+err）、`Write`/`WriteStatus`（200/指定状态 + `text/html; charset=utf-8`、渲染失败不写 body）、缺失视图 `ErrNotFound`、错误文本含视图名且不转储数据、并发 `Render`/`Write` 安全 | `view/view.go`、`view/view_test.go` | T116 | `go test -count=1 -v ./view -run '^(TestRender\|TestWrite\|TestErrors)$'`；`go test -race -count=1 ./view -run '^TestRender$'` | 待开始 |
+| T118 | 收尾：`examples/view` 编译通过并可渲染 `templates/`（含 `layouts/base.html` 与 `home.html` 布局）；`docs/view.md` 状态改 `已实现`；`docs/README.md`、`docs/configuration.md`（新增可选 `VIEW_PATH` 汇总）、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/view/**`、`docs/view.md`、`docs/README.md`、`docs/configuration.md`、`docs/tasks.md`、`CHANGELOG.md` | T116、T117 | `go test -count=1 -v ./view -run '^(TestNew\|TestLayouts\|TestRender\|TestWrite\|TestErrors)$'`；`go test -race -count=1 ./view -run '^TestRender$'`；`go build -o /dev/null ./examples/view`；`go vet ./view ./examples/view`；`test -z "$(gofmt -l view examples/view)"` | 待开始 |
 
 ### 审查整改不立项项（暂不修改 / 未来版本再考虑）
 
@@ -104,8 +153,10 @@ test -s CHANGELOG.md
 python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in fs if f.endswith('.md') for p in [os.path.join(r,f)] for s in [re.sub(r'\x60{3}.*?\x60{3}', '', open(p).read(), flags=re.S)] for s in [re.sub(r'\x60[^\x60\n]*\x60', '', s)] for t in re.findall(r'\]\(([^)#]+)', s) if not t.startswith(('http','mailto:')) and not os.path.exists(os.path.normpath(os.path.join(r,t)))]; print(bad); sys.exit(1 if bad else 0)"
 ```
 
+注：`! grep -l '^> 状态：草稿' docs/*.md` 要求最终验收时 `docs/*.md` 中没有草稿；新增设计草稿需在最终验收前完成确认并写入任务，或按文档治理移出 `docs/` 根目录。
+
 ## 7. 当前进度
 
 - 全部任务（T01–T102，阶段 0–19）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
-- 当前无进行中 / 阻塞 / 待开始任务；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
+- 当前阶段 20（cookie）待开始，阶段 21–23（session/csrf/view）已确认并已规划；T103–T118 全部待开始；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 新需求流程：先确认设计文档（`docs/<module>.md`）→ 在本文件追加阶段任务 → 逐任务验收 → 阶段完成后迁入归档。

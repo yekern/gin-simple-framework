@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：T01–T102 全部任务已完成（含框架 `app` 装配改版与 SQL 方言适配器）；未完成任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 当前阶段：T01–T102 已完成（阶段 0–19，含框架 `app` 装配改版与 SQL 方言适配器）；阶段 20–23（cookie/session/csrf/view）已确认并登记 T103–T118，待逐步开发。未完成任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
 > 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（T01–T102）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
 
 ## 设计文档
@@ -23,6 +23,10 @@
 | [queue.md](queue.md) | Redis/Database 队列、Worker、重试、DLQ、事件回调 |
 | [schedule.md](schedule.md) | cron 定时任务、Call/Job/Exec、分布式锁、同步/异步 |
 | [auth.md](auth.md) | 可选 JWT Guard、Provider、Refresh Token、多 Guards（含数据库 `refresh_tokens` RefreshStore） |
+| [cookie.md](cookie.md) | Cookie 普通/签名/加密读写、安全属性默认值、密钥轮换与服务端过期校验（已确认，T103–T105 待开始） |
+| [session.md](session.md) | 可选服务端会话：Session ID Cookie、Memory/Database/Redis Store、Flash、ID 轮换（已确认，T106–T111 待开始） |
+| [csrf.md](csrf.md) | 可选 CSRF 保护：基于签名 Cookie 的双提交校验、表单/请求头 token、Rotate（已确认，T112–T115 待开始） |
+| [view.md](view.md) | 可选 html/template 视图引擎：点分视图名、独立编译布局 block、Render/Write（已确认，T116–T118 待开始） |
 | [filesystem.md](filesystem.md) | 本地/S3 文件系统、多磁盘管理器、驱动注册表 |
 | [console.md](console.md) | 自定义命令行与框架自带命令 |
 | [app.md](app.md) | 单二进制应用骨架、框架 `app` 包的装配（`Options`/`App`/`New`/`Run`/`Package`）、示例结构（示例默认 SQLite/memory/database queue，无 Redis；内置模块配置即启用，`Packages` 仅自定义扩展；T84–T86 已实现） |
@@ -40,7 +44,7 @@
 
 | 文档 | 用途 |
 |---|---|
-| [tasks.md](tasks.md) | 进行中的任务计划：执行规则、未立项项、最终验收门禁与进行中任务表（当前无未完成任务） |
+| [tasks.md](tasks.md) | 进行中的任务计划：执行规则、未立项项、最终验收门禁与进行中任务表（阶段 20–23，T103–T118 待开始） |
 | [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–19，T01–T102）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 

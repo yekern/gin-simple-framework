@@ -162,9 +162,6 @@ func init() {
 			return nil, errors.New("queue: redis driver requires a redis manager")
 		}
 		name := dc.Config.RedisConnection
-		if name == "" {
-			name = defaultConnection
-		}
 		client, err := dc.Redis.Client(name)
 		if err != nil {
 			return nil, fmt.Errorf("queue: redis connection %q: %w", name, err)

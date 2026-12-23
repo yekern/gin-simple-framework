@@ -101,8 +101,9 @@ CACHE_DB_TABLE=cache_entries
 # ===== 队列 =====
 QUEUE_DRIVER=redis
 QUEUE_NAME=default
-QUEUE_REDIS_CONNECTION=default
-QUEUE_DB_CONNECTION=default
+# 未设置或留空时使用对应管理器默认连接
+QUEUE_REDIS_CONNECTION=
+QUEUE_DB_CONNECTION=
 QUEUE_DB_TABLE=queue_jobs
 QUEUE_MAX_ATTEMPTS=3
 QUEUE_TIMEOUT=60s
@@ -282,8 +283,8 @@ FILESYSTEM_PATH_STYLE=false
 |---|---|---|---|
 | `QUEUE_DRIVER` | string | `redis` | `redis` / `database` 或通过 `queue.RegisterDriver` 注册的自定义驱动名 |
 | `QUEUE_NAME` | string | `default` | 默认队列名（未指定队列且作业未设置队列时使用） |
-| `QUEUE_REDIS_CONNECTION` | string | `default` | 仅 `driver=redis`：使用的 Redis 命名连接 |
-| `QUEUE_DB_CONNECTION` | string | `default` | 仅 `driver=database`：使用的数据库命名连接 |
+| `QUEUE_REDIS_CONNECTION` | string | 未设置或空串时取 `redis.Manager` 默认连接 | 仅 `driver=redis`：使用的 Redis 命名连接，显式非空名称按名称解析 |
+| `QUEUE_DB_CONNECTION` | string | 未设置或空串时取 `database.Manager` 默认连接 | 仅 `driver=database`：使用的数据库命名连接，显式非空名称按名称解析 |
 | `QUEUE_DB_TABLE` | string | `queue_jobs` | 仅 `driver=database`：队列表名，只允许字母/数字/下划线 |
 | `QUEUE_MAX_ATTEMPTS` | int | `3` | 默认最大尝试次数（含首次）；必须 ≥1 |
 | `QUEUE_TIMEOUT` | duration | `60s` | 默认单次执行超时；必须 >0 |

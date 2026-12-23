@@ -115,8 +115,8 @@ q, err := queue.Open(queueCfg, queue.Dependencies{
 # 默认 redis；内置可选 database；其他为注册的自定义驱动名（如 nsq / rabbitmq / rocketmq）
 QUEUE_DRIVER=redis
 QUEUE_NAME=default
-QUEUE_REDIS_CONNECTION=queue    # redis 驱动用哪个 Redis 命名连接
-QUEUE_DB_CONNECTION=default     # database 驱动用哪个数据库命名连接
+QUEUE_REDIS_CONNECTION=         # 未设置或留空使用 redis.Manager 默认连接（示例可填 queue）
+QUEUE_DB_CONNECTION=            # 未设置或留空使用 database.Manager 默认连接
 QUEUE_DB_TABLE=queue_jobs       # database 驱动的队列表名
 QUEUE_MAX_ATTEMPTS=3
 QUEUE_TIMEOUT=60s
@@ -150,8 +150,8 @@ QUEUE_POLL_INTERVAL=1s
 type Config struct {
     Driver          string        // QUEUE_DRIVER：redis | database | 注册名；默认 redis
     Queue           string        // QUEUE_NAME：默认队列名；默认 default
-    RedisConnection string        // QUEUE_REDIS_CONNECTION：redis 驱动用哪个 Redis 命名连接；默认 default
-    DBConnection    string        // QUEUE_DB_CONNECTION：database 驱动用哪个数据库命名连接；默认 default
+    RedisConnection string        // QUEUE_REDIS_CONNECTION：redis 驱动用哪个 Redis 命名连接；未设置或空串时使用 redis.Manager 默认连接
+    DBConnection    string        // QUEUE_DB_CONNECTION：database 驱动用哪个数据库命名连接；未设置或空串时使用 database.Manager 默认连接
     DBTable         string        // QUEUE_DB_TABLE：database 驱动的队列表名；默认 queue_jobs
     MaxAttempts     int           // QUEUE_MAX_ATTEMPTS：作业默认最大尝试次数；默认 3
     Timeout         time.Duration // QUEUE_TIMEOUT：作业默认单次超时；默认 60s
@@ -167,8 +167,8 @@ func ConfigFromEnv(env *config.Env) Config
 |---|---|---|
 | `QUEUE_DRIVER` | `redis` | 内置 `redis` / `database`，或 `queue.RegisterDriver` 注册的自定义驱动名（大小写不敏感） |
 | `QUEUE_NAME` | `default` | 派发未指定队列、作业也没写 `JobOptions().Queue` 时使用的队列名 |
-| `QUEUE_REDIS_CONNECTION` | `default` | 仅 `driver=redis` 使用；从 `redis.Manager.Client(name)` 取连接（例子用 `queue` 连接的 DB 2） |
-| `QUEUE_DB_CONNECTION` | `default` | 仅 `driver=database` 使用；从 `database.Manager.DB(name)` 取连接 |
+| `QUEUE_REDIS_CONNECTION` | 未设置或空串时取 `redis.Manager` 默认连接 | 仅 `driver=redis` 使用；从 `redis.Manager.Client(name)` 取连接，显式非空名称按名称解析（例子用 `queue` 连接的 DB 2） |
+| `QUEUE_DB_CONNECTION` | 未设置或空串时取 `database.Manager` 默认连接 | 仅 `driver=database` 使用；从 `database.Manager.DB(name)` 取连接，显式非空名称按名称解析 |
 | `QUEUE_DB_TABLE` | `queue_jobs` | 仅 `driver=database` 使用；队列表名（只允许字母/数字/下划线，非法名称在 `Open` 报错） |
 | `QUEUE_MAX_ATTEMPTS` | `3` | 作业未设置 `Tries` 时的最大尝试次数（包含首次） |
 | `QUEUE_TIMEOUT` | `60s` | 作业未设置 `Timeout` 时的单次执行超时 |
@@ -178,8 +178,8 @@ func ConfigFromEnv(env *config.Env) Config
 
 说明：
 
-- `QUEUE_DRIVER=redis` 需要 `Dependencies.Redis`（`redis.Manager`），按 `QUEUE_REDIS_CONNECTION` 取 `*redis.Client`；缺失/连接不存在返回错误；`Dependencies.DB` 可为 nil（未用到的依赖可不注入，也不需要读它的配置）。
-- `QUEUE_DRIVER=database` 需要 `Dependencies.DB`（`database.Manager`），按 `QUEUE_DB_CONNECTION` 取 `*gorm.DB`；缺失/连接不存在返回错误；`Dependencies.Redis` 可为 nil；队列表需提前用 `queue.CreateTable` 迁移。
+- `QUEUE_DRIVER=redis` 需要 `Dependencies.Redis`（`redis.Manager`），按 `QUEUE_REDIS_CONNECTION` 取 `*redis.Client`（未设置或空串时取管理器默认连接）；缺失/连接不存在返回错误；`Dependencies.DB` 可为 nil（未用到的依赖可不注入，也不需要读它的配置）。
+- `QUEUE_DRIVER=database` 需要 `Dependencies.DB`（`database.Manager`），按 `QUEUE_DB_CONNECTION` 取 `*gorm.DB`（未设置或空串时取管理器默认连接）；缺失/连接不存在返回错误；`Dependencies.Redis` 可为 nil；队列表需提前用 `queue.CreateTable` 迁移。
 - `Open` 不做驱动类型判断，按 `QUEUE_DRIVER` 查注册表调用工厂；main 不需要写 `if Driver == ...`；每个部署只打开它实际用到的那个连接管理器。
 - 和 Redis/DB 一样：`REDIS_QUEUE_DB=2` 必须配合 `REDIS_CONNECTIONS` 包含 `queue` 才会被读取；`DB_READ_*` 同理需要 `DB_CONNECTIONS` 列出。
 - `ConfigFromEnv` 只负责读取；语义校验在 `Open`：空/未知驱动名、`MaxAttempts < 1`、`Timeout <= 0`、`Backoff < 0`、`PollInterval <= 0`、非法 `DBTable` 名称、`DLQ` 与 `Queue` 同名、已注册作业 `JobOptions().Queue` 等于 `DLQ`、`Queue` 为空规范为 `default`；错误带配置键，不含敏感值。`Dispatch`/`OnQueue` 时若生效队列等于 `DLQ`（且 DLQ 非空）返回错误（不写死信队列）。
@@ -458,7 +458,7 @@ func RegisterDriver(name string, factory DriverFactory) error
 
 ### Redis 驱动（内置）
 
-- 通过 `redis.Manager` 的命名连接（`QUEUE_REDIS_CONNECTION`，如 `queue` 连接 DB 2）创建 `NewRedisDriver(client *redis.Client)`；不自己建连接、不读 Redis 配置。
+- 通过 `redis.Manager` 的命名连接（`QUEUE_REDIS_CONNECTION`，未设置或空串时取管理器默认连接；如 `queue` 连接 DB 2）创建 `NewRedisDriver(client *redis.Client)`；不自己建连接、不读 Redis 配置。
 - 每个队列 key 集合（`{name}` 为 hash tag，cluster 下同一队列所有 key 落同一 slot）：
 
   | key | 类型 | 用途 |
@@ -478,7 +478,7 @@ func RegisterDriver(name string, factory DriverFactory) error
 
 ### Database 驱动（内置）
 
-- 使用 `database.Manager` 的连接（`QUEUE_DB_CONNECTION` 默认 `default`），只当 SQL 执行器用（`*gorm.DB` 的 `Exec`/`Query`/`Transaction`），不定义 gorm model、不反射表结构；支持 MySQL / PostgreSQL / SQLite。
+- 使用 `database.Manager` 的连接（`QUEUE_DB_CONNECTION`，未设置或空串时取管理器默认连接），只当 SQL 执行器用（`*gorm.DB` 的 `Exec`/`Query`/`Transaction`），不定义 gorm model、不反射表结构；支持 MySQL / PostgreSQL / SQLite。
 - 表名 `QUEUE_DB_TABLE`（默认 `queue_jobs`），只允许 `[A-Za-z_][A-Za-z0-9_]*`，否则 `Open` 报错（防 SQL 注入/非法标识符）。`Push`/`PushBulk` 使用 Queue 传入的 ID 作为主键写入 `id` 列（不自行生成 ID）。队列表结构：
 
   | 列 | 类型（schema 抽象） | 说明 |
@@ -596,7 +596,7 @@ examples/queue/
 
 | 场景 | 预期 | 测试 |
 |---|---|---|
-| 配置读取 | `ConfigFromEnv` 读取 10 个键与默认值（driver=redis、queue=default、redis connection=default、db connection=default、db table=queue_jobs、max attempts=3、timeout=60s、backoff=10s、dlq=failed、poll=1s）；非法/缺失值进入 `env.Err()` | `go test ./queue -run TestConfig` |
+| 配置读取 | `ConfigFromEnv` 读取 10 个键与默认值（driver=redis、queue=default、db table=queue_jobs、max attempts=3、timeout=60s、backoff=10s、dlq=failed、poll=1s；redis/db connection 未设置或空串时使用管理器默认连接）；非法/缺失值进入 `env.Err()` | `go test ./queue -run '^(TestConfig\|TestMultiConnectionDefaults)$'` |
 | Open 校验 | 未注册驱动、非法驱动名、MaxAttempts<1、Timeout<=0、Backoff<0、PollInterval<=0、非法 DBTable 名称、DLQ 与 Queue 同名返回错误；`QUEUE_NAME` 为空规范为 default；redis 缺 manager/未知连接报错；database 缺 manager/未知连接报错 | `go test ./queue -run TestOpen` |
 | 驱动注册表 | 内置 redis/database 可 `Open`；自定义驱动 `RegisterDriver` 后 `QUEUE_DRIVER=自定义名` 可选中并调用工厂；工厂收到 DriverContext（Env/Redis/DB/Logger/Config）；空名/非法字符/重复注册/覆盖内置名返回错误；并发注册安全 | `go test ./queue -run TestDriverRegistry` |
 | 作业登记 | 作业零值（值和指针）按类型登记；默认名=类型名；`JobName()` 覆盖；重复名/空名/未实现 Handle/非 struct 返回错误；`Open` 一次汇总多个错误 | `go test ./queue -run TestJobs` |
@@ -619,7 +619,7 @@ examples/queue/
 |---|---|
 | 参考基线 | 按本地 laravel-go `queue` 的 `Driver` / `Reserved` / `Worker` 分层，但 v1 不实现 chain/batch/unique/debounce/失败表 |
 | 内置驱动 | 只有 `redis` 和 `database`；NSQ / RabbitMQ / RocketMQ 等通过 `RegisterDriver` 自定义接入，不内置 |
-| 配置 | `QUEUE_DRIVER` 默认 `redis`（redis/database/自定义名）；`QUEUE_NAME=default`；`QUEUE_REDIS_CONNECTION=default`；`QUEUE_DB_CONNECTION=default`；`QUEUE_DB_TABLE=queue_jobs`；`QUEUE_MAX_ATTEMPTS=3`；`QUEUE_TIMEOUT=60s`；`QUEUE_BACKOFF=10s`；`QUEUE_DLQ=failed`（空串关闭）；`QUEUE_POLL_INTERVAL=1s` |
+| 配置 | `QUEUE_DRIVER` 默认 `redis`（redis/database/自定义名）；`QUEUE_NAME=default`；`QUEUE_REDIS_CONNECTION` 未设置或空串时取 `redis.Manager` 默认连接；`QUEUE_DB_CONNECTION` 未设置或空串时取 `database.Manager` 默认连接；`QUEUE_DB_TABLE=queue_jobs`；`QUEUE_MAX_ATTEMPTS=3`；`QUEUE_TIMEOUT=60s`；`QUEUE_BACKOFF=10s`；`QUEUE_DLQ=failed`（空串关闭）；`QUEUE_POLL_INTERVAL=1s` |
 | 依赖注入 | `queue.Open(cfg, queue.Dependencies{Env, Redis, DB, Logger}, jobs...)`；自定义驱动工厂收到 `DriverContext{Dependencies, Config}` |
 | Driver SPI | `Driver{Push(ctx,queue,id,payload,delay),Reserve,Clear}` + `Reserved{Queue,Payload,Attempts,Renew,Delete,Release}`；可选 `BulkPusher{PushBulk(ctx,queue,[]PushItem)}`/`Sizer`/`Failer`；Queue 生成 ID 并写入 Envelope；`Lease=60s`、`Heartbeat=15s`（测试可覆盖包内变量）；死信 Push 使用新的传输 ID，DeadLetter.ID 保留原 job ID |
 | Envelope | `{id,job,data,dispatched_at}` JSON；ID 为 32 位 hex；`data` 为作业值 JSON；`dispatched_at` Unix 毫秒；死信 Payload 是该 envelope 原始字节，重放时换新 ID |

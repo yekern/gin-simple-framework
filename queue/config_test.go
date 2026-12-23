@@ -1,13 +1,19 @@
 package queue
 
 import (
+	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
+
 	"github.com/yekern/gin-simple-framework/config"
+	"github.com/yekern/gin-simple-framework/database"
+	"github.com/yekern/gin-simple-framework/redis"
 )
 
 func queueTestEnv(t *testing.T, values map[string]string) *config.Env {
@@ -66,6 +72,168 @@ func assertErrorContains(t *testing.T, err error, parts ...string) {
 	}
 }
 
+func TestMultiConnectionDefaults(t *testing.T) {
+	ctx := context.Background()
+	discard := slog.New(slog.DiscardHandler)
+
+	t.Run("redis follows manager default and explicit connection", func(t *testing.T) {
+		primaryMini := miniredis.RunT(t)
+		queueMini := miniredis.RunT(t)
+		mgr := openQueueRedisManager(t, "primary", map[string]redis.ConnectionConfig{
+			"primary": queueRedisConnection(primaryMini.Addr(), ""),
+			"queue":   queueRedisConnection(queueMini.Addr(), ""),
+		})
+
+		for _, tc := range []struct {
+			name   string
+			values map[string]string
+		}{
+			{
+				name:   "unset",
+				values: map[string]string{"QUEUE_DRIVER": "redis"},
+			},
+			{
+				name: "empty",
+				values: map[string]string{
+					"QUEUE_DRIVER":           "redis",
+					"QUEUE_REDIS_CONNECTION": "",
+				},
+			},
+		} {
+			env := queueTestEnv(t, tc.values)
+			cfg := ConfigFromEnv(env)
+			if cfg.RedisConnection != "" {
+				t.Fatalf("%s: RedisConnection = %q, want empty", tc.name, cfg.RedisConnection)
+			}
+			q, err := Open(cfg, Dependencies{Redis: mgr}, corePlainJob{})
+			if err != nil {
+				t.Fatalf("%s: Open = %v", tc.name, err)
+			}
+			if _, err := q.Dispatch(ctx, corePlainJob{Name: tc.name}); err != nil {
+				t.Fatalf("%s: Dispatch = %v", tc.name, err)
+			}
+			if !primaryMini.Exists("queues:{default}:payloads") {
+				t.Fatalf("%s: job not stored in manager default connection; keys=%v", tc.name, primaryMini.Keys())
+			}
+			if len(queueMini.Keys()) != 0 {
+				t.Fatalf("%s: non-default connection untouched, keys=%v", tc.name, queueMini.Keys())
+			}
+		}
+
+		primaryMini.FlushAll()
+		queueMini.FlushAll()
+		env := queueTestEnv(t, map[string]string{
+			"QUEUE_DRIVER":           "redis",
+			"QUEUE_REDIS_CONNECTION": "queue",
+		})
+		cfg := ConfigFromEnv(env)
+		if cfg.RedisConnection != "queue" {
+			t.Fatalf("explicit RedisConnection = %q, want queue", cfg.RedisConnection)
+		}
+		q, err := Open(cfg, Dependencies{Redis: mgr}, corePlainJob{})
+		if err != nil {
+			t.Fatalf("Open explicit = %v", err)
+		}
+		if _, err := q.Dispatch(ctx, corePlainJob{Name: "explicit"}); err != nil {
+			t.Fatalf("Dispatch explicit = %v", err)
+		}
+		if !queueMini.Exists("queues:{default}:payloads") {
+			t.Fatalf("explicit job not stored in queue connection; keys=%v", queueMini.Keys())
+		}
+		if len(primaryMini.Keys()) != 0 {
+			t.Fatalf("explicit job written to manager default connection; keys=%v", primaryMini.Keys())
+		}
+	})
+
+	t.Run("database follows manager default and explicit connection", func(t *testing.T) {
+		mgr, err := database.Open(ctx, database.Config{
+			Default:  "primary",
+			Timezone: "Asia/Shanghai",
+			Connections: map[string]database.ConnectionConfig{
+				"primary": {Driver: "sqlite", Database: filepath.Join(t.TempDir(), "primary.db"), MaxOpenConns: 1, MaxIdleConns: 1},
+				"queue":   {Driver: "sqlite", Database: filepath.Join(t.TempDir(), "queue.db"), MaxOpenConns: 1, MaxIdleConns: 1},
+			},
+		}, discard)
+		if err != nil {
+			t.Fatalf("database.Open = %v", err)
+		}
+		t.Cleanup(func() { _ = mgr.Close() })
+
+		primaryDB, err := mgr.DB("primary")
+		if err != nil {
+			t.Fatalf("DB(primary) = %v", err)
+		}
+		queueDB, err := mgr.DB("queue")
+		if err != nil {
+			t.Fatalf("DB(queue) = %v", err)
+		}
+		if err := CreateTable(ctx, database.NewSchema(ctx, primaryDB), ""); err != nil {
+			t.Fatalf("CreateTable(primary) = %v", err)
+		}
+		if err := CreateTable(ctx, database.NewSchema(ctx, queueDB), ""); err != nil {
+			t.Fatalf("CreateTable(queue) = %v", err)
+		}
+
+		for _, tc := range []struct {
+			name   string
+			values map[string]string
+		}{
+			{
+				name:   "unset",
+				values: map[string]string{"QUEUE_DRIVER": "database"},
+			},
+			{
+				name: "empty",
+				values: map[string]string{
+					"QUEUE_DRIVER":        "database",
+					"QUEUE_DB_CONNECTION": "",
+				},
+			},
+		} {
+			env := queueTestEnv(t, tc.values)
+			cfg := ConfigFromEnv(env)
+			if cfg.DBConnection != "" {
+				t.Fatalf("%s: DBConnection = %q, want empty", tc.name, cfg.DBConnection)
+			}
+			q, err := Open(cfg, Dependencies{DB: mgr}, corePlainJob{})
+			if err != nil {
+				t.Fatalf("%s: Open = %v", tc.name, err)
+			}
+			if _, err := q.Dispatch(ctx, corePlainJob{Name: tc.name}); err != nil {
+				t.Fatalf("%s: Dispatch = %v", tc.name, err)
+			}
+		}
+		if n := dbScalarInt(t, primaryDB, "SELECT COUNT(*) FROM queue_jobs"); n != 2 {
+			t.Fatalf("primary rows = %d, want 2", n)
+		}
+		if n := dbScalarInt(t, queueDB, "SELECT COUNT(*) FROM queue_jobs"); n != 0 {
+			t.Fatalf("queue rows = %d, want 0", n)
+		}
+
+		env := queueTestEnv(t, map[string]string{
+			"QUEUE_DRIVER":        "database",
+			"QUEUE_DB_CONNECTION": "queue",
+		})
+		cfg := ConfigFromEnv(env)
+		if cfg.DBConnection != "queue" {
+			t.Fatalf("explicit DBConnection = %q, want queue", cfg.DBConnection)
+		}
+		q, err := Open(cfg, Dependencies{DB: mgr}, corePlainJob{})
+		if err != nil {
+			t.Fatalf("Open explicit = %v", err)
+		}
+		if _, err := q.Dispatch(ctx, corePlainJob{Name: "explicit"}); err != nil {
+			t.Fatalf("Dispatch explicit = %v", err)
+		}
+		if n := dbScalarInt(t, queueDB, "SELECT COUNT(*) FROM queue_jobs"); n != 1 {
+			t.Fatalf("queue rows = %d, want 1", n)
+		}
+		if n := dbScalarInt(t, primaryDB, "SELECT COUNT(*) FROM queue_jobs"); n != 2 {
+			t.Fatalf("primary rows = %d, want 2", n)
+		}
+	})
+}
+
 func TestConfig(t *testing.T) {
 	t.Run("defaults", func(t *testing.T) {
 		env := queueTestEnv(t, nil)
@@ -76,8 +244,8 @@ func TestConfig(t *testing.T) {
 		want := Config{
 			Driver:          "redis",
 			Queue:           "default",
-			RedisConnection: "default",
-			DBConnection:    "default",
+			RedisConnection: "",
+			DBConnection:    "",
 			DBTable:         "queue_jobs",
 			MaxAttempts:     3,
 			Timeout:         60 * time.Second,

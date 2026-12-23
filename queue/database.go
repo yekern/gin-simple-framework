@@ -22,9 +22,6 @@ func init() {
 			return nil, errors.New("queue: database driver requires a database manager")
 		}
 		name := dc.Config.DBConnection
-		if name == "" {
-			name = defaultConnection
-		}
 		db, err := dc.DB.DB(name)
 		if err != nil {
 			return nil, fmt.Errorf("queue: database connection %q: %w", name, err)

@@ -2,6 +2,12 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.4.0 - 2026-12-23
+
+### 文档
+
+- 新增 [`docs/configuration.md`](docs/configuration.md)：汇总全部可配置环境变量（`APP_*`、`HTTP_*`、`CORS_*`、`LOG_*`、`DB_*`、`REDIS_*`、`CACHE_*`、`QUEUE_*`、`SCHEDULE_*`、`JWT_*`、`FILESYSTEM_*`），包含可直接复制的汇总示例 `.env` 与逐项配置说明书（类型、默认值、说明、多连接/多磁盘示例），并在 `docs/README.md` 配置参考索引中挂载。
+
 ## 1.3.0 - 2026-12-23
 
 ### 变更

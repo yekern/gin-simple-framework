@@ -1,0 +1,358 @@
+# 配置总览（示例配置与配置说明书）
+
+> 状态：已实现｜日期：2026-12-23
+> 作用：汇总全部可配置环境变量，提供一份可直接复制的示例配置与逐项说明
+> 权威来源：各键的详细行为、校验与验收以对应模块设计文档为准（每节附链接）
+
+## 1. 加载规则
+
+- 配置来自真实环境变量与 `.env` 文件：**真实环境变量优先于 `.env`**；`NewEnv` 传入多个文件时后传覆盖先传；文件不存在忽略。
+- 显式空串算「已设置」：字符串键得到 `""`；类型化键（bool/int/duration）解析失败会记入 `env.Err()` 并回退默认值。
+- 所有配置错误在启动时一次检查 `env.Err()`；错误消息只含键名，不含敏感值。
+- 类型格式：
+  - `bool`：`true`/`false`（也接受 `1/0`、`t/f` 等 Go `strconv.ParseBool` 形式）
+  - `int`：十进制整数
+  - `duration`：Go duration 字符串，如 `500ms`、`10s`、`2m`、`1h`、`168h`（**没有 `d` 单位**）
+  - `list`：逗号分隔，自动去空白与空项
+- `APP_DEBUG` 是唯一调试开关（gin 模式/错误详情、gorm SQL/参数值、redis 命令 debug）；`LOG_LEVEL` 是独立的最低日志级别，不随 `APP_DEBUG` 改变。
+- 只读取已启用模块的配置：未启用的 Database/Redis/Cache/Queue/Filesystem 不会读取对应键；`JWT_*` 仅在业务代码手动接入 `auth` 时读取。
+- 多连接/多磁盘（DB/Redis/Filesystem）：不设 `*_CONNECTIONS`/`FILESYSTEM_DISKS` 时为单个 `default`；设置后列表第一项为默认，每个命名实例继承公共 `*_*` 再应用 `*_<NAME>_*` 覆盖。
+- 旧键 `HTTP_ADDR` 已在 1.3.0 拆分为 `HTTP_HOST` + `HTTP_PORT`，不再读取。
+
+## 2. 汇总示例配置
+
+可直接复制为 `.env`，按需修改；未启用模块的键会被忽略。完整键说明见第 3 节。
+
+```dotenv
+# ===== 全局 APP =====
+APP_NAME=my-app
+APP_ENV=production
+APP_DEBUG=false
+APP_TIMEZONE=Asia/Shanghai
+APP_LOCALE=zh-CN
+APP_FALLBACK_LOCALE=en
+
+# ===== HTTP 服务 =====
+HTTP_HOST=
+HTTP_PORT=8080
+HTTP_READ_HEADER_TIMEOUT=10s
+HTTP_IDLE_TIMEOUT=2m
+HTTP_SHUTDOWN_TIMEOUT=10s
+HTTP_TRUSTED_PROXIES=
+
+# ===== CORS（CORS_ALLOWED_ORIGINS 为空即关闭） =====
+CORS_ALLOWED_ORIGINS=
+CORS_ALLOWED_METHODS=GET,POST,PUT,PATCH,DELETE,OPTIONS,HEAD
+CORS_ALLOWED_HEADERS=Origin,Content-Type,Accept,Authorization,X-Request-ID
+CORS_EXPOSED_HEADERS=
+CORS_ALLOW_CREDENTIALS=false
+CORS_MAX_AGE=12h
+CORS_ALLOW_WILDCARD=false
+
+# ===== 日志 =====
+LOG_LEVEL=info
+LOG_FORMAT=text
+LOG_CONSOLE=true
+LOG_MODE=daily
+LOG_FILE=storage/logs/app.log
+LOG_RETENTION_DAYS=14
+
+# ===== 数据库（启用 Database 时读取；mysql/postgres 必须设置 DB_DATABASE） =====
+DB_DRIVER=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_USER=root
+DB_PASSWORD=
+DB_DATABASE=app
+DB_CHARSET=utf8mb4
+# DB_SSLMODE=disable
+DB_MAX_OPEN_CONNS=25
+DB_MAX_IDLE_CONNS=5
+DB_CONN_MAX_LIFETIME=30m
+DB_SLOW_THRESHOLD=200ms
+
+# ===== Redis（启用 Redis 时读取；sentinel/cluster 用 REDIS_ADDRS / REDIS_MASTER_NAME） =====
+REDIS_MODE=standalone
+REDIS_HOST=127.0.0.1
+REDIS_PORT=6379
+REDIS_USERNAME=
+REDIS_PASSWORD=
+REDIS_DB=0
+REDIS_PREFIX=
+REDIS_POOL_SIZE=10
+REDIS_DIAL_TIMEOUT=5s
+REDIS_READ_TIMEOUT=3s
+REDIS_WRITE_TIMEOUT=3s
+REDIS_SLOW_THRESHOLD=50ms
+
+# ===== 缓存 =====
+CACHE_DRIVER=memory
+# 不设置 CACHE_PREFIX 时取 APP_NAME；显式留空表示不加前缀
+# CACHE_PREFIX=
+CACHE_REDIS_CONNECTION=default
+CACHE_FILE_PATH=storage/cache
+
+# ===== 队列 =====
+QUEUE_DRIVER=redis
+QUEUE_NAME=default
+QUEUE_REDIS_CONNECTION=default
+QUEUE_DB_CONNECTION=default
+QUEUE_DB_TABLE=queue_jobs
+QUEUE_MAX_ATTEMPTS=3
+QUEUE_TIMEOUT=60s
+QUEUE_BACKOFF=10s
+QUEUE_DLQ=failed
+QUEUE_POLL_INTERVAL=1s
+
+# ===== 定时任务 =====
+SCHEDULE_TIMEOUT=0s
+SCHEDULE_WORK_DIR=.
+SCHEDULE_LOCK_PREFIX=schedule
+
+# ===== 认证 JWT（仅业务手动接入 auth 时读取） =====
+JWT_SECRET=change-me-to-a-long-random-secret-at-least-32-bytes
+JWT_ISSUER=my-app
+JWT_TTL=2h
+JWT_REFRESH_TTL=168h
+
+# ===== 文件系统 =====
+FILESYSTEM_DRIVER=local
+FILESYSTEM_ROOT=storage/app
+FILESYSTEM_URL=
+FILESYSTEM_PREFIX=
+FILESYSTEM_BUCKET=
+FILESYSTEM_REGION=us-east-1
+FILESYSTEM_ENDPOINT=
+FILESYSTEM_ACCESS_KEY_ID=
+FILESYSTEM_SECRET_ACCESS_KEY=
+FILESYSTEM_PATH_STYLE=false
+
+# ===== 多连接/多磁盘示例（默认注释；启用时取消注释并补齐每个命名实例） =====
+# DB_CONNECTIONS=main,read
+# DB_MAIN_DRIVER=mysql
+# DB_MAIN_DATABASE=app
+# DB_MAIN_HOST=127.0.0.1
+# DB_READ_DRIVER=mysql
+# DB_READ_DATABASE=app_read
+# DB_READ_HOST=127.0.0.1
+#
+# REDIS_CONNECTIONS=cache,queue
+# REDIS_CACHE_DB=1
+# REDIS_QUEUE_DB=2
+#
+# FILESYSTEM_DISKS=public,s3
+# FILESYSTEM_PUBLIC_DRIVER=local
+# FILESYSTEM_PUBLIC_ROOT=storage/public
+# FILESYSTEM_S3_DRIVER=s3
+# FILESYSTEM_S3_BUCKET=my-bucket
+# FILESYSTEM_S3_REGION=us-east-1
+#
+# 按 guard 覆盖 JWT（示例 guard 名 admin）：
+# JWT_ADMIN_SECRET=change-me-to-another-secret-at-least-32-bytes
+# JWT_ADMIN_TTL=1h
+```
+
+## 3. 配置说明书
+
+### 3.1 全局 `APP_*`
+
+权威细节见 [config.md](config.md)。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `APP_NAME` | string | `app` | 应用名；console 显示、`JWT_ISSUER` 回退、`CACHE_PREFIX` 回退 |
+| `APP_ENV` | string | `production` | 环境名；`schedule` 的 `Environments` 约束匹配 |
+| `APP_DEBUG` | bool | `false` | 唯一调试开关：gin 模式/错误详情、gorm SQL 与参数、redis 命令 debug；不改变 `LOG_LEVEL` |
+| `APP_TIMEZONE` | string | `Asia/Shanghai` | 全局时区（`PRC` 归一为 `Asia/Shanghai`）；日志切割、gorm `NowFunc`/会话时区、schedule 调度均使用它 |
+| `APP_LOCALE` | string | `zh-CN` | i18n 默认语言 |
+| `APP_FALLBACK_LOCALE` | string | `en` | i18n 回退语言 |
+
+### 3.2 HTTP 服务 `HTTP_*`
+
+权威细节见 [web.md](web.md)。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `HTTP_HOST` | string | 空（所有网卡） | 监听主机；IPv6 直接写 `::1`，框架用 `net.JoinHostPort` 自动加方括号 |
+| `HTTP_PORT` | int | `8080` | 监听端口，范围 `0–65535`；`0` 由系统分配；非法值记入 `env.Err()` 并回退 `8080` |
+| `HTTP_READ_HEADER_TIMEOUT` | duration | `10s` | 读取请求头超时 |
+| `HTTP_IDLE_TIMEOUT` | duration | `2m` | keep-alive 空闲超时 |
+| `HTTP_SHUTDOWN_TIMEOUT` | duration | `10s` | 优雅停机等待在途请求的最长时间；超时强制关闭 |
+| `HTTP_TRUSTED_PROXIES` | list | 空（不信任代理） | gin `TrustedProxies`，如 `10.0.0.0/8,127.0.0.1/32` |
+
+> 监听地址 = `HTTP_HOST` + `HTTP_PORT` 拼接（默认 `:8080`）。`HTTP_ADDR` 已移除。
+
+### 3.3 CORS `CORS_*`
+
+权威细节见 [web.md](web.md)。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `CORS_ALLOWED_ORIGINS` | list | 空（关闭 CORS） | 允许的来源；`*` 表示所有来源（不能与 `CORS_ALLOW_CREDENTIALS=true` 同用） |
+| `CORS_ALLOWED_METHODS` | list | `GET,POST,PUT,PATCH,DELETE,OPTIONS,HEAD` | 允许的方法，自动转大写 |
+| `CORS_ALLOWED_HEADERS` | list | `Origin,Content-Type,Accept,Authorization,X-Request-ID` | 允许的请求头 |
+| `CORS_EXPOSED_HEADERS` | list | 空 | 暴露给浏览器的响应头 |
+| `CORS_ALLOW_CREDENTIALS` | bool | `false` | 是否允许携带凭据 |
+| `CORS_MAX_AGE` | duration | `12h` | 预检结果缓存时间；`0` 不缓存；负数校验失败 |
+| `CORS_ALLOW_WILDCARD` | bool | `false` | 允许 `https://*.example.com` 这类子域通配 |
+
+### 3.4 日志 `LOG_*`
+
+权威细节见 [logging.md](logging.md)；时区读 `APP_TIMEZONE`。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `LOG_LEVEL` | string | `info` | `debug`/`info`/`warn`/`error`，大小写不敏感；独立于 `APP_DEBUG` |
+| `LOG_FORMAT` | string | `text` | `text` 或 `json` |
+| `LOG_CONSOLE` | bool | `true` | 输出到 stdout |
+| `LOG_MODE` | string | `daily` | `daily` 按天切割；`single` 单一日志文件 |
+| `LOG_FILE` | string | `storage/logs/app.log` | `daily` 为文件名前缀（生成 `app-YYYY-MM-DD.log`）；`single` 为完整路径；设空串关闭文件输出 |
+| `LOG_RETENTION_DAYS` | int | `14` | `daily` 保留天数；`0` 不清理；负数报错 |
+
+### 3.5 数据库 `DB_*`
+
+权威细节见 [database.md](database.md)；时区与调试读 `APP_TIMEZONE`/`APP_DEBUG`。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `DB_CONNECTIONS` | list | 空（单连接 `default`） | 要初始化的命名连接列表；第一个为默认连接 |
+| `DB_DRIVER` | string | `mysql` | `mysql` / `postgres` / `sqlite` |
+| `DB_HOST` | string | `127.0.0.1` | mysql/postgres 主机 |
+| `DB_PORT` | int | `3306`（mysql）/ `5432`（postgres） | 连接端口 |
+| `DB_USER` | string | `root`（mysql）/ `postgres`（postgres） | 用户名 |
+| `DB_PASSWORD` | string | 空 | 密码；不出现在错误与日志中 |
+| `DB_DATABASE` | string | mysql/postgres 必填；sqlite 单连接默认 `storage/database.sqlite` | 数据库名；sqlite 为文件路径或 `:memory:`/URI |
+| `DB_CHARSET` | string | `utf8mb4` | 仅 mysql |
+| `DB_SSLMODE` | string | `disable` | 仅 postgres |
+| `DB_MAX_OPEN_CONNS` | int | `25` | 最大打开连接数 |
+| `DB_MAX_IDLE_CONNS` | int | `5` | 最大空闲连接数 |
+| `DB_CONN_MAX_LIFETIME` | duration | `30m` | 连接最长存活时间 |
+| `DB_SLOW_THRESHOLD` | duration | `200ms` | 慢 SQL 阈值；普通 SQL 仅在 `APP_DEBUG=true` 时以 debug 记录 |
+
+> 多连接：设置 `DB_CONNECTIONS=main,read` 后，每个连接用 `DB_<NAME>_<KEY>` 覆盖，例如 `DB_MAIN_HOST`、`DB_READ_DATABASE`；未显式设置的项继承公共 `DB_*`。`mysql`/`postgres` 的 `DB_DATABASE` 为必填（缺失记入 `env.Err()`），`sqlite` 默认 `storage/database.sqlite`。
+
+### 3.6 Redis `REDIS_*`
+
+权威细节见 [redis.md](redis.md)；调试读 `APP_DEBUG`。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `REDIS_CONNECTIONS` | list | 空（单连接 `default`） | 命名连接列表；第一个为默认连接 |
+| `REDIS_MODE` | string | `standalone` | `standalone` / `sentinel` / `cluster` |
+| `REDIS_HOST` | string | `127.0.0.1` | 仅 standalone |
+| `REDIS_PORT` | int | `6379` | 仅 standalone |
+| `REDIS_ADDRS` | list | 空 | sentinel/cluster 必填，`host:port` 列表 |
+| `REDIS_MASTER_NAME` | string | 空 | sentinel 必填 |
+| `REDIS_USERNAME` | string | 空 | ACL 用户名 |
+| `REDIS_PASSWORD` | string | 空 | 密码；不出现在错误与日志中 |
+| `REDIS_DB` | int | `0` | 逻辑库；cluster 必须为 `0` |
+| `REDIS_PREFIX` | string | 空 | 该连接 key 前缀 |
+| `REDIS_POOL_SIZE` | int | `10` | 连接池大小 |
+| `REDIS_DIAL_TIMEOUT` | duration | `5s` | 建连超时 |
+| `REDIS_READ_TIMEOUT` | duration | `3s` | 读超时 |
+| `REDIS_WRITE_TIMEOUT` | duration | `3s` | 写超时 |
+| `REDIS_SLOW_THRESHOLD` | duration | `50ms` | 慢命令阈值；普通命令仅在 `APP_DEBUG=true` 时以 debug 记录 |
+
+> 多连接：`REDIS_CONNECTIONS=cache,queue` 后使用 `REDIS_<NAME>_<KEY>` 覆盖（如 `REDIS_CACHE_DB=1`、`REDIS_QUEUE_DB=2`），其余继承公共 `REDIS_*`。
+
+### 3.7 缓存 `CACHE_*`
+
+权威细节见 [cache.md](cache.md)。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `CACHE_DRIVER` | string | `memory` | `memory` / `redis` / `file` 或通过 `cache.RegisterDriver` 注册的自定义驱动名 |
+| `CACHE_PREFIX` | string | 未设置时取 `APP_NAME`（为空再回退 `app`）；显式空串不加前缀 | 缓存 key 前缀；空前缀时 `ClearPrefix` 拒绝执行 |
+| `CACHE_REDIS_CONNECTION` | string | `default` | 仅 `driver=redis`：使用的 Redis 命名连接 |
+| `CACHE_FILE_PATH` | string | `storage/cache` | 仅 `driver=file`：缓存目录，不存在自动创建 |
+
+### 3.8 队列 `QUEUE_*`
+
+权威细节见 [queue.md](queue.md)。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `QUEUE_DRIVER` | string | `redis` | `redis` / `database` 或通过 `queue.RegisterDriver` 注册的自定义驱动名 |
+| `QUEUE_NAME` | string | `default` | 默认队列名（未指定队列且作业未设置队列时使用） |
+| `QUEUE_REDIS_CONNECTION` | string | `default` | 仅 `driver=redis`：使用的 Redis 命名连接 |
+| `QUEUE_DB_CONNECTION` | string | `default` | 仅 `driver=database`：使用的数据库命名连接 |
+| `QUEUE_DB_TABLE` | string | `queue_jobs` | 仅 `driver=database`：队列表名，只允许字母/数字/下划线 |
+| `QUEUE_MAX_ATTEMPTS` | int | `3` | 默认最大尝试次数（含首次）；必须 ≥1 |
+| `QUEUE_TIMEOUT` | duration | `60s` | 默认单次执行超时；必须 >0 |
+| `QUEUE_BACKOFF` | duration | `10s` | 默认重试前等待；必须 ≥0 |
+| `QUEUE_DLQ` | string | `failed` | 死信队列名；空串关闭死信；不能与 `QUEUE_NAME` 相同 |
+| `QUEUE_POLL_INTERVAL` | duration | `1s` | worker 空闲轮询间隔；必须 >0 |
+
+### 3.9 定时任务 `SCHEDULE_*`
+
+权威细节见 [schedule.md](schedule.md)；时区与环境读 `APP_TIMEZONE`/`APP_ENV`。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `SCHEDULE_TIMEOUT` | duration | `0s` | 默认任务超时；`0` 不限制；负数报错 |
+| `SCHEDULE_WORK_DIR` | string | `.` | `Exec` 任务工作目录；空回退 `.` |
+| `SCHEDULE_LOCK_PREFIX` | string | `schedule` | 分布式锁 key 前缀；空回退 `schedule`；多应用共用锁存储时用于隔离 |
+
+### 3.10 认证 JWT `JWT_*`（可选）
+
+权威细节见 [auth.md](auth.md)。仅在业务代码手动接入 `auth` 时读取；没有用户系统可以不配置。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `JWT_SECRET` | string | 无（使用 guard 时必填，至少 32 字节） | 全局 HS256 签名密钥；缺失通过 `env.Require` 记入 `env.Err()` |
+| `JWT_ISSUER` | string | `APP_NAME`（再回退 `gin-simple-framework`） | 全局 `iss` claim |
+| `JWT_TTL` | duration | `2h` | access token 有效期；负值记错并回退默认 |
+| `JWT_REFRESH_TTL` | duration | `168h` | refresh token 有效期；负值记错并回退默认 |
+| `JWT_<NAME>_SECRET` | string | 继承 `JWT_SECRET` | 单个 guard 的签名密钥，如 `JWT_ADMIN_SECRET` |
+| `JWT_<NAME>_ISSUER` | string | 继承 `JWT_ISSUER` | 单个 guard 的 issuer |
+| `JWT_<NAME>_TTL` | duration | 继承 `JWT_TTL` | 单个 guard 的 access TTL |
+| `JWT_<NAME>_REFRESH_TTL` | duration | 继承 `JWT_REFRESH_TTL` | 单个 guard 的 refresh TTL |
+
+> `<NAME>` 为 guard 名转大写（guard 名归一化为小写，如 `user` → `JWT_USER_*`，默认 guard 为 `JWT_DEFAULT_*`）。各 guard 都配置独立 secret 时可以不设全局 `JWT_SECRET`。
+
+### 3.11 文件系统 `FILESYSTEM_*`
+
+权威细节见 [filesystem.md](filesystem.md)。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `FILESYSTEM_DISKS` | list | 空（单磁盘 `default`） | 要初始化的命名磁盘列表；第一个为默认磁盘 |
+| `FILESYSTEM_DRIVER` | string | `local` | `local` / `s3` 或通过 `filesystem.RegisterDriver` 注册的自定义驱动名 |
+| `FILESYSTEM_ROOT` | string | `storage/app` | 仅 local：根目录，`Open` 自动创建 |
+| `FILESYSTEM_URL` | string | 空 | local 的公共访问前缀；s3 的自定义公共 URL（如 CDN） |
+| `FILESYSTEM_PREFIX` | string | 空 | 磁盘内 key 前缀（local/s3 均生效） |
+| `FILESYSTEM_BUCKET` | string | 空 | 仅 s3：bucket，必填 |
+| `FILESYSTEM_REGION` | string | `us-east-1` | 仅 s3：region，必填非空 |
+| `FILESYSTEM_ENDPOINT` | string | 空 | 仅 s3：自定义端点（MinIO/R2 等），需为 http(s) URL |
+| `FILESYSTEM_ACCESS_KEY_ID` | string | 空 | 仅 s3：静态凭据 ID；与 secret 成对设置或都为空（用 AWS 默认凭据链） |
+| `FILESYSTEM_SECRET_ACCESS_KEY` | string | 空 | 仅 s3：静态凭据 secret；不出现在错误与日志中 |
+| `FILESYSTEM_PATH_STYLE` | bool | `false` | 仅 s3：是否使用 path-style 访问 |
+
+> 多磁盘：`FILESYSTEM_DISKS=public,s3` 后使用 `FILESYSTEM_<NAME>_<KEY>` 覆盖（如 `FILESYSTEM_S3_BUCKET`），其余继承公共 `FILESYSTEM_*`。
+
+### 3.12 命令行与脚手架
+
+`console` 与 `cmd/gsf` 没有独立的 `CONSOLE_*` 环境变量：控制台名称来自 `APP_NAME` 或代码传入的 `console.New` 参数；内置命令复用对应模块配置（`serve` 用 `HTTP_*`，`db:*` 用 `DB_*`，`queue:work` 用 `QUEUE_*`，`schedule:*` 用 `SCHEDULE_*`）。`gsf new` 的 `--module`/`--no-tidy` 是命令行参数，不是环境变量。
+
+### 3.13 测试专用环境变量
+
+以下变量只被测试读取，应用运行时不读取：`TEST_MYSQL_DSN`、`TEST_POSTGRES_DSN`、`TEST_REDIS_SENTINEL_ADDRS`、`TEST_REDIS_SENTINEL_MASTER`、`TEST_REDIS_CLUSTER_ADDRS`、`TEST_S3_ENDPOINT`、`TEST_S3_REGION`、`TEST_S3_BUCKET`、`TEST_S3_ACCESS_KEY_ID`、`TEST_S3_SECRET_ACCESS_KEY`、`TEST_S3_PATH_STYLE`。未设置时对应集成测试 `Skip`。
+
+## 4. 相关文档
+
+| 模块 | 文档 |
+|---|---|
+| 全局 APP 与 Env | [config.md](config.md) |
+| HTTP / CORS | [web.md](web.md) |
+| 路由 | [routing.md](routing.md) |
+| 日志 | [logging.md](logging.md) |
+| 数据库 | [database.md](database.md) |
+| Redis | [redis.md](redis.md) |
+| 缓存 | [cache.md](cache.md) |
+| 队列 | [queue.md](queue.md) |
+| 定时任务 | [schedule.md](schedule.md) |
+| 认证 | [auth.md](auth.md) |
+| 文件系统 | [filesystem.md](filesystem.md) |
+| 命令行 | [console.md](console.md) |
+| 应用装配 | [app.md](app.md) |
+| 脚手架 | [scaffold.md](scaffold.md) |

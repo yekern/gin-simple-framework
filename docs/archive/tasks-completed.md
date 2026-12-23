@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T102）
+# 已完成任务归档（T01–T105）
 
 > 状态：已废弃｜日期：2026-12-23
-> 说明：阶段 0–19 全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–20 全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–19，T01–T102）
+（原 `docs/tasks.md` §3；阶段 0–20，T01–T105）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -31,9 +31,10 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 框架装配：T84 框架 app 包 + examples/app 切换 → T85 scaffold 双模板/CLI/E2E 同步 → T86 文档收尾与 CHANGELOG 1.12.0
 审查整改：T87 app server logger → T88 cache 多连接默认 → T89 queue 多连接默认 → T90 redis 前缀语义 → T91 cache Increment 错误重试 → T92 queue DB Reserve 竞态
           → T93 web 负时长校验 → T94 routing nil handler → T95 cache Remember → T96 日志契约文档 → T97 S3 endpoint 路径 → T98 cache ClearPrefix glob → T99 scaffold 本地构建文档
+Cookie：   T103 配置/Jar/普通 Cookie → T104 签名/加密与错误 → T105 示例/文档/CHANGELOG
 ```
 
-## 历史任务清单（阶段 0–19）
+## 历史任务清单（阶段 0–20）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -257,6 +258,16 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 | T101 | 迁移 cache/queue/auth 到 `database.Dialect`：删除 `cacheQuoteIdentifier`/`cacheRebindPlaceholders`/`queue.rebindPlaceholders`，改用适配器方法；auth `Consume` 用 `ParseDialect` + `SupportsDeleteReturning`；同步 `cache/database_test.go` 的 helper 参数类型；保持 SQL 与错误文案不变 | `cache/database.go`、`cache/database_test.go`、`queue/database.go`、`auth/refresh_database.go` | T100 | `go test -count=1 -v ./cache -run '^(TestDatabase\|TestDatabaseIncrementNonUniqueError\|TestAtomic)$'`；`go test -count=1 -v ./queue -run '^(TestDatabaseDriver\|TestDatabaseReserveReleaseInterleaving)$'`；`go test -count=1 -v ./auth -run '^(TestDatabaseRefreshStore\|TestRefresh)$'`；`! rg -n 'cacheQuoteIdentifier\|cacheRebindPlaceholders\|func rebindPlaceholders' cache queue` | 已完成 |
 | T102 | 文档与收尾：同步 `database.md`/`schema.md`/`cache.md`/`queue.md`/`auth.md`、`docs/README.md` 索引与阶段、`AGENTS.md` 文档数/版本、`docs/sql-dialect.md` 状态与 `docs/tasks.md`；`CHANGELOG.md` 1.13.0 | `docs/database.md`、`docs/schema.md`、`docs/cache.md`、`docs/queue.md`、`docs/auth.md`、`docs/sql-dialect.md`、`docs/README.md`、`AGENTS.md`、`docs/tasks.md`、`CHANGELOG.md` | T101 | `go vet ./...`；`test -z "$(gofmt -l .)"`；§6 文档链接检查；`go test -count=1 ./...` | 已完成 |
 
+
+### 阶段 20：cookie（T103–T105，已完成）
+
+> 设计依据：[`cookie.md`](../cookie.md)（`已实现`）。`cookie` 不进入 `app` 装配；普通/签名/加密 Cookie 显式选择；密钥 `COOKIE_KEY` + `COOKIE_PREVIOUS_KEYS`，签名 HMAC-SHA256、加密 AES-256-GCM，服务端校验内嵌过期时间。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T103 | `cookie.Config`/`DefaultConfig`/`ConfigFromEnv` 与 `cookie.New` 校验（7 个 `COOKIE_*` 键、路径 `/` 归一、SameSite 解析/回退、旧密钥无主密钥时记入 `env.Err()` 并忽略旧密钥、密钥长度与 `SameSite=None` 需 `Secure`、错误不含密钥值）；`Jar` 普通 Cookie 构造器 `Plain/Session/Forever/Forget`（默认属性、MaxAge 向上取整秒最少 1 秒、Expires、会话与 400 天、Forget 负 MaxAge+过去 Expires、可覆盖字段）；`Set/Delete/Get` 通过 `*web.Context` 读写普通 Cookie，缺失返回 `http.ErrNoCookie`，同一请求 Set 后 Get 仍读旧值 | `cookie/config.go`、`cookie/cookie.go`、`cookie/config_test.go`、`cookie/cookie_test.go` | 无 | `go test -count=1 -v ./cookie -run '^(TestConfig\|TestNew\|TestBuilders\|TestPlain)$'` | 已完成 |
+| T104 | 签名与加密 Cookie：密钥派生（SHA-256 域分离）、HMAC-SHA256 签名、AES-256-GCM 随机 nonce + AAD 绑定 Cookie 名、`v1` 版本编解码、服务端过期校验、`COOKIE_PREVIOUS_KEYS` 轮换读取尝试全部密钥；`Signed/Encrypted/GetSigned/GetEncrypted` 与 `ErrInvalid`/`ErrExpired`/`ErrKeyMissing` 错误契约（缺 Cookie 为 `http.ErrNoCookie`；错误文本不含值/密钥/明文；包内可替换时钟，不依赖长等待） | `cookie/codec.go`、`cookie/cookie.go`、`cookie/codec_test.go`、`cookie/cookie_test.go` | T103 | `go test -count=1 -v ./cookie -run '^(TestSigned\|TestEncrypted\|TestErrors)$'` | 已完成 |
+| T105 | 收尾：`examples/cookie` 编译通过；`docs/cookie.md` 状态改 `已实现`（回填实际测试与默认决策保持已确认）；`docs/README.md`、`docs/configuration.md`（新增可选 `COOKIE_*` 汇总）、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/cookie/**`、`docs/cookie.md`、`docs/README.md`、`docs/configuration.md`、`docs/tasks.md`、`CHANGELOG.md` | T104 | `go test -count=1 -v ./cookie -run '^(TestConfig\|TestNew\|TestBuilders\|TestPlain\|TestSigned\|TestEncrypted\|TestErrors)$'`；`go build -o /dev/null ./examples/cookie`；`go vet ./cookie ./examples/cookie`；`test -z "$(gofmt -l cookie examples/cookie)"` | 已完成 |
 
 ## 附录：历史进度记录（原 tasks.md §7）
 

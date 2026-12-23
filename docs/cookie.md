@@ -1,7 +1,8 @@
 # cookie 设计（普通 / 签名 / 加密 Cookie）
 
-> 状态：已确认｜日期：2026-12-23
-> 用法示例：`examples/cookie/main.go`、`examples/cookie/.env.example`（目标用法，包实现后可编译）
+> 状态：已实现｜日期：2026-12-23
+> 实现：普通/签名/加密 Cookie、密钥轮换与服务端过期校验（T103–T105 已完成）
+> 用法示例：`examples/cookie/main.go`、`examples/cookie/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/cookie`
 > 模块装配：不进入 `app` 内置模块装配（不设 `App.Cookie`，也不因出现 `COOKIE_*` 而自动装配）；与 `auth` 一样由业务代码手动构造 `cookie.Jar` 并注入路由/服务。`COOKIE_*` 仅在调用 `cookie.ConfigFromEnv` 时读取。
 > 关联文档：[web.md](web.md)、[auth.md](auth.md)、[configuration.md](configuration.md)
@@ -200,7 +201,7 @@ cookie/
 | 签名 Cookie | 往返一致；篡改值/格式错误/换 Cookie 名/错误密钥返回 `ErrInvalid`；过期返回 `ErrExpired`；旧密钥可校验、当前密钥签发优先；会话签名 Cookie 无服务端过期；无密钥返回 `ErrKeyMissing` | `go test -count=1 -v ./cookie -run '^TestSigned$'` |
 | 加密 Cookie | 普通文本、Unicode、含分隔符文本往返一致；同一值两次加密密文不同；密文不含明文；篡改/nonce 截断/换 Cookie 名/错误密钥返回 `ErrInvalid`；过期返回 `ErrExpired`；旧密钥可解密；无密钥返回 `ErrKeyMissing` | `go test -count=1 -v ./cookie -run '^TestEncrypted$'` |
 | 错误与安全文本 | `errors.Is` 可识别 `ErrInvalid`/`ErrExpired`/`ErrKeyMissing`/`http.ErrNoCookie`；错误文本不含 Cookie 值、密钥值或明文 | `go test -count=1 -v ./cookie -run '^TestErrors$'` |
-| 示例构建 | `examples/cookie/main.go` 可编译（包实现后） | `go build -o /dev/null ./examples/cookie` |
+| 示例构建 | `examples/cookie/main.go` 可编译 | `go build -o /dev/null ./examples/cookie` |
 
 ## 默认决策（已确认）
 

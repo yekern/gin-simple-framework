@@ -2,6 +2,20 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.14.0 - 2026-12-23
+
+### 新增
+
+- **独立 `cookie` 包**：新增 `github.com/yekern/gin-simple-framework/cookie`（`cookie/config.go`、`cookie/cookie.go`、`cookie/codec.go`），提供普通/签名/加密 Cookie 的显式读写与安全默认属性；不进入 `app` 装配，由业务代码手动构造 `cookie.Jar`。
+- `cookie.Config`/`DefaultConfig`/`ConfigFromEnv` 读取 7 个 `COOKIE_*` 键（`COOKIE_KEY`、`COOKIE_PREVIOUS_KEYS`、`COOKIE_PATH`、`COOKIE_DOMAIN`、`COOKIE_SECURE`、`COOKIE_HTTP_ONLY`、`COOKIE_SAMESITE`）；`cookie.New` 校验密钥长度、SameSite 与 `SameSite=None` 需 `Secure=true`，错误不含密钥值。
+- `Jar` 构造器 `Plain`/`Session`/`Forever`/`Forget`/`Signed`/`Encrypted` 与读写 `Set`/`Delete`/`Get`/`GetSigned`/`GetEncrypted`；签名使用 HMAC-SHA256、加密使用 AES-256-GCM，`v1` 版本 token 绑定 Cookie 名并支持 `COOKIE_PREVIOUS_KEYS` 轮换与服务端过期校验。
+- 错误契约：缺失 Cookie 返回 `http.ErrNoCookie`；`ErrInvalid`/`ErrExpired`/`ErrKeyMissing`；错误文本不含值、密钥或明文。
+
+### 验证
+
+- `go test -count=1 -v ./cookie -run '^(TestConfig|TestNew|TestBuilders|TestPlain|TestSigned|TestEncrypted|TestErrors)$'`；`go test -count=1 ./cookie`；`go build -o /dev/null ./examples/cookie`；`go vet ./cookie ./examples/cookie`；`test -z "$(gofmt -l cookie examples/cookie)"`。
+- 文档同步：`docs/cookie.md` 状态改为 `已实现`，`docs/README.md`、`docs/configuration.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md` 更新（阶段 20 cookie 完成并归档）。
+
 ## 1.13.0 - 2026-12-23
 
 ### 新增

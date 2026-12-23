@@ -16,7 +16,7 @@
   - `duration`：Go duration 字符串，如 `500ms`、`10s`、`2m`、`1h`、`168h`（**没有 `d` 单位**）
   - `list`：逗号分隔，自动去空白与空项
 - `APP_DEBUG` 是唯一调试开关（gin 模式/错误详情、gorm SQL/参数值、redis 命令 debug）；`LOG_LEVEL` 是独立的最低日志级别，不随 `APP_DEBUG` 改变。
-- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`JWT_*` 仅在业务代码手动接入 `auth` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
+- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`JWT_*` 与 `COOKIE_*` 仅在业务代码手动接入 `auth`/`cookie` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
 - 多连接/多磁盘（DB/Redis/Filesystem）：不设 `*_CONNECTIONS`/`FILESYSTEM_DISKS` 时为单个 `default`；设置后列表第一项为默认，每个命名实例继承公共 `*_*` 再应用 `*_<NAME>_*` 覆盖。
 - 旧键 `HTTP_ADDR` 已在 1.3.0 拆分为 `HTTP_HOST` + `HTTP_PORT`，不再读取。
 
@@ -121,6 +121,15 @@ JWT_SECRET=change-me-to-a-long-random-secret-at-least-32-bytes
 JWT_ISSUER=my-app
 JWT_TTL=2h
 JWT_REFRESH_TTL=168h
+
+# ===== Cookie（仅业务手动接入 cookie 时读取） =====
+COOKIE_KEY=change-me-to-a-long-random-secret-at-least-32-bytes
+COOKIE_PREVIOUS_KEYS=
+COOKIE_PATH=/
+COOKIE_DOMAIN=
+COOKIE_SECURE=false
+COOKIE_HTTP_ONLY=true
+COOKIE_SAMESITE=lax
 
 # ===== 文件系统 =====
 FILESYSTEM_DRIVER=local
@@ -319,7 +328,23 @@ FILESYSTEM_PATH_STYLE=false
 
 > `<NAME>` 为 guard 名转大写（guard 名归一化为小写，如 `user` → `JWT_USER_*`，默认 guard 为 `JWT_DEFAULT_*`）。各 guard 都配置独立 secret 时可以不设全局 `JWT_SECRET`。
 
-### 3.11 文件系统 `FILESYSTEM_*`
+### 3.11 Cookie `COOKIE_*`（可选）
+
+权威细节见 [cookie.md](cookie.md)。仅在业务代码手动构造 `cookie.Jar` 时读取；`cookie` 不进入 `app` 装配，未配置 `COOKIE_KEY` 时普通 Cookie 仍可用。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `COOKIE_KEY` | string | 无 | 当前签名/加密密钥；任意字符串，至少 32 字节；不配置时签名/加密返回 `ErrKeyMissing` |
+| `COOKIE_PREVIOUS_KEYS` | list | 空 | 旧密钥列表（逗号分隔，每把至少 32 字节），只用于校验/解密旧 Cookie；设置时必须同时设置 `COOKIE_KEY`，否则记入 `env.Err()` 并忽略 |
+| `COOKIE_PATH` | string | `/` | 默认 Cookie Path；显式空串归一为 `/` |
+| `COOKIE_DOMAIN` | string | 空 | 默认 Domain；空表示 host-only |
+| `COOKIE_SECURE` | bool | `false` | 是否只在 HTTPS 发送；`SameSite=None` 时必须为 `true` |
+| `COOKIE_HTTP_ONLY` | bool | `true` | 默认 HttpOnly；前端需读取时在构造后单独设 `HttpOnly=false` |
+| `COOKIE_SAMESITE` | string | `lax` | `lax`/`strict`/`none`（大小写不敏感）；空串按 `lax`；非法值记入 `env.Err()` 并回退 `lax` |
+
+> `cookie.New` 校验密钥长度、SameSite 合法性及 `SameSite=None` 必须 `Secure=true`；错误信息不包含密钥值。
+
+### 3.12 文件系统 `FILESYSTEM_*`
 
 权威细节见 [filesystem.md](filesystem.md)。
 
@@ -339,11 +364,11 @@ FILESYSTEM_PATH_STYLE=false
 
 > 多磁盘：`FILESYSTEM_DISKS=public,s3` 后使用 `FILESYSTEM_<NAME>_<KEY>` 覆盖（如 `FILESYSTEM_S3_BUCKET`），其余继承公共 `FILESYSTEM_*`。
 
-### 3.12 命令行与脚手架
+### 3.13 命令行与脚手架
 
 `console` 与 `cmd/gsf` 没有独立的 `CONSOLE_*` 环境变量：控制台名称来自 `APP_NAME` 或代码传入的 `console.New` 参数；内置命令复用对应模块配置（`serve` 用 `HTTP_*`，`db:*` 用 `DB_*`，`queue:work` 用 `QUEUE_*`，`schedule:*` 用 `SCHEDULE_*`）。`gsf new` 的 `--module`/`--no-tidy` 是命令行参数，不是环境变量。
 
-### 3.13 测试专用环境变量
+### 3.14 测试专用环境变量
 
 以下变量只被测试读取，应用运行时不读取：`TEST_MYSQL_DSN`、`TEST_POSTGRES_DSN`、`TEST_REDIS_SENTINEL_ADDRS`、`TEST_REDIS_SENTINEL_MASTER`、`TEST_REDIS_CLUSTER_ADDRS`、`TEST_S3_ENDPOINT`、`TEST_S3_REGION`、`TEST_S3_BUCKET`、`TEST_S3_ACCESS_KEY_ID`、`TEST_S3_SECRET_ACCESS_KEY`、`TEST_S3_PATH_STYLE`。未设置时对应集成测试 `Skip`。
 
@@ -361,6 +386,7 @@ FILESYSTEM_PATH_STYLE=false
 | 队列 | [queue.md](queue.md) |
 | 定时任务 | [schedule.md](schedule.md) |
 | 认证 | [auth.md](auth.md) |
+| Cookie | [cookie.md](cookie.md) |
 | 文件系统 | [filesystem.md](filesystem.md) |
 | 命令行 | [console.md](console.md) |
 | 应用装配 | [app.md](app.md) |

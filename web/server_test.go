@@ -92,6 +92,53 @@ func (h *buildableTestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 }
 
+func TestServerConfigRejectsNegativeTimeouts(t *testing.T) {
+	defaults := ServerConfig{
+		Addr:              ":8080",
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ShutdownTimeout:   10 * time.Second,
+	}
+	keys := []string{"HTTP_READ_HEADER_TIMEOUT", "HTTP_IDLE_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT"}
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			env := serverTestEnv(t, map[string]string{
+				"HTTP_HOST": "127.0.0.1",
+				"HTTP_PORT": "9003",
+				key:         "-5s",
+			})
+			want := defaults
+			want.Addr = "127.0.0.1:9003"
+			if got := ServerConfigFromEnv(env); got != want {
+				t.Fatalf("ServerConfigFromEnv = %+v, want %+v", got, want)
+			}
+			err := env.Err()
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("env.Err = %v, want error for %s", err, key)
+			}
+		})
+	}
+	t.Run("all negative keys", func(t *testing.T) {
+		env := serverTestEnv(t, map[string]string{
+			"HTTP_READ_HEADER_TIMEOUT": "-1s",
+			"HTTP_IDLE_TIMEOUT":        "-1m",
+			"HTTP_SHUTDOWN_TIMEOUT":    "-1ms",
+		})
+		if got := ServerConfigFromEnv(env); got != defaults {
+			t.Fatalf("ServerConfigFromEnv = %+v, want %+v", got, defaults)
+		}
+		err := env.Err()
+		if err == nil {
+			t.Fatal("env.Err should record negative timeouts")
+		}
+		for _, key := range keys {
+			if !strings.Contains(err.Error(), key) {
+				t.Fatalf("env.Err %q missing key %s", err, key)
+			}
+		}
+	})
+}
+
 func TestServer(t *testing.T) {
 	t.Run("ConfigFromEnv defaults", func(t *testing.T) {
 		env := serverTestEnv(t, nil)

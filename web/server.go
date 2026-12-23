@@ -34,8 +34,9 @@ type ServerConfig struct {
 
 // ServerConfigFromEnv reads only the HTTP server fields (host, port, timeouts),
 // filling defaults for missing values. HTTP_HOST and HTTP_PORT are joined into
-// ServerConfig.Addr with net.JoinHostPort. Invalid ports and durations are
-// recorded in env.Err(). It does not read APP_DEBUG or HTTP_TRUSTED_PROXIES.
+// ServerConfig.Addr with net.JoinHostPort. Invalid ports, invalid durations and
+// negative durations are recorded in env.Err() and fall back to defaults. It
+// does not read APP_DEBUG or HTTP_TRUSTED_PROXIES.
 func ServerConfigFromEnv(env *config.Env) ServerConfig {
 	host := env.String("HTTP_HOST", defaultServerHost)
 	port := env.Int("HTTP_PORT", defaultServerPort)
@@ -45,10 +46,19 @@ func ServerConfigFromEnv(env *config.Env) ServerConfig {
 	}
 	return ServerConfig{
 		Addr:              net.JoinHostPort(host, strconv.Itoa(port)),
-		ReadHeaderTimeout: env.Duration("HTTP_READ_HEADER_TIMEOUT", defaultReadHeaderTimeout),
-		IdleTimeout:       env.Duration("HTTP_IDLE_TIMEOUT", defaultIdleTimeout),
-		ShutdownTimeout:   env.Duration("HTTP_SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
+		ReadHeaderTimeout: nonNegativeDuration(env, "HTTP_READ_HEADER_TIMEOUT", defaultReadHeaderTimeout),
+		IdleTimeout:       nonNegativeDuration(env, "HTTP_IDLE_TIMEOUT", defaultIdleTimeout),
+		ShutdownTimeout:   nonNegativeDuration(env, "HTTP_SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
 	}
+}
+
+func nonNegativeDuration(env *config.Env, key string, fallback time.Duration) time.Duration {
+	value := env.Duration(key, fallback)
+	if value < 0 {
+		env.AddError(key, "must be non-negative")
+		return fallback
+	}
+	return value
 }
 
 // Server wraps *http.Server with graceful shutdown and logging.

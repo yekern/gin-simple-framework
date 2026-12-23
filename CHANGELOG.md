@@ -2,6 +2,34 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.11.0 - 2026-12-23
+
+### 新增
+
+- **内置模块配置即启用**：`application.Options.Packages` 不再用于启用内置模块；Database/Redis/Queue 按配置前缀自动装配（出现任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键即启用，显式空串也算），未配置时 `App.DB`/`Redis`/`Queue` 为 nil 且不注册对应内置命令；Cache（默认 `CACHE_DRIVER=memory`）与 Filesystem（默认 local 磁盘 `storage/app`）始终装配。
+- 依赖自动解析：`CACHE_DRIVER=redis` 或已配置 Queue 的 `QUEUE_DRIVER=redis` 自动启用 Redis（未设 `REDIS_*` 时用默认配置）；Cache/Queue 选择 `database` 驱动需要 DB 已配置；Cache/Filesystem 可注册自定义驱动并保持驱动注册表语义。
+- 新增 `config.Env.Has(key)` / `HasPrefix(prefix)` 存在性 API（真实环境 + `.env`，显式空串算存在，Group 视图叠加前缀，不解析值、不产生 `env.Err()`）；`database.ConfigFromEnv` 在无任何 `DB_*` 键时返回空 `Config` 且不产生错误。
+
+### 变更
+
+- **破坏性 API**：删除 `application.Database()`、`Redis()`、`Cache()`、`Queue()`、`Filesystem()` 构造函数；`Options.Packages` 仅保留给自定义扩展（`Configure` 在内置模块配置读取之后、统一 `env.Err()` 之前执行，`Init` 在内置模块装配之后按列表顺序执行；自定义驱动须在 `init()` 或 `Configure` 中 `RegisterDriver`）。
+- 注册项依赖改为按配置判定：`Options.Seeders` 需要配置 `DB_*`，`Options.Jobs`/`QueueEvents` 需要配置 `QUEUE_*`；`db:*`/`queue:work` 仅在对应模块已配置时注册。
+- `examples/app` 与 `gsf new` 完整版模板改用配置驱动装配，`examples/app/cmd/app/main.go` 不再列出内置 Packages；完整版仍 21 个非测试文件/生成 23 个文件、mini 生成 7 个文件。
+- 文档同步：`docs/app.md`、`docs/config.md`、`docs/configuration.md`、`docs/database.md`、`docs/redis.md`、`docs/cache.md`、`docs/queue.md`、`docs/filesystem.md`、`docs/scaffold.md`、`docs/auth.md`、`docs/README.md`、`docs/tasks.md`（T78–T83 完成，清理全部「评审中」配置即启用说明）。
+
+### 升级须知
+
+- 使用旧内置构造函数的代码需从 `Options.Packages` 移除 `application.Database()` 等，并改为配置相应环境变量（完整示例默认 `DB_DRIVER=sqlite` + `QUEUE_DRIVER=database` + `CACHE_DRIVER=memory`）。
+- 任意残留的 `DB_*`/`REDIS_*`/`QUEUE_*` 键都会启用对应模块并可能触发校验失败；升级时清理不再使用的键。
+- 直接调用 `database.ConfigFromEnv` 且未设置任何 `DB_*` 键时现在返回空配置（`Connections` 为空）；需要默认 mysql 连接时须显式设置任意 `DB_*` 键（如 `DB_DRIVER=mysql`）。
+- `Options.Seeders` 需要配置 `DB_*`，`Options.Jobs`/`QueueEvents` 需要配置 `QUEUE_*`；未配置时启动直接报错。
+
+### 验证
+
+- `go test -count=1 -v ./config -run '^TestEnvHas$'`；`go test -count=1 -v ./database -run '^TestConfig'`；`go test -count=1 -v ./examples/app/internal/application -run '^(TestConfigDrivenAssembly|TestCustomPackages|TestPackages|TestLazyConnections|TestConfigErrors)$'`；`go test -count=1 ./examples/app/...`。
+- `go test -count=1 -v ./scaffold -run '^(TestGenerate|TestTemplate|TestGeneratedProject)$'`；`go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand|TestNewErrors)$'`；`go test -count=1 ./scaffold ./cmd/gsf`。
+- `go vet ./config ./database ./examples/app/... ./scaffold ./cmd/gsf`；`gofmt` 与文档链接检查通过。
+
 ## 1.10.0 - 2026-12-23
 
 ### 变更

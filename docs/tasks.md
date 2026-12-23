@@ -3,7 +3,7 @@
 > 状态：已确认｜日期：2026-12-23
 > 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（16 份模块文档 + [`utils.md`](utils.md) 均已实现；[`make.md`](make.md) 的 CLI 改版已实现（T65–T67）；[`scaffold.md`](scaffold.md) 的默认完整版 + `--mini` 改版已实现（T68–T70）；[`auth.md`](auth.md) 的数据库 RefreshStore 改版已实现）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**T01–T82 已完成；T83 待开始**；任务状态以本文总表为唯一来源
+> 当前阶段：**T01–T83 全部任务已完成**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -231,7 +231,7 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 
 ### 阶段 15：内置模块配置即启用（T78–T83）
 
-> 设计依据：`docs/app.md`「配置即启用（评审中）」及 `docs/configuration.md`、`docs/config.md`、`docs/database.md` 等模块文档；内置 Database/Redis/Queue 按配置前缀存在性自动装配（未配置 `App` 字段为 nil、不注册对应命令），Cache/Filesystem 始终装配默认 memory/local；`Options.Packages` 仅保留自定义扩展。
+> 已完成（T78–T83）：设计依据 `docs/app.md`「配置即启用」及 `docs/configuration.md`、`docs/config.md`、`docs/database.md` 等模块文档；内置 Database/Redis/Queue 按配置前缀存在性自动装配（未配置 `App` 字段为 nil、不注册对应命令），Cache/Filesystem 始终装配默认 memory/local；`Options.Packages` 仅保留自定义扩展。
 
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 |---|---|---|---|---|---|
@@ -240,7 +240,7 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 | T80 | `examples/app/internal/application` 配置即启用装配：删除内置模块构造函数；按配置自动装配 Database/Redis/Cache/Queue/Filesystem（DB/Redis/Queue 未配置为 nil，Cache/Filesystem 始终非 nil）；依赖/命令注册随配置走；`Options.Packages` 保留自定义扩展（Configure 前于 env.Err、Init 在内置模块之后）；新增/调整 `TestConfigDrivenAssembly`、`TestCustomPackages`、`TestPackages`、`TestLazyConnections`、`TestConfigErrors` | `examples/app/internal/application/app.go`、`packages.go`、`app_test.go` | T46、T50、T78、T79 | `go test -count=1 -v ./examples/app/internal/application -run '^(TestConfigDrivenAssembly\|TestCustomPackages\|TestPackages\|TestLazyConnections\|TestConfigErrors)$'` | 已完成 |
 | T81 | `examples/app` 使用新装配：`cmd/app/main.go`、routes 测试与 `app_test.go` 适配（移除内置 Packages、按配置启用 DB/Queue、无配置时 DB/Redis/Queue nil、Cache/Filesystem 非 nil）；更新示例文档注释 | `examples/app/cmd/app/main.go`、`examples/app/app_test.go`、`examples/app/internal/routes/routes_test.go` | T80 | `go test -count=1 -v ./examples/app/... -run '^(TestSimpleAPIHelp\|TestMinimalConfig\|TestHTTPFlow\|TestDBCommands\|TestLazyConnections)$'`；`go test -count=1 ./examples/app/...` | 已完成 |
 | T82 | 脚手架模板同步：`_template/app`、`_template/mini` 移除内置 Packages 用法（保留自定义 Package 接口），更新 `scaffold` E2E/模板测试与 `cmd/gsf` 输出断言；模板文件数保持 21/22/23 | `scaffold/_template/app/**`、`scaffold/_template/mini/**`、`scaffold/scaffold_test.go`、`scaffold/e2e_test.go`、`cmd/gsf/new_test.go` | T81 | `go test -count=1 -v ./scaffold -run '^(TestGenerate\|TestTemplate\|TestGeneratedProject)$'`；`go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand\|TestNewErrors)$'` | 已完成 |
-| T83 | 文档定稿与 CHANGELOG：清理 `docs/*.md` 评审中配置即启用说明、回填验收/默认值与示例（app/config/configuration/database/redis/cache/queue/filesystem/scaffold/auth/README）；`docs/tasks.md` 阶段 15 状态；`CHANGELOG.md` 1.11.0 | `docs/app.md`、`docs/config.md`、`docs/configuration.md`、`docs/database.md`、`docs/redis.md`、`docs/cache.md`、`docs/queue.md`、`docs/filesystem.md`、`docs/scaffold.md`、`docs/auth.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T78–T82 | `go vet ./config ./database ./examples/app/... ./scaffold ./cmd/gsf`；`test -z "$(gofmt -l config database examples/app scaffold cmd/gsf)"`；文档链接检查 0 坏链；`rg -n '评审中' docs/app.md docs/config.md docs/configuration.md docs/database.md docs/redis.md docs/cache.md docs/queue.md docs/filesystem.md docs/scaffold.md docs/auth.md` 无输出 | 待开始 |
+| T83 | 文档定稿与 CHANGELOG：清理 `docs/*.md` 评审中配置即启用说明、回填验收/默认值与示例（app/config/configuration/database/redis/cache/queue/filesystem/scaffold/auth/README）；`docs/tasks.md` 阶段 15 状态；`CHANGELOG.md` 1.11.0 | `docs/app.md`、`docs/config.md`、`docs/configuration.md`、`docs/database.md`、`docs/redis.md`、`docs/cache.md`、`docs/queue.md`、`docs/filesystem.md`、`docs/scaffold.md`、`docs/auth.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T78–T82 | `go vet ./config ./database ./examples/app/... ./scaffold ./cmd/gsf`；`test -z "$(gofmt -l config database examples/app scaffold cmd/gsf)"`；文档链接检查 0 坏链；`rg -n '评审中' docs/app.md docs/config.md docs/configuration.md docs/database.md docs/redis.md docs/cache.md docs/queue.md docs/filesystem.md docs/scaffold.md docs/auth.md` 无输出 | 已完成 |
 
 ## 5. 任务执行时的审查点
 
@@ -291,3 +291,4 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 - 已完成：**认证数据库 RefreshStore 与 `examples/app` SQLite 默认栈**（`docs/auth.md` 状态 `已实现`）：T71 新增 `auth.NewDatabaseRefreshStore` / `CreateRefreshTokensTable` / `DropRefreshTokensTable`、`refresh_tokens` 表、SQLite 并发 `Consume` 测试；T72 将 `examples/app` 默认栈切为 SQLite + memory cache + database queue + local filesystem，新增 `refresh_tokens`/`queue_jobs` 迁移，`routes.go` 改用数据库 RefreshStore，`.env.example` 更新，相关测试通过。
 - 已完成（T73–T75）：**缓存 database 驱动**（`docs/cache.md` 状态 `已实现`）：新增 `cache.DatabaseStore`/`NewDatabase`/`CreateTable`/`DropTable`、`CACHE_DB_CONNECTION=default`/`CACHE_DB_TABLE=cache_entries`、`cache.Open(cfg, Dependencies{Env,Redis,DB,Logger})`（破坏性签名变更，调用点与双模板/示例同步）、`ErrValueTooLarge`；`examples/app` 与完整版模板新增 `20261223_create_cache_entries` 默认迁移（模板 21 个非测试文件 / 生成 23 个文件）；cache 测试（含 `-race`）、scaffold/cmd/gsf/examples/app 测试与示例构建通过；`docs/cache.md`/`configuration.md`/`redis.md`/`app.md`/`scaffold.md` 与 `CHANGELOG.md` 1.9.0 同步。
 - 已完成（T76–T77）：**惰性连接**（`docs/database.md`/`docs/redis.md`/`docs/app.md` 状态 `已实现`）：mysql/postgres 与 Redis 的 `Open` 不再连接/Ping（配置校验与句柄构造保留；SQLite 仍由驱动在 `Open` 初始化）；新增 `TestOpenDoesNotConnect` 与 `TestLazyConnections`；`examples/app` 启用 Database(mysql)/Redis 指向关闭端口时 `New`/`--help` 成功、首次查询/Ping 失败；测试（含 `-race`）、示例构建、`go vet`、`gofmt` 与文档链接检查通过；`CHANGELOG.md` 1.10.0 同步。
+- 已完成（T78–T83）：**内置模块配置即启用**：新增 `config.Env.Has`/`HasPrefix`；`database.ConfigFromEnv` 无 `DB_*` 时返回空配置且不产生 `env.Err()`；`Options.Packages` 仅保留自定义扩展，Database/Redis/Queue 按配置前缀自动装配（Redis 在 cache/queue 选 `redis` 驱动时自动启用），Cache/Filesystem 始终装配默认 memory/local；`examples/app` 与双模板同步配置驱动装配（完整版 23 文件、mini 7 文件）；全部文档评审说明清零，`CHANGELOG.md` 1.11.0。

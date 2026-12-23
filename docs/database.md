@@ -1,7 +1,7 @@
 # database 设计（gorm + 迁移 + 工厂 + 填充）
 
 > 状态：已实现｜日期：2026-12-23
-> 评审中：配置即启用——未出现任何 `DB_*` 键时 `database.ConfigFromEnv` 返回无连接配置且不产生 `env.Err()`，应用层不调用 `Open`（`App.DB` 为 nil、不注册 `db:*`）；出现任意 `DB_*` 键才按本文校验/打开；`Seeders` 需要 DB 已配置。详见 [app.md](app.md)「配置即启用（评审中）」
+> 模块装配：未出现任何 `DB_*` 键时 `database.ConfigFromEnv` 返回无连接配置且不产生 `env.Err()`，应用层不调用 `Open`（`App.DB` 为 nil、不注册 `db:*`）；出现任意 `DB_*` 键才按本文校验/打开；`Seeders` 需要 DB 已配置。详见 [app.md](app.md)「配置即启用」
 > 用法示例：`examples/database/main.go`、`examples/database/migrations/`
 > Schema 详细设计：[schema.md](schema.md)
 > 包路径：`github.com/yekern/gin-simple-framework/database`
@@ -61,7 +61,7 @@ err = db.WithContext(ctx).Model(&models.User{}).Count(&count).Error
 
 ### 连接与配置
 
-> 评审中：未出现任何 `DB_*` 键时 `ConfigFromEnv` 返回 `Connections` 为空且不产生 `env.Err()`；出现任意 `DB_*` 键（含 `DB_CONNECTIONS` 或部分字段）即启用，按本文规则校验，配置非法仍在启动失败。
+> 未出现任何 `DB_*` 键时 `ConfigFromEnv` 返回 `Connections` 为空且不产生 `env.Err()`；出现任意 `DB_*` 键（含 `DB_CONNECTIONS` 或部分字段）即启用，按本文规则校验，配置非法仍在启动失败。
 
 不直接写 DSN；单个连接内参数统一用 `HOST` / `PORT` / `USER` / `PASSWORD` / `DATABASE`（驱动专用 `CHARSET` / `SSLMODE`），换驱动只改 `DRIVER`。支持多数据源：`DB_CONNECTIONS` 列出名字，每个连接使用同一组后缀、前缀带连接名（`DB_<NAME>_HOST` 等）；DSN 由 `Open` 内部按驱动生成。
 
@@ -498,7 +498,7 @@ database/
 
 Schema 的 SQL 生成、校验、方言兼容测试见 `schema.md` 的验收表。
 
-### 验收（评审中：配置即启用）
+### 验收（配置即启用）
 
 | 场景 | 预期 | 测试 |
 |---|---|---|
@@ -507,7 +507,7 @@ Schema 的 SQL 生成、校验、方言兼容测试见 `schema.md` 的验收表�
 
 ## 默认值（已确认）
 
-> 评审中：DB 不再有单独启用开关；未配置 `DB_*` 表示不使用数据库，配置任意 `DB_*` 即启用并校验；确认后回填。
+> DB 没有单独启用开关；未配置 `DB_*` 表示不使用数据库，配置任意 `DB_*` 即启用并校验。
 
 | 项 | 默认 |
 |---|---|

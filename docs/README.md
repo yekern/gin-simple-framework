@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：T01–T72 全部任务已完成（T68–T70 默认完整版 + `--mini` 模板改版已落地；T65–T67 cobra CLI 改版已实现）；任务状态见 [`tasks.md`](tasks.md)
+> 当前阶段：T01–T83 全部任务已完成（T78–T83 内置模块配置即启用已落地）；任务状态见 [`tasks.md`](tasks.md)
 > 唯一任务状态来源：[`docs/tasks.md`](tasks.md)
 
 ## 设计文档
@@ -24,7 +24,7 @@
 | [auth.md](auth.md) | 可选 JWT Guard、Provider、Refresh Token、多 Guards（含数据库 `refresh_tokens` RefreshStore） |
 | [filesystem.md](filesystem.md) | 本地/S3 文件系统、多磁盘管理器、驱动注册表 |
 | [console.md](console.md) | 自定义命令行与框架自带命令 |
-| [app.md](app.md) | 单二进制应用骨架、Options 装配、示例结构（示例默认 SQLite/memory/database queue，无 Redis；评审中：内置模块配置即启用，`Packages` 仅自定义扩展） |
+| [app.md](app.md) | 单二进制应用骨架、Options 装配、示例结构（示例默认 SQLite/memory/database queue，无 Redis；内置模块配置即启用，`Packages` 仅自定义扩展） |
 | [scaffold.md](scaffold.md) | 新项目脚手架：`gsf new`（默认完整版，`--mini` 最小骨架）、内置模板与生成规则（已实现） |
 | [make.md](make.md) | `gsf make` 代码生成（cobra CLI，已实现）：handler/service/repo/model/migration/job/task/command/seeder/factory/middleware |
 | [utils.md](utils.md) | 业务工具包：`str` 字符串、`collection` 切片与 map、`cast` 类型转换、`datetime` 时间 |

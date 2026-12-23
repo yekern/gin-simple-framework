@@ -1,7 +1,7 @@
 # 配置总览（示例配置与配置说明书）
 
 > 状态：已实现｜日期：2026-12-23
-> 评审中：内置模块改为「配置即启用」——不再用 `application.Packages` 开关启用 Database/Redis/Cache/Queue/Filesystem；Cache 默认 memory、Filesystem 默认 local 始终装配，Database 出现任意 `DB_*`、Redis 出现任意 `REDIS_*` 或被 cache/queue 选择、Queue 出现任意 `QUEUE_*` 才装配（详见 [app.md](app.md)「配置即启用（评审中）」）
+> 模块装配：内置模块按配置启用——Cache 默认 memory、Filesystem 默认 local 始终装配，Database 出现任意 `DB_*`、Redis 出现任意 `REDIS_*` 或被 cache/queue 选择、Queue 出现任意 `QUEUE_*` 才装配（详见 [app.md](app.md)「配置即启用」）
 > 作用：汇总全部可配置环境变量，提供一份可直接复制的示例配置与逐项说明
 > 权威来源：各键的详细行为、校验与验收以对应模块设计文档为准（每节附链接）
 
@@ -16,15 +16,15 @@
   - `duration`：Go duration 字符串，如 `500ms`、`10s`、`2m`、`1h`、`168h`（**没有 `d` 单位**）
   - `list`：逗号分隔，自动去空白与空项
 - `APP_DEBUG` 是唯一调试开关（gin 模式/错误详情、gorm SQL/参数值、redis 命令 debug）；`LOG_LEVEL` 是独立的最低日志级别，不随 `APP_DEBUG` 改变。
-- 当前实现只读取已启用模块的配置：未启用的 Database/Redis/Cache/Queue/Filesystem 不会读取对应键；`JWT_*` 仅在业务代码手动接入 `auth` 时读取。**评审中改为配置即启用**：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀时不读取、不校验、不注册对应命令且 `App` 字段为 nil；Cache/Filesystem 始终装配默认 memory/local；判定规则见 [app.md](app.md)「配置即启用（评审中）」。
+- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`JWT_*` 仅在业务代码手动接入 `auth` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
 - 多连接/多磁盘（DB/Redis/Filesystem）：不设 `*_CONNECTIONS`/`FILESYSTEM_DISKS` 时为单个 `default`；设置后列表第一项为默认，每个命名实例继承公共 `*_*` 再应用 `*_<NAME>_*` 覆盖。
 - 旧键 `HTTP_ADDR` 已在 1.3.0 拆分为 `HTTP_HOST` + `HTTP_PORT`，不再读取。
 
 ## 2. 汇总示例配置
 
-可直接复制为 `.env`，按需修改；完整键说明见第 3 节。**评审中（配置即启用）**：不再有“未启用模块的键会被忽略”的规则——任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算配置存在，残留旧键会启用模块并可能校验失败，升级时需清理不再使用的键。
+可直接复制为 `.env`，按需修改；完整键说明见第 3 节。任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算配置存在，残留旧键会启用模块并可能校验失败，升级时需清理不再使用的键。
 
-> 评审中：下方“启用 Database/Redis 时读取”的注释将改为“配置即启用”。`CACHE_DRIVER`/`FILESYSTEM_DRIVER` 只选择驱动（Cache/Filesystem 始终装配）；`REDIS_MODE`/`QUEUE_DRIVER` 属于对应模块的配置键，设置即启用 Redis/Queue（`QUEUE_*` 任意键同理）；`CACHE_DRIVER=redis` 或 `QUEUE_DRIVER=redis` 会自动启用 Redis。
+> 注释说明：`CACHE_DRIVER`/`FILESYSTEM_DRIVER` 只选择驱动（Cache/Filesystem 始终装配）；`REDIS_MODE`/`QUEUE_DRIVER` 属于对应模块的配置键，设置即启用 Redis/Queue（`QUEUE_*` 任意键同理）；`CACHE_DRIVER=redis` 或 `QUEUE_DRIVER=redis` 会自动启用 Redis。
 
 ```dotenv
 # ===== 全局 APP =====
@@ -60,7 +60,7 @@ LOG_MODE=daily
 LOG_FILE=storage/logs/app.log
 LOG_RETENTION_DAYS=14
 
-# ===== 数据库（启用 Database 时读取；mysql/postgres 必须设置 DB_DATABASE） =====
+# ===== 数据库（配置 DB_* 即启用；mysql/postgres 必须设置 DB_DATABASE） =====
 DB_DRIVER=mysql
 DB_HOST=127.0.0.1
 DB_PORT=3306
@@ -74,7 +74,7 @@ DB_MAX_IDLE_CONNS=5
 DB_CONN_MAX_LIFETIME=30m
 DB_SLOW_THRESHOLD=200ms
 
-# ===== Redis（启用 Redis 时读取；sentinel/cluster 用 REDIS_ADDRS / REDIS_MASTER_NAME） =====
+# ===== Redis（出现 REDIS_* 或被 cache/queue 选为 redis 驱动时启用；sentinel/cluster 用 REDIS_ADDRS / REDIS_MASTER_NAME） =====
 REDIS_MODE=standalone
 REDIS_HOST=127.0.0.1
 REDIS_PORT=6379
@@ -132,7 +132,7 @@ FILESYSTEM_ACCESS_KEY_ID=
 FILESYSTEM_SECRET_ACCESS_KEY=
 FILESYSTEM_PATH_STYLE=false
 
-# ===== 多连接/多磁盘示例（默认注释；启用时取消注释并补齐每个命名实例） =====
+# ===== 多连接/多磁盘示例（默认注释；需要时取消注释并补齐每个命名实例） =====
 # DB_CONNECTIONS=main,read
 # DB_MAIN_DRIVER=mysql
 # DB_MAIN_DATABASE=app

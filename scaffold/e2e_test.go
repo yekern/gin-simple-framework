@@ -41,8 +41,8 @@ func TestGeneratedProject(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Generate: %v", err)
 		}
-		if len(res.Files) != 22 {
-			t.Fatalf("generated files = %v, want 22 files", res.Files)
+		if len(res.Files) != 23 {
+			t.Fatalf("generated files = %v, want 23 files", res.Files)
 		}
 
 		runGo(t, dir, "mod", "edit",
@@ -89,7 +89,7 @@ func TestGeneratedProject(t *testing.T) {
 			t.Fatalf("db:migrate:status code=%d stdout=%q stderr=%q", code, stdout, stderr)
 		}
 		for _, want := range []string{
-			"20261222_create_users", "20261222_create_refresh_tokens", "20261222_create_queue_jobs", "applied",
+			"20261222_create_users", "20261222_create_refresh_tokens", "20261222_create_queue_jobs", "20261223_create_cache_entries", "applied",
 		} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("db:migrate:status missing %q:\n%s", want, stdout)

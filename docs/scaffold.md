@@ -17,8 +17,9 @@
 - `examples/app` 是单二进制应用骨架（`cmd/app` + `internal/application` 装配 + 目录约定），新项目手工复制后要逐处改 import 路径、`APP_NAME`、`go.mod`、`go.sum`、`.gitignore`，容易漏改或带错版本。
 - `go get` 无法初始化一个还不存在的项目：只写当前模块的 `go.mod`/`go.sum`，不创建目录和文件。
 - 完整复制 `examples/app` 不能开箱运行：它启用 Database/Cache/Queue/Filesystem 包（Redis 可选）并手动接入 JWT 示例，缺 `.env`（或 `JWT_SECRET` 等最小配置）时 `go run ./cmd/app --help` 初始化失败；T71–T72 后默认栈已是 SQLite + memory cache + database queue + local filesystem，不需要 Redis，`.env.example` 即最小配置。
-- 新需求（已实现，T68–T70）：默认 `gsf new` 改为完整版（复制 `examples/app` 的 20 个非测试文件，直接获得迁移/填充/队列/认证等完整能力），只有显式 `--mini` 才生成最小可运行骨架；T65–T67（cobra CLI）与 T71–T72（SQLite 默认栈）先行落地，T68 双模板、T69 `new --mini`、T70 文档收尾均已完成。
+- 新需求（已实现，T68–T70）：默认 `gsf new` 改为完整版（复制 `examples/app` 的非测试文件，直接获得迁移/填充/队列/认证等完整能力），只有显式 `--mini` 才生成最小可运行骨架；T65–T67（cobra CLI）与 T71–T72（SQLite 默认栈）先行落地，T68 双模板、T69 `new --mini`、T70 文档收尾均已完成。
 - 配套认证改版（T71–T72 已完成，见 [auth.md](auth.md)）：`auth` 内置数据库 RefreshStore（表 `refresh_tokens`），`examples/app` 默认栈已切换为 SQLite + memory cache + database queue + local filesystem（Redis 可选、不默认启用）；完整版模板同步该默认栈，默认验收不需要 Redis/miniredis。
+- 缓存数据库驱动（已完成，见 [cache.md](cache.md)）：`cache` 新增内置 `database` 驱动与 `cache_entries` 迁移辅助；`examples/app` 与完整版模板增加 `20261223_create_cache_entries.go` 默认迁移（完整版模板为 21 个非测试文件 / 22 个内嵌文件 / 生成 23 个文件），默认 `CACHE_DRIVER=memory` 不变。
 
 ## 2. 方案对比（已确认）
 
@@ -87,7 +88,8 @@ _template/app/                      # 默认：完整版（来自 examples/app �
 ├── migrations/
 │   ├── 20261222_create_users.go
 │   ├── 20261222_create_refresh_tokens.go
-│   └── 20261222_create_queue_jobs.go
+│   ├── 20261222_create_queue_jobs.go
+│   └── 20261223_create_cache_entries.go
 └── seeders/{seeders,user_seeder}.go
 _template/mini/                     # --mini：当前 6 个内嵌文件最小骨架（生成 7 文件）
 ├── .env.example
@@ -97,7 +99,7 @@ _template/mini/                     # --mini：当前 6 个内嵌文件最小骨
 └── internal/routes/routes.go
 ```
 
-- 完整版模板 = `examples/app` 的 20 个非测试文件（不含 `*_test.go`）+ `.gitignore`（共 21 个内嵌文件）；生成结果 22 个文件（含 `go.mod`）；`--mini` 为当前 6 个内嵌文件（最小骨架）+ 生成的 `go.mod` = 7 个文件。
+- 完整版模板 = `examples/app` 的 21 个非测试文件（不含 `*_test.go`）+ `.gitignore`（共 22 个内嵌文件）；生成结果 23 个文件（含 `go.mod`）；`--mini` 为当前 6 个内嵌文件（最小骨架）+ 生成的 `go.mod` = 7 个文件。
 - 完整版默认启用 Database/Cache/Queue/Filesystem（Redis 可选、不默认启用），认证使用数据库 `refresh_tokens`（`auth.NewDatabaseRefreshStore`）；`.env.example` 随模板生成但**不会自动创建 `.env`**，运行前需 `cp .env.example .env`（默认 SQLite + `QUEUE_DRIVER=database` + memory cache + local filesystem；不需要 Redis；示例路由需要 `JWT_SECRET`）；`go build` 不依赖外部服务，默认验收使用临时 SQLite + `JWT_SECRET` 完成迁移/填充/登录与 `refresh_tokens` 验证。
 - mini 模板保持 `Packages` 为空：不读 `DB_*`/`REDIS_*`/`JWT_*`、不连接外部服务；无 `.env`/Redis 时 `--help` 成功、`serve` 响应 `/ping`。
 - 两套模板的本地 import 均保留前缀 `github.com/yekern/gin-simple-framework/examples/app`，由生成器替换为模块路径；`.env.example` 的 `APP_NAME=my-app` 改为目录 basename（`AppName` 选项仍可显式覆盖）。
@@ -172,10 +174,10 @@ scaffold/
 |---|---|
 | 命令/二进制名 | `gsf` |
 | 安装方式 | `go install github.com/yekern/gin-simple-framework/cmd/gsf@latest` 或 `go run ...@latest`；不用 `go get` |
-| 默认模板 | 完整版 = `examples/app` 的 20 个非测试文件 + `.gitignore` + `go.mod`（22 个文件），含 user/auth、迁移（users/refresh_tokens/queue_jobs）、seeders、jobs、commands、lang；默认 SQLite + memory cache + database queue + local filesystem，无 Redis 默认依赖 |
+| 默认模板 | 完整版 = `examples/app` 的 21 个非测试文件 + `.gitignore` + `go.mod`（23 个文件），含 user/auth、迁移（users/refresh_tokens/queue_jobs/cache_entries）、seeders、jobs、commands、lang；默认 SQLite + memory cache + database queue + local filesystem，无 Redis 默认依赖 |
 | 模板模式 | 默认完整版；`--mini` 是唯一模式开关，生成 7 个文件（6 个内嵌文件 + `go.mod`）最小骨架（`Packages` 为空，无外部依赖可运行） |
-| 模板位置 | 脚手架包内 `scaffold/_template/app`（完整版，20 个非测试文件 + `.gitignore`）与 `scaffold/_template/mini`（最小版，6 个内嵌文件），`//go:embed all:_template/app all:_template/mini` 内嵌 |
-| `examples/app` | 保留完整示例并作为完整版模板同步源；`examples/app` 的 20 个非测试文件与 `_template/app` 字节级一致 |
+| 模板位置 | 脚手架包内 `scaffold/_template/app`（完整版，21 个非测试文件 + `.gitignore`）与 `scaffold/_template/mini`（最小版，6 个内嵌文件），`//go:embed all:_template/app all:_template/mini` 内嵌 |
+| `examples/app` | 保留完整示例并作为完整版模板同步源；`examples/app` 的 21 个非测试文件与 `_template/app` 字节级一致 |
 | 完整版下一步 | `next: cd <dir> && cp .env.example .env && go run ./cmd/app`；不自动创建 `.env` |
 | `--mini` 下一步 | `next: cd <dir> && go run ./cmd/app` |
 | `--module` 缺省 | 目标目录 basename |
@@ -189,12 +191,12 @@ scaffold/
 
 | 场景 | 预期 | 验证 |
 |---|---|---|
-| 生成成功 | 默认（`Mini=false`）生成完整版 22 个文件（`examples/app` 20 个非测试文件 + `.gitignore` + `go.mod`）；`Mini=true` 生成 7 个最小文件；Go 文件无旧模块前缀；`APP_NAME=<目录名>`；`go.mod` 含 module、go 1.27.3 与（传入版本时）framework require | `go test -count=1 -v ./scaffold -run '^(TestGenerate|TestTemplate)$'` |
-| 模板同步 | `_template/app` 的 20 个共享文件与 `examples/app` 非测试文件字节一致；`.gitignore` 存在且忽略 `.env`/`storage/`；`_template/mini` 保持 6 个内嵌文件最小结构 | `go test -count=1 -v ./scaffold -run '^TestTemplate$'` |
-| 完整版生成与运行 | 生成默认完整版 → 本地 `replace` → `go mod tidy`、`go build ./cmd/app` 成功；按 `.env.example` 最小配置（临时 SQLite、`QUEUE_DRIVER=database`、`CACHE_DRIVER=memory`、local filesystem、`JWT_SECRET`，无 Redis）后 `./app --help` 列出 `db:migrate`/`db:migrate:rollback`/`db:migrate:status`/`db:seed`/`queue:work`/`user:count`，`./app db:migrate` 输出 `migrate: ok`，`./app db:migrate:status` 显示 `20261222_create_users`/`20261222_create_refresh_tokens`/`20261222_create_queue_jobs` applied，`./app db:seed` 输出 `seed: ok (1)`；`POST /api/v1/auth/login`（`demo@example.com`/`secret123`）返回 access+refresh 且 `refresh_tokens` 表有该 guard 的哈希记录、带 access 的 `GET /api/v1/me` 返回 Demo | `go test -count=1 -v ./scaffold -run '^TestGeneratedProject$'` |
+| 生成成功 | 默认（`Mini=false`）生成完整版 23 个文件（`examples/app` 21 个非测试文件 + `.gitignore` + `go.mod`）；`Mini=true` 生成 7 个最小文件；Go 文件无旧模块前缀；`APP_NAME=<目录名>`；`go.mod` 含 module、go 1.27.3 与（传入版本时）framework require | `go test -count=1 -v ./scaffold -run '^(TestGenerate|TestTemplate)$'` |
+| 模板同步 | `_template/app` 的 21 个共享文件与 `examples/app` 非测试文件字节一致；`.gitignore` 存在且忽略 `.env`/`storage/`；`_template/mini` 保持 6 个内嵌文件最小结构 | `go test -count=1 -v ./scaffold -run '^TestTemplate$'` |
+| 完整版生成与运行 | 生成默认完整版 → 本地 `replace` → `go mod tidy`、`go build ./cmd/app` 成功；按 `.env.example` 最小配置（临时 SQLite、`QUEUE_DRIVER=database`、`CACHE_DRIVER=memory`、local filesystem、`JWT_SECRET`，无 Redis）后 `./app --help` 列出 `db:migrate`/`db:migrate:rollback`/`db:migrate:status`/`db:seed`/`queue:work`/`user:count`，`./app db:migrate` 输出 `migrate: ok`，`./app db:migrate:status` 显示 `20261222_create_users`/`20261222_create_refresh_tokens`/`20261222_create_queue_jobs`/`20261223_create_cache_entries` applied，`./app db:seed` 输出 `seed: ok (1)`；`POST /api/v1/auth/login`（`demo@example.com`/`secret123`）返回 access+refresh 且 `refresh_tokens` 表有该 guard 的哈希记录、带 access 的 `GET /api/v1/me` 返回 Demo | `go test -count=1 -v ./scaffold -run '^TestGeneratedProject$'` |
 | `--mini` 生成与运行 | `Generate{Options{Mini:true}}` 生成 7 个文件；无 `.env`/DB/Redis 时 `./app --help` 成功（仅核心命令）、`./app serve` 响应 `GET /ping` 并 SIGTERM 优雅退出 | `go test -count=1 -v ./scaffold -run '^TestGeneratedProject$'`（mini 子测试） |
 | 目录安全与默认值 | 缺 dir/非空目录/文件目标报错且不写入；空目录可用；`--module` 缺省=目录名；tidy 失败保留文件 | `go test -count=1 -v ./scaffold -run '^TestGenerateErrors$'` |
-| CLI 行为 | `gsf --help`/`gsf new --help` 正常（cobra 格式，含 `--mini`）；缺参/多参退出码 2；默认输出 `created <dir> (22 files)` 与完整版 next（含 `cp .env.example .env`）；`--mini` 输出 `created <dir> (7 files)` 与最小版 next；`--module`/`--no-tidy`/`--mini` flag 在位置参数前后均可；`--no-tidy` 生效；`--version` 输出 `gsf <version>`；错误 stderr 以 `error: ` 开头；`gsf list` 按未知命令退出 2（CLI 改版后）；`gsf make` 测试不变 | `go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand|TestNewErrors|TestVersion)$'`；`go test -count=1 -v ./cmd/gsf` |
+| CLI 行为 | `gsf --help`/`gsf new --help` 正常（cobra 格式，含 `--mini`）；缺参/多参退出码 2；默认输出 `created <dir> (23 files)` 与完整版 next（含 `cp .env.example .env`）；`--mini` 输出 `created <dir> (7 files)` 与最小版 next；`--module`/`--no-tidy`/`--mini` flag 在位置参数前后均可；`--no-tidy` 生效；`--version` 输出 `gsf <version>`；错误 stderr 以 `error: ` 开头；`gsf list` 按未知命令退出 2（CLI 改版后）；`gsf make` 测试不变 | `go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand|TestNewErrors|TestVersion)$'`；`go test -count=1 -v ./cmd/gsf` |
 | 并发生成 | 并发调用不同目录互不干扰，`-race` 通过 | `go test -race -count=1 ./scaffold -run '^TestGenerate$'` |
 | make 生成项目 | `TestMakeGeneratedProject` 显式使用 `Mini: true` 生成最小项目后再执行 22 条 `make` 生成并 `go build ./...` 通过；不因完整版已有 user 文件而冲突 | `go test -count=1 -v ./scaffold -run '^TestMakeGeneratedProject$'` |
 | 构建与文档 | `go build ./cmd/gsf` 通过；`docs/app.md` 边界更新、`docs/README.md`、`CHANGELOG.md`（1.8.0）、本文档状态 `已实现` 且无未确认状态残留 | T68–T70 验收命令（见 `tasks.md`），含 scaffold/cmd/gsf 测试、示例与 CLI 构建、`go vet`、`gofmt` 与文档链接检查 |
@@ -207,8 +209,8 @@ scaffold/
 
 | ID | 默认决策 |
 |---|---|
-| Q-11 | 完整版模板 = `examples/app` 的 20 个非测试文件 + `.gitignore`；最小版移到 `_template/mini`；完整版模板由测试与 `examples/app` 字节同步 |
+| Q-11 | 完整版模板 = `examples/app` 的 21 个非测试文件 + `.gitignore`；最小版移到 `_template/mini`；完整版模板由测试与 `examples/app` 字节同步 |
 | Q-12 | 完整版不自动创建 `.env`；`next` 提示包含 `cp .env.example .env`；完整版默认 SQLite + memory cache + database queue + local filesystem + 数据库 `refresh_tokens`，不默认启用 Redis；`--mini` 无外部依赖 |
-| Q-13 | 完整版 E2E 仅用临时 SQLite + `JWT_SECRET`（无 Redis/miniredis）覆盖 `--help`（含 `db:*`/`queue:work`/`user:count`）、`db:migrate`/`db:migrate:status`/`db:seed`（迁移含 users/refresh_tokens/queue_jobs）与登录/`refresh_tokens` 验证；mini E2E 覆盖无依赖 `--help`/`serve /ping`/SIGTERM |
+| Q-13 | 完整版 E2E 仅用临时 SQLite + `JWT_SECRET`（无 Redis/miniredis）覆盖 `--help`（含 `db:*`/`queue:work`/`user:count`）、`db:migrate`/`db:migrate:status`/`db:seed`（迁移含 users/refresh_tokens/queue_jobs/cache_entries）与登录/`refresh_tokens` 验证；mini E2E 覆盖无依赖 `--help`/`serve /ping`/SIGTERM |
 | Q-14 | 现有 `TestMakeGeneratedProject` 改为 `Mini: true`（最小布局）后再执行 make 链；`gsf make` 生成器行为不变 |
 | Q-15 | `auth` 增加数据库 RefreshStore（`refresh_tokens`，已确认）与迁移 helper；`examples/app` 改为此默认栈（已确认，T72），完整版模板跟随同步 |

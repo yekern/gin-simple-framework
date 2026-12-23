@@ -2,6 +2,30 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.9.0 - 2026-12-23
+
+### 新增
+
+- **`cache` 内置 `database` 驱动**：`CACHE_DRIVER=database`，新配置键 `CACHE_DB_CONNECTION`（默认 `default`）与 `CACHE_DB_TABLE`（默认 `cache_entries`）；复用 `database.Manager` 命名连接，只当 SQL 执行器用，支持 MySQL / PostgreSQL / SQLite；不支持方言/非法表名/未知连接/缺少 Database manager 在 `Open` 返回错误。
+- `DatabaseStore`（`cache.NewDatabase(db, table)`）与迁移辅助 `cache.CreateTable`/`cache.DropTable`：表 `cache_entries`（`key_hash` 主键、`cache_key` 原始 key、`payload` ≤65535 字节、`expires_at` Unix 毫秒、`token` 行版本），表/列带注释；`Put` 方言 upsert；`Get` 惰性清理过期行；`Pull`/`Increment` 用 token 乐观并发（版本冲突重试，不返回虚假 miss）；`ClearPrefix` 用 `LIKE ... ESCAPE '!'` 取候选 + Go 大小写敏感过滤 + 按 `key_hash` 分批删除；新增 `cache.ErrValueTooLarge`。
+- `examples/app` 与完整版 `gsf new` 模板新增默认迁移 `20261223_create_cache_entries.go`，完整版模板 21 个非测试文件 / 22 个内嵌文件 / 生成 23 个文件；`examples/cache` 示例与 `.env.example` 增加 database 驱动用法。
+
+### 变更
+
+- **破坏性 API**：`cache.Open(cfg, env, redisMgr, logger)` 改为 `cache.Open(cfg, cache.Dependencies{Env, Redis, DB, Logger})`；`DriverContext` 改为嵌入 `Dependencies` + `Config`；同步更新 `examples/cache`、`examples/app`、`examples/redis`、`scaffold/_template/{app,mini}` 与测试/文档调用点。
+- 更新 `docs/cache.md`（database 驱动定稿）、`docs/configuration.md`、`docs/redis.md`、`docs/app.md`、`docs/scaffold.md`、`docs/tasks.md`（T73–T75）。
+
+### 升级须知
+
+- 调用 `cache.Open` 的代码需改为传入 `cache.Dependencies`；只使用 `memory`/`redis`/`file` 驱动时 `DB` 可为 nil。
+- 使用 `CACHE_DRIVER=database` 前需确保 `application.Database()` 排在 `application.Cache()` 之前，并先迁移缓存表（应用默认迁移已包含 `cache_entries`，或在自己的迁移中调用 `cache.CreateTable(ctx, schema, "")`）；表名必须与 `CACHE_DB_TABLE` 一致。
+- 默认 `CACHE_DRIVER` 仍为 `memory`；新增 `cache_entries` 默认迁移不影响默认行为。DatabaseStore 的 payload 上限为 65535 字节（MySQL `BLOB` 限制），超限返回 `ErrValueTooLarge`。
+
+### 验证
+
+- `go test -count=1 -v ./cache -run '^(TestConfig|TestDriverRegistry|TestDatabase)$'`；`go test -race -count=1 ./cache -run '^TestDatabase$'`；`go test -count=1 ./cache`。
+- `go test -count=1 -v ./scaffold -run '^(TestGenerate|TestTemplate|TestGeneratedProject)$'`；`go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand|TestNewErrors)$'`；`go test -count=1 ./examples/app -run '^(TestDBCommands|TestHTTPFlow)$'`；`go build ./examples/cache ./examples/app/... ./examples/redis`；`go vet ./cache ./examples/cache ./examples/app/... ./examples/redis`；`gofmt` 与文档链接检查通过。
+
 ## 1.8.0 - 2026-12-23
 
 ### 新增

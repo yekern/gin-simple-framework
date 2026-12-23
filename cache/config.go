@@ -10,15 +10,19 @@ import (
 
 // Config describes cache driver selection and defaults.
 type Config struct {
-	Driver          string // memory | redis | file or a registered driver name; default memory
+	Driver          string // memory | redis | file | database or a registered driver name; default memory
 	Prefix          string // key prefix; defaults to APP_NAME, then "app"; explicit empty disables prefix
 	RedisConnection string // Redis named connection for driver=redis; default "default"
 	FilePath        string // directory for driver=file; default storage/cache
+	DBConnection    string // database named connection for driver=database; default "default"
+	DBTable         string // table for driver=database; default cache_entries
 }
 
 const (
-	unsetSentinel   = "\x00__cache_unset__\x00"
-	defaultFilePath = "storage/cache"
+	unsetSentinel       = "\x00__cache_unset__\x00"
+	defaultFilePath     = "storage/cache"
+	defaultDBConnection = "default"
+	defaultDBTable      = "cache_entries"
 )
 
 func lookupString(env *config.Env, key string) (string, bool) {
@@ -48,5 +52,7 @@ func ConfigFromEnv(env *config.Env) Config {
 		Prefix:          prefix,
 		RedisConnection: env.String("CACHE_REDIS_CONNECTION", "default"),
 		FilePath:        env.String("CACHE_FILE_PATH", defaultFilePath),
+		DBConnection:    env.String("CACHE_DB_CONNECTION", defaultDBConnection),
+		DBTable:         env.String("CACHE_DB_TABLE", defaultDBTable),
 	}
 }

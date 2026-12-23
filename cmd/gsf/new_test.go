@@ -34,7 +34,7 @@ func TestNewCommand(t *testing.T) {
 		if errOut != "" {
 			t.Fatalf("stderr = %q, want empty", errOut)
 		}
-		want := fmt.Sprintf("created %s (22 files)\nnext: cd %s && cp .env.example .env && go run ./cmd/app\n", dir, dir)
+		want := fmt.Sprintf("created %s (23 files)\nnext: cd %s && cp .env.example .env && go run ./cmd/app\n", dir, dir)
 		if out != want {
 			t.Fatalf("stdout = %q, want %q", out, want)
 		}
@@ -60,6 +60,7 @@ func TestNewCommand(t *testing.T) {
 			"lang/messages.go",
 			"migrations/20261222_create_refresh_tokens.go",
 			"migrations/20261222_create_queue_jobs.go",
+			"migrations/20261223_create_cache_entries.go",
 			"seeders/user_seeder.go",
 		} {
 			if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
@@ -77,7 +78,7 @@ func TestNewCommand(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 		}
-		if !strings.Contains(out, "created "+dir+" (22 files)\n") || !strings.Contains(out, "cp .env.example .env") {
+		if !strings.Contains(out, "created "+dir+" (23 files)\n") || !strings.Contains(out, "cp .env.example .env") {
 			t.Errorf("stdout = %q", out)
 		}
 		if got := readFile(t, filepath.Join(dir, "go.mod")); !strings.Contains(got, "module github.com/acme/demo\n") {
@@ -101,7 +102,7 @@ func TestNewCommand(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 		}
-		if !strings.Contains(out, "created "+dir+" (22 files)\n") || !strings.Contains(out, "cp .env.example .env") {
+		if !strings.Contains(out, "created "+dir+" (23 files)\n") || !strings.Contains(out, "cp .env.example .env") {
 			t.Errorf("stdout = %q", out)
 		}
 		if got := readFile(t, filepath.Join(dir, "go.mod")); !strings.Contains(got, "module github.com/acme/after\n") {

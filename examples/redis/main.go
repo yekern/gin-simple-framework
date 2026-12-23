@@ -113,6 +113,6 @@ func main() {
 	appLog.Info("counter", "n", n)
 
 	// 后续 cache / queue 初始化时把同一个 redisMgr 注入（在 .env 配置 REDIS_CONNECTIONS=cache,queue）：
-	// cacheStore, err := cache.Open(cache.ConfigFromEnv(env), env, redisMgr, logger)
+	// cacheStore, err := cache.Open(cache.ConfigFromEnv(env), cache.Dependencies{Env: env, Redis: redisMgr, Logger: logger})
 	// q, err := queue.Open(queue.ConfigFromEnv(env), queue.Dependencies{Env: env, Redis: redisMgr, Logger: logger}, jobs...)
 }

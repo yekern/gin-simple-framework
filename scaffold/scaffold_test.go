@@ -35,6 +35,7 @@ var expectedFiles = []string{
 	"migrations/20261222_create_queue_jobs.go",
 	"migrations/20261222_create_refresh_tokens.go",
 	"migrations/20261222_create_users.go",
+	"migrations/20261223_create_cache_entries.go",
 	"seeders/seeders.go",
 	"seeders/user_seeder.go",
 }
@@ -321,8 +322,8 @@ func TestTemplate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("walk example app: %v", err)
 		}
-		if len(shared) != 20 {
-			t.Fatalf("examples/app non-test files = %d, want 20", len(shared))
+		if len(shared) != 21 {
+			t.Fatalf("examples/app non-test files = %d, want 21", len(shared))
 		}
 
 		var got []string

@@ -91,6 +91,8 @@ CACHE_DRIVER=memory
 # CACHE_PREFIX=
 CACHE_REDIS_CONNECTION=default
 CACHE_FILE_PATH=storage/cache
+CACHE_DB_CONNECTION=default
+CACHE_DB_TABLE=cache_entries
 
 # ===== 队列 =====
 QUEUE_DRIVER=redis
@@ -261,10 +263,12 @@ FILESYSTEM_PATH_STYLE=false
 
 | 配置键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `CACHE_DRIVER` | string | `memory` | `memory` / `redis` / `file` 或通过 `cache.RegisterDriver` 注册的自定义驱动名 |
+| `CACHE_DRIVER` | string | `memory` | `memory` / `redis` / `file` / `database` 或通过 `cache.RegisterDriver` 注册的自定义驱动名 |
 | `CACHE_PREFIX` | string | 未设置时取 `APP_NAME`（为空再回退 `app`）；显式空串不加前缀 | 缓存 key 前缀；空前缀时 `ClearPrefix` 拒绝执行 |
 | `CACHE_REDIS_CONNECTION` | string | `default` | 仅 `driver=redis`：使用的 Redis 命名连接 |
 | `CACHE_FILE_PATH` | string | `storage/cache` | 仅 `driver=file`：缓存目录，不存在自动创建 |
+| `CACHE_DB_CONNECTION` | string | `default` | 仅 `driver=database`：使用的 database 命名连接（需先迁移缓存表） |
+| `CACHE_DB_TABLE` | string | `cache_entries` | 仅 `driver=database`：缓存表名（只允许字母/数字/下划线且以字母或下划线开头） |
 
 ### 3.8 队列 `QUEUE_*`
 

@@ -1,7 +1,7 @@
 # app 设计（应用骨架与装配）
 
 > 状态：已实现｜日期：2026-12-23
-> 默认栈：SQLite + memory cache + database queue + local filesystem + 数据库 `refresh_tokens`（无 Redis 默认依赖）；需要 Redis 时显式把 `application.Redis()` 加入 `Packages` 并切换对应驱动
+> 默认栈：SQLite + memory cache + database queue + local filesystem + 数据库 `refresh_tokens`（无 Redis 默认依赖）；默认迁移同时包含 `cache_entries`（切换 `CACHE_DRIVER=database` 即可用，无需另写迁移）；需要 Redis 时显式把 `application.Redis()` 加入 `Packages` 并切换对应驱动
 > 用法示例：`examples/app/`
 > 关联文档：[config.md](config.md)、[logging.md](logging.md)、[web.md](web.md)、[routing.md](routing.md)、[database.md](database.md)、[redis.md](redis.md)、[cache.md](cache.md)、[queue.md](queue.md)、[schedule.md](schedule.md)、[auth.md](auth.md)、[filesystem.md](filesystem.md)、[console.md](console.md)、[validation.md](validation.md)、[i18n.md](i18n.md)
 
@@ -183,7 +183,7 @@ func (a *App) OnClose(fn func() error) // App.Close 与 New 失败路径按登�
 // 内置模块构造函数，在 main 里按顺序放进 Options.Packages：
 func Database() Package   // 读取 DB_*，Open 并赋值 a.DB；OnClose(mgr.Close)；提供 db:migrate/db:migrate:rollback/db:migrate:status/db:seed
 func Redis() Package      // 读取 REDIS_*，Open 并赋值 a.Redis；OnClose(mgr.Close)
-func Cache() Package      // 读取 CACHE_*，cache.Open(cfg, env, a.Redis, logger) 并赋值 a.Cache
+func Cache() Package      // 读取 CACHE_*，cache.Open(cfg, cache.Dependencies{Env: env, Redis: a.Redis, DB: a.DB, Logger: logger}) 并赋值 a.Cache
 func Queue() Package      // 读取 QUEUE_*，queue.Open 并赋值 a.Queue；提供 queue:work
 func Filesystem() Package // 读取 FILESYSTEM_*，Open 并赋值 a.Filesystem；OnClose(fs.Close)
 
@@ -293,7 +293,7 @@ HTTP_PORT=8080
 
 `./app` 即可启动；此时 `./app --help` 只列 `serve`、`route:list`、`schedule:run`、`schedule:work`，没有 `db:*`/`queue:work` 命令，`App.DB`/`Redis`/`Cache`/`Queue`/`Filesystem` 均为 nil。日志默认仍写 `storage/logs` 并输出 console（没有外部依赖）。
 
-启用某个外部模块时才需要它的配置：例如只列 `Cache()` 且 `CACHE_DRIVER=memory` 时不需要 Redis；`Cache()` 用 redis 驱动时把 `Redis()` 排在它前面；`Queue()` 用 database/redis 驱动时把 `Database()`/`Redis()` 排在前面。依赖不足或顺序不对时模块 `Init` 返回错误，启动失败并关闭已打开资源。**认证（JWT）不在 Packages 里**：没有用户概念的系统不用引入，需要时在业务路由/服务里手动构造 guard。
+启用某个外部模块时才需要它的配置：例如只列 `Cache()` 且 `CACHE_DRIVER=memory` 时不需要 Redis/数据库；`Cache()` 用 redis 驱动时把 `Redis()` 排在它前面，用 database 驱动时把 `Database()` 排在它前面；`Queue()` 用 database/redis 驱动时把 `Database()`/`Redis()` 排在前面。依赖不足或顺序不对时模块 `Init` 返回错误，启动失败并关闭已打开资源。**认证（JWT）不在 Packages 里**：没有用户概念的系统不用引入，需要时在业务路由/服务里手动构造 guard。
 
 ### 路由如何接入
 
@@ -417,7 +417,10 @@ examples/app/
 │   ├── send_welcome_email.go
 │   └── jobs.go
 ├── migrations/
-│   └── 20261222_create_users.go
+│   ├── 20261222_create_users.go
+│   ├── 20261222_create_refresh_tokens.go
+│   ├── 20261222_create_queue_jobs.go
+│   └── 20261223_create_cache_entries.go
 ├── factories/
 │   └── user_factory.go
 ├── seeders/

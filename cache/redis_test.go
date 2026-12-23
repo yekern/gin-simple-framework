@@ -128,7 +128,7 @@ func TestRedis(t *testing.T) {
 			"CACHE_PREFIX":           "app",
 		})
 		cfg := ConfigFromEnv(env)
-		c, err := Open(cfg, env, mgr, slog.New(slog.DiscardHandler))
+		c, err := Open(cfg, Dependencies{Env: env, Redis: mgr, Logger: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatalf("Open = %v", err)
 		}
@@ -142,14 +142,14 @@ func TestRedis(t *testing.T) {
 			t.Fatal("key written to default connection instead of selected cache connection")
 		}
 
-		if _, err := Open(cfg, env, nil, slog.New(slog.DiscardHandler)); err == nil {
+		if _, err := Open(cfg, Dependencies{Env: env, Logger: slog.New(slog.DiscardHandler)}); err == nil {
 			t.Fatal("Open with nil redis manager succeeded")
 		} else {
 			assertErrorContains(t, err, "redis manager")
 		}
 
 		cfg.RedisConnection = "missing"
-		if _, err := Open(cfg, env, mgr, slog.New(slog.DiscardHandler)); err == nil {
+		if _, err := Open(cfg, Dependencies{Env: env, Redis: mgr, Logger: slog.New(slog.DiscardHandler)}); err == nil {
 			t.Fatal("Open with unknown connection succeeded")
 		} else {
 			assertErrorContains(t, err, "missing", "unknown connection")

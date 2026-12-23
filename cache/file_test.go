@@ -408,7 +408,7 @@ func TestFile(t *testing.T) {
 			"CACHE_FILE_PATH": dir,
 		})
 		cfg := ConfigFromEnv(env)
-		c, err := Open(cfg, env, nil, slog.New(slog.DiscardHandler))
+		c, err := Open(cfg, Dependencies{Env: env, Logger: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatalf("Open file driver = %v", err)
 		}
@@ -427,7 +427,7 @@ func TestFile(t *testing.T) {
 			t.Fatalf("seed regular file: %v", err)
 		}
 		cfg.FilePath = badPath
-		if _, err := Open(cfg, env, nil, slog.New(slog.DiscardHandler)); err == nil {
+		if _, err := Open(cfg, Dependencies{Env: env, Logger: slog.New(slog.DiscardHandler)}); err == nil {
 			t.Fatal("Open file driver with regular-file path succeeded")
 		}
 	})

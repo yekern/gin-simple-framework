@@ -63,7 +63,7 @@ n, err := rdb.Raw().Incr(ctx, "global-counter").Result()
 cacheRdb, err := redisMgr.Client("cache")
 queueRdb, err := redisMgr.Client("queue")
 
-cacheStore, err := cache.Open(cacheCfg, env, redisMgr, logger) // cacheCfg 指定 CACHE_DRIVER / CACHE_REDIS_CONNECTION
+cacheStore, err := cache.Open(cacheCfg, cache.Dependencies{Env: env, Redis: redisMgr, Logger: logger}) // cacheCfg 指定 CACHE_DRIVER / CACHE_REDIS_CONNECTION
 queued, err := queue.Open(queueCfg, queue.Dependencies{Env: env, Redis: redisMgr, Logger: logger}, jobs...) // queueCfg 指定 QUEUE_DRIVER / QUEUE_REDIS_CONNECTION
 ```
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yekern/gin-simple-framework/config"
+	"github.com/yekern/gin-simple-framework/database"
 	"github.com/yekern/gin-simple-framework/redis"
 	"golang.org/x/sync/singleflight"
 )
@@ -21,6 +22,8 @@ var (
 	ErrEmptyPrefix = errors.New("cache: prefix is empty")
 	// ErrInvalidCounter is returned when an existing counter value is not an int64.
 	ErrInvalidCounter = errors.New("cache: counter value is not an integer")
+	// ErrValueTooLarge is returned by DatabaseStore when a value exceeds the payload limit.
+	ErrValueTooLarge = errors.New("cache: value too large")
 )
 
 // Store is the driver contract. Keys passed to Store already include the
@@ -34,12 +37,18 @@ type Store interface {
 	ClearPrefix(ctx context.Context, prefix string) error
 }
 
+// Dependencies are the optional managers injected into cache driver factories.
+type Dependencies struct {
+	Env    *config.Env
+	Redis  *redis.Manager
+	DB     *database.Manager
+	Logger *slog.Logger
+}
+
 // DriverContext is passed to a DriverFactory when Open creates a Store.
 type DriverContext struct {
-	Env    *config.Env
+	Dependencies
 	Config Config
-	Redis  *redis.Manager
-	Logger *slog.Logger
 }
 
 // DriverFactory builds a Store for the selected driver.
@@ -48,7 +57,7 @@ type DriverFactory func(ctx DriverContext) (Store, error)
 var (
 	driversMu         sync.RWMutex
 	drivers           = make(map[string]DriverFactory)
-	builtinDriverName = map[string]struct{}{"memory": {}, "redis": {}, "file": {}}
+	builtinDriverName = map[string]struct{}{"memory": {}, "redis": {}, "file": {}, "database": {}}
 	driverNamePattern = regexp.MustCompile(`^[a-z0-9_]+$`)
 )
 
@@ -124,17 +133,15 @@ func New(store Store, prefix string, logger *slog.Logger) *Cache {
 
 // Open resolves cfg.Driver through the driver registry, calls its factory once,
 // and wraps the resulting Store in a Cache.
-func Open(cfg Config, env *config.Env, redisMgr *redis.Manager, logger *slog.Logger) (*Cache, error) {
+func Open(cfg Config, deps Dependencies) (*Cache, error) {
 	name := normalizeDriverName(cfg.Driver)
 	factory, ok := lookupDriver(name)
 	if !ok {
 		return nil, fmt.Errorf("cache: driver %q is not registered", name)
 	}
 	store, err := factory(DriverContext{
-		Env:    env,
-		Config: cfg,
-		Redis:  redisMgr,
-		Logger: logger,
+		Dependencies: deps,
+		Config:       cfg,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("cache: driver %q: %w", name, err)
@@ -142,7 +149,7 @@ func Open(cfg Config, env *config.Env, redisMgr *redis.Manager, logger *slog.Log
 	if store == nil {
 		return nil, fmt.Errorf("cache: driver %q returned nil store", name)
 	}
-	return New(store, cfg.Prefix, logger), nil
+	return New(store, cfg.Prefix, deps.Logger), nil
 }
 
 // normalizePrefix trims whitespace, converts internal whitespace to "-", strips

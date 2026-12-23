@@ -8,6 +8,7 @@ import (
 
 	"github.com/yekern/gin-simple-framework/cache"
 	"github.com/yekern/gin-simple-framework/config"
+	"github.com/yekern/gin-simple-framework/database"
 	"github.com/yekern/gin-simple-framework/logging"
 	"github.com/yekern/gin-simple-framework/redis"
 )
@@ -22,10 +23,14 @@ func main() {
 	cacheCfg := cache.ConfigFromEnv(env)
 	logCfg := logging.ConfigFromEnv(env)
 
-	// 只有 driver=redis 才需要读 Redis 配置（memory / file 不需要）
+	// 只有对应驱动才需要读 Redis / 数据库配置（memory / file 不需要）
 	var redisCfg redis.Config
+	var dbCfg database.Config
 	if cacheCfg.Driver == "redis" {
 		redisCfg = redis.ConfigFromEnv(env)
+	}
+	if cacheCfg.Driver == "database" {
+		dbCfg = database.ConfigFromEnv(env)
 	}
 	if err := env.Err(); err != nil {
 		slog.Error("配置错误", "err", err)
@@ -43,7 +48,7 @@ func main() {
 	appLog := logger.With("component", "app")
 	ctx := context.Background()
 
-	// driver=redis 时创建 Redis 连接管理器；driver=memory / file 不需要
+	// driver=redis 时创建 Redis 连接管理器；driver=memory / file / database 不需要
 	var redisMgr *redis.Manager
 	if cacheCfg.Driver == "redis" {
 		redisMgr, err = redis.Open(ctx, redisCfg, logger)
@@ -54,8 +59,35 @@ func main() {
 		defer redisMgr.Close()
 	}
 
-	// Open 按 CACHE_DRIVER 查驱动注册表（内置 memory/redis/file 或自定义 RegisterDriver），并套上 CACHE_PREFIX
-	c, err := cache.Open(cacheCfg, env, redisMgr, logger)
+	// driver=database 时创建数据库连接管理器；实际项目应在迁移里调用 cache.CreateTable（这里为演示按需建表）
+	var dbMgr *database.Manager
+	if cacheCfg.Driver == "database" {
+		dbMgr, err = database.Open(ctx, dbCfg, logger)
+		if err != nil {
+			appLog.Error("数据库连接失败", "err", err)
+			return
+		}
+		defer dbMgr.Close()
+		db, err := dbMgr.DB(cacheCfg.DBConnection)
+		if err != nil {
+			appLog.Error("数据库连接选择失败", "err", err)
+			return
+		}
+		if !db.Migrator().HasTable(cacheCfg.DBTable) {
+			if err := cache.CreateTable(ctx, database.NewSchema(ctx, db), cacheCfg.DBTable); err != nil {
+				appLog.Error("缓存表迁移失败", "err", err)
+				return
+			}
+		}
+	}
+
+	// Open 按 CACHE_DRIVER 查驱动注册表（内置 memory/redis/file/database 或自定义 RegisterDriver），并套上 CACHE_PREFIX
+	c, err := cache.Open(cacheCfg, cache.Dependencies{
+		Env:    env,
+		Redis:  redisMgr,
+		DB:     dbMgr,
+		Logger: logger,
+	})
 	if err != nil {
 		appLog.Error("缓存初始化失败", "err", err)
 		return

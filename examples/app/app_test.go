@@ -377,8 +377,8 @@ func TestDBCommands(t *testing.T) {
 		if out := mustRunCommand(t, app, "db:migrate"); !strings.Contains(out, "migrate: ok") {
 			t.Fatalf("second db:migrate output = %q", out)
 		}
-		if n := countRows(t, app, "SELECT COUNT(*) FROM schema_migrations"); n != 3 {
-			t.Fatalf("schema_migrations rows = %d, want 3", n)
+		if n := countRows(t, app, "SELECT COUNT(*) FROM schema_migrations"); n != 4 {
+			t.Fatalf("schema_migrations rows = %d, want 4", n)
 		}
 		if !app.DB.Default().Migrator().HasTable("users") {
 			t.Fatal("users table was not created")
@@ -386,7 +386,7 @@ func TestDBCommands(t *testing.T) {
 		out := mustRunCommand(t, app, "db:migrate:status")
 		for _, want := range []string{
 			"ID", "STATUS", "BATCH", "APPLIED_AT", "applied",
-			"20261222_create_users", "20261222_create_refresh_tokens", "20261222_create_queue_jobs",
+			"20261222_create_users", "20261222_create_refresh_tokens", "20261222_create_queue_jobs", "20261223_create_cache_entries",
 		} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("db:migrate:status missing %q:\n%s", want, out)

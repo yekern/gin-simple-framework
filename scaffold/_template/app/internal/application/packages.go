@@ -74,8 +74,8 @@ func (m *redisPackage) Init(ctx context.Context, a *App) error {
 	return nil
 }
 
-// Cache 返回缓存模块（memory/redis/file 或其他已注册驱动）。
-// 使用 redis 驱动时需把 Redis 模块排在它前面。
+// Cache 返回缓存模块（memory/redis/file/database 或其他已注册驱动）。
+// 使用 redis 驱动时需把 Redis 模块排在它前面，使用 database 驱动时需把 Database 模块排在它前面。
 func Cache() Package { return &cachePackage{} }
 
 type cachePackage struct {
@@ -85,7 +85,12 @@ type cachePackage struct {
 func (m *cachePackage) Name() string              { return "cache" }
 func (m *cachePackage) Configure(env *config.Env) { m.cfg = cache.ConfigFromEnv(env) }
 func (m *cachePackage) Init(ctx context.Context, a *App) error {
-	store, err := cache.Open(m.cfg, a.Env, a.Redis, a.Logger)
+	store, err := cache.Open(m.cfg, cache.Dependencies{
+		Env:    a.Env,
+		Redis:  a.Redis,
+		DB:     a.DB,
+		Logger: a.Logger,
+	})
 	if err != nil {
 		return err
 	}

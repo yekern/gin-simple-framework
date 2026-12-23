@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/yekern/gin-simple-framework/config"
+	"github.com/yekern/gin-simple-framework/database"
 	"github.com/yekern/gin-simple-framework/redis"
 )
 
@@ -94,6 +95,8 @@ func TestConfig(t *testing.T) {
 			Prefix:          "app",
 			RedisConnection: "default",
 			FilePath:        "storage/cache",
+			DBConnection:    "default",
+			DBTable:         "cache_entries",
 		}
 		if cfg != want {
 			t.Fatalf("cfg = %+v, want %+v", cfg, want)
@@ -106,6 +109,8 @@ func TestConfig(t *testing.T) {
 			"CACHE_PREFIX":           "cache",
 			"CACHE_REDIS_CONNECTION": "cache_conn",
 			"CACHE_FILE_PATH":        "tmp/cache",
+			"CACHE_DB_CONNECTION":    "cache_db",
+			"CACHE_DB_TABLE":         "my_cache",
 		})
 		cfg := ConfigFromEnv(env)
 		if err := env.Err(); err != nil {
@@ -116,6 +121,8 @@ func TestConfig(t *testing.T) {
 			Prefix:          "cache",
 			RedisConnection: "cache_conn",
 			FilePath:        "tmp/cache",
+			DBConnection:    "cache_db",
+			DBTable:         "my_cache",
 		}
 		if cfg != want {
 			t.Fatalf("cfg = %+v, want %+v", cfg, want)
@@ -163,7 +170,7 @@ func TestConfig(t *testing.T) {
 	t.Run("open memory without redis manager", func(t *testing.T) {
 		env := cacheTestEnv(t, map[string]string{"CACHE_DRIVER": "memory"})
 		cfg := ConfigFromEnv(env)
-		c, err := Open(cfg, env, nil, slog.New(slog.DiscardHandler))
+		c, err := Open(cfg, Dependencies{Env: env, Logger: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatalf("Open = %v", err)
 		}
@@ -179,10 +186,10 @@ func TestConfig(t *testing.T) {
 	t.Run("unregistered or invalid driver errors", func(t *testing.T) {
 		env := cacheTestEnv(t, map[string]string{"CACHE_DRIVER": "mongo"})
 		cfg := ConfigFromEnv(env)
-		_, err := Open(cfg, env, nil, nil)
+		_, err := Open(cfg, Dependencies{Env: env})
 		assertErrorContains(t, err, "mongo", "not registered")
 
-		_, err = Open(Config{Driver: ""}, env, nil, nil)
+		_, err = Open(Config{Driver: ""}, Dependencies{Env: env})
 		assertErrorContains(t, err, "not registered")
 	})
 }
@@ -190,7 +197,7 @@ func TestConfig(t *testing.T) {
 func TestDriverRegistry(t *testing.T) {
 	t.Run("built-in memory and reserved names", func(t *testing.T) {
 		env := cacheTestEnv(t, map[string]string{"CACHE_DRIVER": "memory"})
-		c, err := Open(ConfigFromEnv(env), env, nil, slog.New(slog.DiscardHandler))
+		c, err := Open(ConfigFromEnv(env), Dependencies{Env: env, Logger: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatalf("Open memory = %v", err)
 		}
@@ -198,7 +205,7 @@ func TestDriverRegistry(t *testing.T) {
 			t.Fatal("Open memory returned nil cache")
 		}
 
-		for _, name := range []string{"memory", "MEMORY", "redis", "file"} {
+		for _, name := range []string{"memory", "MEMORY", "redis", "file", "database"} {
 			err := RegisterDriver(name, func(DriverContext) (Store, error) { return NewMemory(), nil })
 			if err == nil {
 				t.Fatalf("RegisterDriver(%q) succeeded, want reserved error", name)
@@ -228,11 +235,12 @@ func TestDriverRegistry(t *testing.T) {
 		cfg := ConfigFromEnv(env)
 		logger := slog.New(slog.DiscardHandler)
 		redisMgr := &redis.Manager{}
-		c, err := Open(cfg, env, redisMgr, logger)
+		dbMgr := &database.Manager{}
+		c, err := Open(cfg, Dependencies{Env: env, Redis: redisMgr, DB: dbMgr, Logger: logger})
 		if err != nil {
 			t.Fatalf("Open = %v", err)
 		}
-		if got.Env != env || got.Config != cfg || got.Redis != redisMgr || got.Logger != logger {
+		if got.Env != env || got.Config != cfg || got.Redis != redisMgr || got.DB != dbMgr || got.Logger != logger {
 			t.Fatalf("DriverContext = %+v", got)
 		}
 		if c.prefix != "cfgprefix:" {
@@ -258,7 +266,7 @@ func TestDriverRegistry(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("RegisterDriver fail = %v", err)
 		}
-		_, err := Open(Config{Driver: failName}, nil, nil, nil)
+		_, err := Open(Config{Driver: failName}, Dependencies{})
 		assertErrorContains(t, err, failName, "boom")
 
 		if err := RegisterDriver(nilName, func(DriverContext) (Store, error) {
@@ -266,7 +274,7 @@ func TestDriverRegistry(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("RegisterDriver nil = %v", err)
 		}
-		_, err = Open(Config{Driver: nilName}, nil, nil, nil)
+		_, err = Open(Config{Driver: nilName}, Dependencies{})
 		assertErrorContains(t, err, "nil store")
 	})
 

@@ -435,7 +435,7 @@ examples/app/
 - 不把框架模块绑死在 app 包：`internal/application` 属于应用骨架代码（每个项目可改）；框架包之间互不依赖，应用层负责组装；
 - 不做单二进制“全模式一次启动”：默认一个进程一个角色（`serve` / `queue:work` / `schedule:run`）；worker 和调度不随 HTTP 启动（需要本地同时跑可起多个进程或用进程管理器）；
 - 外部模块按 `Packages` 显式启用：未启用时不读对应配置、不连接、不注册相关内置命令；核心与未启用外部模块时 `./app --help`/`list` 无需外部服务；已启用模块的启动仍是急切连接（配置错误/连接失败在启动时暴露），因此启用 DB/Redis 时 `--help`/`list` 也要求它们可用（需要时可改为惰性）；
-- 热重载不在本骨架范围；新项目脚手架见 [scaffold.md](scaffold.md)，业务文件用 `gsf make <kind>` 生成（见 [make.md](make.md)）；两者都不改变本骨架与 `Options` 装配；
+- 热重载不在本骨架范围；新项目脚手架见 [scaffold.md](scaffold.md)（默认完整版模板 = 本示例的非测试文件 + `.gitignore`，`--mini` 为最小可运行骨架），业务文件用 `gsf make <kind>` 生成（见 [make.md](make.md)）；两者都不改变本骨架与 `Options` 装配；
 - 不内置 Dockerfile/docker-compose/systemd/K8s 清单、CI 配置、部署脚本；文档只给同一镜像不同 command 的部署方式；
 - 不在 HTTP 服务启动时自动迁移/填充/启动 worker/调度器；
 - 不在日志/错误里输出密码、DSN、token；`JWT_SECRET` 由部署方提供。

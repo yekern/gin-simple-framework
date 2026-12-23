@@ -1,8 +1,8 @@
 # scaffold 设计（新项目脚手架）
 
-> 状态：已确认｜日期：2026-12-23
+> 状态：已实现｜日期：2026-12-23
 > 已实现基线：T53–T55（最小模板 + console CLI）
-> 已确认改版：默认完整版 + `--mini`（Q-11～Q-15 已确认；2026-12-23 按 T65–T67 cobra CLI 与 T71–T72 SQLite 默认栈重新评估，T68–T70 待执行）
+> 已实现改版：默认完整版 + `--mini`（T68–T70，Q-11～Q-15 已确认；2026-12-23 按 T65–T67 cobra CLI 与 T71–T72 SQLite 默认栈重新评估后落地）
 > CLI 改版已实现：cobra CLI（T65–T67，见 [make.md](make.md) 的 Q-07～Q-10）
 > 实现：`cmd/gsf/`（CLI）与 `scaffold/`（生成器 + `_template/{app,mini}` 内嵌模板）；样板 `examples/scaffold/` 已在 T54 删除
 > 关联文档：[app.md](app.md)、[console.md](console.md)
@@ -17,7 +17,7 @@
 - `examples/app` 是单二进制应用骨架（`cmd/app` + `internal/application` 装配 + 目录约定），新项目手工复制后要逐处改 import 路径、`APP_NAME`、`go.mod`、`go.sum`、`.gitignore`，容易漏改或带错版本。
 - `go get` 无法初始化一个还不存在的项目：只写当前模块的 `go.mod`/`go.sum`，不创建目录和文件。
 - 完整复制 `examples/app` 不能开箱运行：它启用 Database/Cache/Queue/Filesystem 包（Redis 可选）并手动接入 JWT 示例，缺 `.env`（或 `JWT_SECRET` 等最小配置）时 `go run ./cmd/app --help` 初始化失败；T71–T72 后默认栈已是 SQLite + memory cache + database queue + local filesystem，不需要 Redis，`.env.example` 即最小配置。
-- 新需求（已按当前仓库重新评估）：默认 `gsf new` 改为完整版（复制 `examples/app` 的 20 个非测试文件，直接获得迁移/填充/队列/认证等完整能力），只有显式 `--mini` 才生成最小可运行骨架；T65–T67（cobra CLI）与 T71–T72（SQLite 默认栈）均已完成，T68–T70 的执行顺序为 T68 双模板 → T69 `new --mini` → T70 文档收尾。
+- 新需求（已实现，T68–T70）：默认 `gsf new` 改为完整版（复制 `examples/app` 的 20 个非测试文件，直接获得迁移/填充/队列/认证等完整能力），只有显式 `--mini` 才生成最小可运行骨架；T65–T67（cobra CLI）与 T71–T72（SQLite 默认栈）先行落地，T68 双模板、T69 `new --mini`、T70 文档收尾均已完成。
 - 配套认证改版（T71–T72 已完成，见 [auth.md](auth.md)）：`auth` 内置数据库 RefreshStore（表 `refresh_tokens`），`examples/app` 默认栈已切换为 SQLite + memory cache + database queue + local filesystem（Redis 可选、不默认启用）；完整版模板同步该默认栈，默认验收不需要 Redis/miniredis。
 
 ## 2. 方案对比（已确认）
@@ -34,7 +34,7 @@
 - 模板用 `//go:embed` 编进 CLI 二进制；生成项目不依赖本机框架源码目录，除 `go mod tidy` 拉依赖外无需网络。
 - 生成时统一改写模块路径与应用名；目标目录非空拒绝覆盖。
 - 生成项目写入的框架版本与 CLI 版本一致（从 build info 取）；本地 `(devel)`/`+dirty` 构建不写版本，交给 `go mod tidy` 解析。
-- `gsf` CLI 约定：用法错误退出码 2、普通错误退出码 1；CLI 入口已改版为 cobra（仅 `cmd/gsf`，T65–T66），命令与错误契约见 [make.md](make.md)；`--mini` 开关由 T68（生成器 `Options.Mini`）与 T69（CLI `--mini`、按模式 next 输出与测试）接入。
+- `gsf` CLI 约定：用法错误退出码 2、普通错误退出码 1；CLI 入口已改版为 cobra（仅 `cmd/gsf`，T65–T66），命令与错误契约见 [make.md](make.md)；`--mini` 开关由 T68（生成器 `Options.Mini`）与 T69（CLI `--mini`、按模式 next 输出与测试）实现。
 
 ## 3. 目标 / 非目标
 
@@ -135,11 +135,11 @@ func Generate(ctx context.Context, opts Options) (*Result, error)
 
 ### 6.3 CLI `cmd/gsf`（已实现）
 
-> 当前实现为 cobra 结构（T65–T66），命令细节见 [make.md](make.md) 的 CLI 设计；`--mini` 开关与按模式 next 输出由 T69 接入（T68 先完成生成器 `Options.Mini` 与双模板）。
+> 实现为 cobra 结构（T65–T66），命令细节见 [make.md](make.md) 的 CLI 设计；`--mini` 开关与按模式 next 输出已由 T68/T69 实现。
 
 - `cmd/gsf/main.go`：`signal.NotifyContext(SIGINT, SIGTERM)` → cobra root `ExecuteContextC(ctx)`；设置 `Version`（输出 `gsf <version>`）与 `SilenceUsage`/`SilenceErrors`，由入口统一输出错误并映射退出码（用法 2 / 运行 1）；
-- `cmd/gsf/new.go`：`new` 子命令，恰好 1 个位置参数；`--module`（string）、`--no-tidy`（bool）、`--mini`（bool，默认 false=完整版，T69 接入），pflag 允许 flag 写在位置参数前后；
-  - 调用 `scaffold.Generate`；成功输出 `created %s (%d files)`；`next` 按模式输出：完整版 `next: cd <dir> && cp .env.example .env && go run ./cmd/app`，`--mini` `next: cd <dir> && go run ./cmd/app`（T69 落地）；
+- `cmd/gsf/new.go`：`new` 子命令，恰好 1 个位置参数；`--module`（string）、`--no-tidy`（bool）、`--mini`（bool，默认 false=完整版），pflag 允许 flag 写在位置参数前后；
+  - 调用 `scaffold.Generate`；成功输出 `created %s (%d files)`；`next` 按模式输出：完整版 `next: cd <dir> && cp .env.example .env && go run ./cmd/app`，`--mini` `next: cd <dir> && go run ./cmd/app`；
   - 框架版本：`debug.ReadBuildInfo()` 的 `Main.Version`；为空、`(devel)` 或含 `+dirty` 时传空字符串；`--version` 用同一版本（`dev` 缺省）；
 - `cmd/gsf/make.go` / `cmd/gsf/make_migration.go`：`make` 父命令与 11 个生成器子命令，调用 `scaffold.Make`；`migration` 的 `--create`/`--table` 互斥；参数/flag 校验与错误分类见 [make.md](make.md) 的 CLI 设计；
 - `cmd/gsf/errors.go`：`usageError` 与运行错误分类；`cmd/gsf/project.go`：向上查找 `go.mod`。
@@ -197,11 +197,11 @@ scaffold/
 | CLI 行为 | `gsf --help`/`gsf new --help` 正常（cobra 格式，含 `--mini`）；缺参/多参退出码 2；默认输出 `created <dir> (22 files)` 与完整版 next（含 `cp .env.example .env`）；`--mini` 输出 `created <dir> (7 files)` 与最小版 next；`--module`/`--no-tidy`/`--mini` flag 在位置参数前后均可；`--no-tidy` 生效；`--version` 输出 `gsf <version>`；错误 stderr 以 `error: ` 开头；`gsf list` 按未知命令退出 2（CLI 改版后）；`gsf make` 测试不变 | `go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand|TestNewErrors|TestVersion)$'`；`go test -count=1 -v ./cmd/gsf` |
 | 并发生成 | 并发调用不同目录互不干扰，`-race` 通过 | `go test -race -count=1 ./scaffold -run '^TestGenerate$'` |
 | make 生成项目 | `TestMakeGeneratedProject` 显式使用 `Mini: true` 生成最小项目后再执行 22 条 `make` 生成并 `go build ./...` 通过；不因完整版已有 user 文件而冲突 | `go test -count=1 -v ./scaffold -run '^TestMakeGeneratedProject$'` |
-| 构建与文档 | `go build ./cmd/gsf` 通过；`docs/app.md` 边界更新、`docs/README.md`、`CHANGELOG.md`（1.8.0）、本文档状态 `已实现` 且无未确认状态残留 | T68–T70 验收命令（见 `tasks.md`） |
+| 构建与文档 | `go build ./cmd/gsf` 通过；`docs/app.md` 边界更新、`docs/README.md`、`CHANGELOG.md`（1.8.0）、本文档状态 `已实现` 且无未确认状态残留 | T68–T70 验收命令（见 `tasks.md`），含 scaffold/cmd/gsf 测试、示例与 CLI 构建、`go vet`、`gofmt` 与文档链接检查 |
 
 ## 9. 开发任务
 
-任务拆分与状态见 [`tasks.md`](tasks.md)：T53（`scaffold` 生成器与最小模板）、T54（`cmd/gsf` CLI 并删除样板）、T55（生成项目 E2E、文档与收尾）；模板模式改版（已按 T65–T67、T71–T72 重新评估）：T68（双模板与 `Mini`）、T69（`gsf new --mini` 与输出/测试更新）、T70（文档与 1.8.0 收尾）。
+任务拆分与状态见 [`tasks.md`](tasks.md)：T53（`scaffold` 生成器与最小模板）、T54（`cmd/gsf` CLI 并删除样板）、T55（生成项目 E2E、文档与收尾）；模板模式改版（T68–T70 已完成）：T68（双模板与 `Mini`）、T69（`gsf new --mini` 与输出/测试更新）、T70（文档与 1.8.0 收尾）。
 
 ### Q-11～Q-15（已确认，按默认值）
 

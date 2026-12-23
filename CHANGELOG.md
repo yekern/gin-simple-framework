@@ -2,6 +2,31 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.8.0 - 2026-12-23
+
+### 新增
+
+- **`gsf new` 默认生成完整版项目**：模板 `_template/app` = `examples/app` 的 20 个非测试文件 + `.gitignore`（加 `go.mod` 共 22 个文件），包含 user/auth（数据库 `refresh_tokens`）、迁移（users/refresh_tokens/queue_jobs）、seeders、jobs、commands、lang；默认 SQLite + memory cache + database queue + local filesystem，不需要 Redis；`.env.example` 随模板生成但不自动创建 `.env`。
+- **`gsf new --mini` 最小骨架**：新增 `scaffold.Options.Mini`（默认 false=完整版）与 `_template/mini`（6 个内嵌文件 + `go.mod` = 7 个生成文件，`Packages` 为空，无 `.env`/DB/Redis 依赖）；`TestMakeGeneratedProject` 显式使用 `Mini: true`。
+- `gsf new` 成功输出的 next 按模式区分：完整版 `next: cd <dir> && cp .env.example .env && go run ./cmd/app`；`--mini` `next: cd <dir> && go run ./cmd/app`。
+
+### 变更
+
+- 完整版模板与 `examples/app` 非测试文件由测试做字节级同步；模板模块前缀与 `.env.example` 的 `APP_NAME` 改写保持不变。
+- `scaffold` 包 `Generate` 默认使用完整版模板，`--mini` 由 `cmd/gsf new` 透传；`gsf make` 行为不变。
+- `docs/scaffold.md` 状态改为 `已实现`，Q-11～Q-15 保持已确认；`docs/README.md`、`docs/app.md`、`docs/tasks.md` 同步。
+
+### 升级须知
+
+- `gsf new <dir>` 默认输出由 7 文件最小骨架变为 22 文件完整版；需要原最小骨架请显式加 `--mini`。
+- 完整版运行前需按 `.env.example` 准备 `.env`（默认 SQLite + memory cache + database queue + local filesystem，无 Redis 默认依赖；示例路由手动接入 JWT guard 时需要 `JWT_SECRET`）；默认验收不需要 Redis/miniredis 或外部服务。
+- 完整版模板包含 `users`/`refresh_tokens`/`queue_jobs` 迁移与 seeder，`gsf make` 若在完整版项目里生成同名文件会因目标已存在而报错（`TestMakeGeneratedProject` 因此使用 `--mini` 布局）。
+
+### 验证
+
+- `go test -count=1 -v ./scaffold -run '^(TestGenerate|TestTemplate|TestGenerateErrors|TestGeneratedProject|TestMakeGeneratedProject)$'`；`go test -race -count=1 ./scaffold -run '^TestGenerate$'`；`go test -count=1 -v ./cmd/gsf`；`go test -count=1 -v ./cmd/gsf ./scaffold`。
+- `go build -o /dev/null ./examples/app/...`；`go build -o /dev/null ./examples/make/...`；`go build -o /dev/null ./cmd/gsf`；`go vet ./scaffold ./cmd/gsf`；`test -z "$(gofmt -l .)"`；`docs/scaffold.md` 无未确认状态残留；文档相对链接检查通过。
+
 ## 1.7.0 - 2026-12-23
 
 ### 破坏性变更

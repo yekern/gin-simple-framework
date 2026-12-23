@@ -47,13 +47,17 @@ func Generate(ctx context.Context, opts Options) (*Result, error) {
 		return nil, errors.New("目标目录不能为空")
 	}
 	dir := filepath.Clean(opts.Dir)
+	base := dir
+	if abs, err := filepath.Abs(dir); err == nil {
+		base = abs
+	}
 	module := opts.Module
 	if module == "" {
-		module = filepath.Base(dir)
+		module = filepath.Base(base)
 	}
 	appName := opts.AppName
 	if appName == "" {
-		appName = filepath.Base(dir)
+		appName = filepath.Base(base)
 	}
 
 	if err := ensureEmptyDir(dir); err != nil {

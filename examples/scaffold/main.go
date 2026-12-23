@@ -1,7 +1,7 @@
 // 示例：项目脚手架命令 gsf（需求草案 docs/scaffold.md 的样板代码）。
 //
 //	go install github.com/yekern/gin-simple-framework/cmd/gsf@latest
-//	gsf new myapp --module github.com/acme/myapp
+//	gsf new --module github.com/acme/myapp myapp
 package main
 
 import (
@@ -49,8 +49,16 @@ func (c *NewCommand) Run(ctx context.Context, cmd *console.Context) error {
 		return err
 	}
 	cmd.Linef("created %s (%d files)", res.Dir, len(res.Files))
-	cmd.Linef("next: cd %s && go run ./cmd/app --help", res.Dir)
+	cmd.Linef("next: cd %s && go run ./cmd/app", res.Dir)
 	return nil
+}
+
+// appVersion 取 build info 中的框架版本；本地源码/脏工作区构建回退 "dev"。
+func appVersion() string {
+	if v := frameworkVersion(); v != "" {
+		return v
+	}
+	return version
 }
 
 // frameworkVersion 取当前安装的框架模块版本；本地源码/脏工作区运行时返回空，交给 go mod tidy 解析。
@@ -70,7 +78,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	app := console.New("gsf", version, nil)
+	app := console.New("gsf", appVersion(), nil)
 	if err := app.Register(&NewCommand{}); err != nil {
 		fmt.Fprintln(os.Stderr, "register command:", err)
 		os.Exit(1)

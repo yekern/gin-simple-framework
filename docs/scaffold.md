@@ -1,7 +1,7 @@
 # scaffold 设计（新项目脚手架）
 
 > 状态：已确认｜日期：2026-12-23
-> 用法示例：`examples/scaffold/`（样板；T54 提升为 `cmd/gsf` + `scaffold` 包后删除）
+> 用法示例：`examples/scaffold/`（样板；生成器/模板已迁入 `scaffold/`，CLI 在 T54 提升为 `cmd/gsf` 后删除样板）
 > 关联文档：[app.md](app.md)、[console.md](console.md)
 > 确认方式：按默认决策确认（Q-01～Q-06 全部采用默认值）
 
@@ -82,7 +82,7 @@ _template/app/
 - 不含 `examples/app` 的 user/auth/JWT/migrations/seeders/jobs/factories/lang/commands 演示代码；
 - 模板内本地包 import 保留前缀 `github.com/yekern/gin-simple-framework/examples/app`，由生成器替换；
 - 新项目默认 `Packages` 为空：只读 `APP_*`/`LOG_*`/`HTTP_*`/`CORS_*`/`SCHEDULE_*`，不读 `DB_*`/`REDIS_*`/`JWT_*`、不连接外部服务；启用模块时在 `cmd/app/main.go` 的 `Packages` 加一行；
-- `examples/app` 保留完整示例，不搬动；两者共享 `internal/application`（结构约定）由 T55 的模板/示例一致性断言或后续任务保证。
+- `examples/app` 保留完整示例，不搬动；两者共享 `internal/application`，由 T55 断言模板 `internal/application/{app,packages}.go` 与 `examples/app/internal/application` 对应文件字节一致。
 
 ### 6.2 生成器包 `scaffold`
 
@@ -104,6 +104,7 @@ func Generate(ctx context.Context, opts Options) (*Result, error)
 ```
 
 - 目标目录检查：不存在 → `MkdirAll`；存在是文件 → error；存在且非空 → error；空目录 → 直接写入；
+- 默认模块路径与应用名取目标目录绝对路径的 basename（目标目录为 `.` 时取当前目录名）；
 - 按 `fs.WalkDir` 顺序复制模板：目录 `0755`、文件 `0644`；所有文件内容做模块前缀替换；`.env.example` 做 `APP_NAME=my-app` → `APP_NAME=<AppName>`；
 - `go.mod`：`module <Module>`、`go 1.27.3`；`FrameworkVersion != ""` 时追加 `require github.com/yekern/gin-simple-framework <FrameworkVersion>`；
 - `Tidy == true` 时运行 `go mod tidy`（`cmd.Dir = 目标目录`），失败返回含输出摘要的错误，已生成文件保留；
@@ -133,7 +134,7 @@ scaffold/
 └── _template/app/...
 ```
 
-样板 `examples/scaffold/` 在 T54 提升为上述正式包/命令后删除（模板目录迁至 `scaffold/_template`）。
+样板 `examples/scaffold/` 的生成器与模板已在 T53 迁入 `scaffold/scaffold.go` 与 `scaffold/_template/app`；样板 `main.go` 在 T54 提升为 `cmd/gsf` 后删除整个样板目录。
 
 ## 7. 默认值（已确认）
 
@@ -158,6 +159,7 @@ scaffold/
 | 目录安全与默认值 | 缺 dir/非空目录/文件目标报错且不写入；空目录可用；`--module` 缺省=目录名；tidy 失败保留文件 | `go test -count=1 -v ./scaffold -run '^TestGenerateErrors$'` |
 | CLI 行为 | `gsf --help`/`gsf new --help` 正常；缺参/多参退出码 2；成功输出 created 与 next；`--no-tidy` 生效；`--version` 输出 `gsf <version>` | `go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand|TestNewErrors|TestVersion)$'` |
 | 生成项目可编译运行 | 生成项目加本地 `replace` 后 `go mod tidy`、`go build ./cmd/app` 成功；`./app --help` 成功（无 `.env`/Redis 依赖）；`./app serve` 响应 `GET /ping` 并优雅退出 | `go test -count=1 -v ./scaffold -run '^TestGeneratedProject$'` |
+| 并发生成 | 并发调用不同目录互不干扰，`-race` 通过 | `go test -race -count=1 ./scaffold -run '^TestGenerate$'` |
 | 构建与文档 | `go build ./cmd/gsf` 通过；`docs/app.md` 边界更新、`docs/README.md`、`CHANGELOG.md`、本文档状态 `已实现` | T55 验收命令（见 `tasks.md`） |
 
 ## 9. 开发任务

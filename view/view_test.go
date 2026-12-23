@@ -2,15 +2,22 @@ package view
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
+	"github.com/gin-gonic/gin"
 	"github.com/yekern/gin-simple-framework/config"
+	"github.com/yekern/gin-simple-framework/web"
 )
 
 func unsetViewEnv(t *testing.T, key string) {

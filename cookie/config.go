@@ -111,6 +111,7 @@ func New(cfg Config) (*Jar, error) {
 		}
 	}
 	cfg.Keys = append([]string(nil), cfg.Keys...)
+	signKeys, encKeys := deriveKeys(cfg.Keys)
 
-	return &Jar{cfg: cfg}, nil
+	return &Jar{cfg: cfg, signKeys: signKeys, encKeys: encKeys}, nil
 }

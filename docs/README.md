@@ -1,7 +1,7 @@
 # 文档索引
 
-> 当前阶段：T01–T102 全部任务已完成（含框架 `app` 装配改版与 SQL 方言适配器）；任务状态见 [`tasks.md`](tasks.md)
-> 唯一任务状态来源：[`docs/tasks.md`](tasks.md)
+> 当前阶段：T01–T102 全部任务已完成（含框架 `app` 装配改版与 SQL 方言适配器）；未完成任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（T01–T102）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
 
 ## 设计文档
 
@@ -40,11 +40,12 @@
 
 | 文档 | 用途 |
 |---|---|
-| [tasks.md](tasks.md) | 分片实现任务、依赖、每片验收命令、执行规则与状态 |
+| [tasks.md](tasks.md) | 进行中的任务计划：执行规则、未立项项、最终验收门禁与进行中任务表（当前无未完成任务） |
+| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–19，T01–T102）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 
 ## 使用约定
 
-- **一个事实只在上述文档中的一处维护**：任务顺序与完成状态只在 `tasks.md`；配置键/默认值的权威定义在对应模块的 `*.md`，`configuration.md` 仅作面向使用者的汇总速查（可复制示例与导航，逐项语义以模块文档为准）。
+- **一个事实只在上述文档中的一处维护**：未完成任务的顺序与状态只在 `tasks.md`，已完成阶段归档在 `archive/tasks-completed.md`（只读，阶段完成后整段迁入，`tasks.md` 不保留已完成任务表）；配置键/默认值的权威定义在对应模块的 `*.md`，`configuration.md` 仅作面向使用者的汇总速查（可复制示例与导航，逐项语义以模块文档为准）。
 - 设计文档按 `tasks.md` 逐模块确认：首个任务开工前改为 `已确认`，模块实现完成后改为 `已实现`。
 - 新文档/新模块完成后，先挂到本索引，再在 `tasks.md` 增加稳定 ID 的任务；除 `reviews/<YYYY-MM-DD>-<主题>/` 只读快照外，不新建按日期/批次命名的目录。

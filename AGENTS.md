@@ -6,7 +6,7 @@
 
 This repo is **docs-first**:
 
-- `docs/` holds 20 module design documents plus `docs/configuration.md` (all env vars) and `docs/tasks.md` (T01–T102, single source of truth for task status).
+- `docs/` holds 20 module design documents plus `docs/configuration.md` (all env vars), `docs/tasks.md` (active task plan; single source of truth for open task status), and `docs/archive/tasks-completed.md` (T01–T102 completed phases, read-only).
 - All framework modules, examples, generators, and scaffolding are implemented; design docs are `已实现`; `docs/tasks.md` is `已确认`. **T01–T102 are complete — wait for user confirmation before starting new work.**
 - Tooling is Go packages only: `cmd/gsf` (cobra CLI) and `scaffold` (embedded templates + generators). No Makefile, CI, lint config, or shell scripts. Root `README.md` is the user-facing entry point; `LICENSE` is MIT.
 
@@ -30,7 +30,7 @@ config/ logging/ i18n/ validation/ web/ routing/ database/ redis/ cache/ queue/ 
 str/ collection/ cast/ datetime/    Utility packages
 cmd/gsf/         Cobra CLI: gsf new, gsf make (11 generator kinds)
 scaffold/        Project generator + embedded templates (_template/app full, _template/mini, _template/make)
-docs/            docs/README.md index; module design docs; configuration.md; tasks.md; reviews/ (read-only snapshots)
+docs/            docs/README.md index; module design docs; configuration.md; tasks.md (active plan); archive/ (completed phases); reviews/ (read-only snapshots)
 examples/        Runnable per-module examples; examples/app is the single-binary skeleton
 go.mod, go.sum   Module definition and dependencies
 ```
@@ -76,7 +76,7 @@ test -s CHANGELOG.md
   - Before a module's first task, confirm its `docs/<module>.md` status to `已确认`; set `已实现` when the module is done. Design docs own defaults, env keys, file layouts, and acceptance names; if implementation conflicts with a design doc, fix/confirm the doc first.
   - Flip a task row to `已完成` only after the exact acceptance command passes. Statuses: `待开始` / `进行中` / `已完成` / `阻塞` / `取消`.
   - Do not commit, push, create/delete branches, or run destructive git commands unless explicitly asked. Do not refactor unrelated code or upgrade deps inside a task.
-- **Docs**: design docs start with `> 状态：草稿|评审中|已确认|已实现|已废弃｜日期：YYYY-MM-DD`; filenames lowercase kebab-case, no numeric prefixes; new docs must be linked in `docs/README.md`; one fact in one place (task status only in `docs/tasks.md`; config keys/defaults in module docs). `CHANGELOG.md` records only landed work, with a version bump at closeout tasks; current version `1.13.0`.
+- **Docs**: design docs start with `> 状态：草稿|评审中|已确认|已实现|已废弃｜日期：YYYY-MM-DD`; filenames lowercase kebab-case, no numeric prefixes; new docs must be linked in `docs/README.md`; one fact in one place (open task status only in `docs/tasks.md`; completed phases move as a block to `docs/archive/tasks-completed.md`; config keys/defaults in module docs). `CHANGELOG.md` records only landed work, with a version bump at closeout tasks; current version `1.13.0`.
 
 ## Important Files
 
@@ -89,7 +89,7 @@ test -s CHANGELOG.md
 - `console/console.go`, `console/commands/`
 - `cmd/gsf/main.go`, `cmd/gsf/new.go`, `cmd/gsf/make.go`; `scaffold/scaffold.go`, `scaffold/make.go`
 - `examples/app/cmd/app/main.go`, `examples/app/internal/routes/routes.go`, `examples/app/internal/handler/user.go`
-- `README.md`, `LICENSE` (MIT); `docs/README.md` (index), `docs/tasks.md` (task status), `docs/configuration.md` (env summary), `docs/app.md`, `docs/config.md`, `docs/database.md`, and the remaining module design docs in `docs/*.md`
+- `README.md`, `LICENSE` (MIT); `docs/README.md` (index), `docs/tasks.md` (open task status), `docs/archive/tasks-completed.md` (completed phases, read-only), `docs/configuration.md` (env summary), `docs/app.md`, `docs/config.md`, `docs/database.md`, and the remaining module design docs in `docs/*.md`
 - `.gitignore` — ignores `.env*` except `.env.example`, `storage/`, logs, SQLite files, artifacts
 
 ## Runtime/Tooling Preferences

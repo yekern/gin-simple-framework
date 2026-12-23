@@ -383,6 +383,14 @@ func TestNew(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "unknown connection") {
 			t.Fatalf("expected unknown connection error, got %v", err)
 		}
+
+		mgr, err := Open(cfg, Dependencies{Cookie: jar, DB: dbMgr})
+		if err != nil {
+			t.Fatalf("Open database: %v", err)
+		}
+		if _, ok := mgr.store.(*DatabaseStore); !ok {
+			t.Fatalf("store type = %T, want *DatabaseStore", mgr.store)
+		}
 	})
 
 	t.Run("open redis dependencies", func(t *testing.T) {

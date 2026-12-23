@@ -141,9 +141,11 @@ func Open(cfg Config, deps Dependencies) (*Manager, error) {
 		if deps.DB == nil {
 			return nil, errors.New("session: database driver requires a database manager")
 		}
-		if _, err := deps.DB.DB(normalized.DBConnection); err != nil {
+		db, err := deps.DB.DB(normalized.DBConnection)
+		if err != nil {
 			return nil, fmt.Errorf("session: %w", err)
 		}
+		return New(NewDatabaseStore(db, normalized.DBTable), deps.Cookie, normalized, deps.Logger)
 	case driverRedis:
 		if deps.Redis == nil {
 			return nil, errors.New("session: redis driver requires a redis manager")

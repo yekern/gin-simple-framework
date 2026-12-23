@@ -44,6 +44,7 @@ type s3Driver struct {
 	region         string
 	endpointScheme string
 	endpointHost   string
+	endpointPath   string
 	pathStyle      bool
 	customURL      string
 }
@@ -60,13 +61,14 @@ func newS3(dc DriverContext) (Driver, error) {
 		return nil, errors.New("filesystem: s3: access key id and secret access key must be set together")
 	}
 
-	endpointScheme, endpointHost := "", ""
+	endpointScheme, endpointHost, endpointPath := "", "", ""
 	if disk.Endpoint != "" {
 		parsed, err := url.Parse(disk.Endpoint)
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 			return nil, errors.New("filesystem: s3: endpoint must be an http(s) URL")
 		}
 		endpointScheme, endpointHost = parsed.Scheme, parsed.Host
+		endpointPath = strings.TrimRight(parsed.EscapedPath(), "/")
 	}
 
 	loadOpts := []func(*awsconfig.LoadOptions) error{
@@ -100,6 +102,7 @@ func newS3(dc DriverContext) (Driver, error) {
 		region:         disk.Region,
 		endpointScheme: endpointScheme,
 		endpointHost:   endpointHost,
+		endpointPath:   endpointPath,
 		pathStyle:      disk.PathStyle,
 		customURL:      disk.URL,
 	}, nil
@@ -290,9 +293,9 @@ func (s *s3Driver) URL(ctx context.Context, p string) (string, error) {
 		host = s.endpointHost
 	}
 	if s.pathStyle {
-		return scheme + "://" + host + "/" + s.bucket + "/" + escaped, nil
+		return scheme + "://" + host + s.endpointPath + "/" + s.bucket + "/" + escaped, nil
 	}
-	return scheme + "://" + s.bucket + "." + host + "/" + escaped, nil
+	return scheme + "://" + s.bucket + "." + host + s.endpointPath + "/" + escaped, nil
 }
 
 func (s *s3Driver) TemporaryURL(ctx context.Context, p string, ttl time.Duration) (string, error) {

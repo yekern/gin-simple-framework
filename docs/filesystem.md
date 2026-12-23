@@ -304,7 +304,7 @@ type Driver interface {
 - `Copy`：`CopyObject`（源/目标在同一 bucket）；`Move`：`CopyObject` 后 `DeleteObject`；`CopyObject` 单次上限 5 GiB，超出时返回驱动错误（需要更大文件时用流式读写自行搬运）；
 - `MakeDirectory`：创建一个以 `/` 结尾的 0 字节占位对象（如 `prefix/`）；`DeleteDirectory`：列举该目录前缀下全部对象并分批（1000 个/批）删除，不存在返回 nil；路径为空拒绝；
 - `Files`：`ListObjectsV2` + `Delimiter="/"`，返回直接子对象 key（跳过以 `/` 结尾的目录占位对象）；`Directories`：返回 `CommonPrefixes`；`AllFiles`：不带 Delimiter 递归列举全部对象 key（分页），**跳过所有以 `/` 结尾的目录占位对象**；
-- `URL`：优先用自定义 `URL`（如 CDN）拼 `<URL>/<key>`；否则按 `Endpoint`/`Region` 拼地址：`PathStyle=true` 用 `scheme://host/bucket/key`，否则 `scheme://bucket.host/key`；默认 AWS 地址 `https://<bucket>.s3.<region>.amazonaws.com/<key>`；
+- `URL`：优先用自定义 `URL`（如 CDN）拼 `<URL>/<key>`；否则按 `Endpoint`/`Region` 拼地址：`PathStyle=true` 用 `scheme://host/<endpoint path>/bucket/key`，否则 `scheme://bucket.host/<endpoint path>/key`（`<endpoint path>` 是 `Endpoint` 的路径前缀并去掉末尾 `/`，如 `https://host/minio` 保留 `/minio`，无路径时为空）；默认 AWS 地址 `https://<bucket>.s3.<region>.amazonaws.com/<key>`；
 - `TemporaryURL`：预签名 GET（SigV4），`ttl` 必须在 `1s` 到 `7d` 之间，否则返回错误；
 - 对象 key 用 `/` 分隔，路径校验与 local 相同；`Get`/`Put` 传入的路径必须是确定的文件路径（空路径拒绝）；
 - 错误信息不输出 AccessKey/Secret；SDK 自身会做有限重试，本包不额外重试。
@@ -411,7 +411,7 @@ filesystem/
 | 路径与 Prefix | 合法路径规整；`..`、绝对路径、反斜杠、NUL、空文件路径返回 `ErrInvalidPath`；`DeleteDirectory("")` 拒绝；Prefix 拼接与列表结果去前缀；非法磁盘名报错 | `go test ./filesystem -run TestPaths` |
 | Local 读写与原子性 | Put/Get/PutStream/GetStream/Exists/Stat/Size/LastModified 正确；自动建父目录；并发 Put 后读到的总是某个完整内容；不存在返回 `ErrNotFound`；`Url` 未配置返回 `ErrUnsupported`，配置后拼接正确；`TemporaryURL` 返回 `ErrUnsupported` | `go test ./filesystem -run TestLocal` |
 | Local 复制/移动/删除/目录 | Copy/Move 正确（Move 后源不存在）；Delete 不存在返回 nil；删除目录用 DeleteDirectory，Delete 目录报错；MakeDirectory 幂等；Files 仅直接子文件、AllFiles 递归、Directories 仅直接子目录；目录不存在返回空序列；路径不能逃出 Root | `go test ./filesystem -run TestLocalDirectory` |
-| S3 驱动(离线) | 用本地 httptest S3 stub 覆盖 Put/Get/Stream/Stat/Delete/Copy/Move、Files/AllFiles/Directories(目录占位 `/` 被 Files/AllFiles 跳过、Stat 返回 ErrNotFound)、DeleteDirectory、URL（自定义 URL / path-style / 默认域名）、TemporaryURL（TTL 越界报错）、不存在映射 ErrNotFound、凭据/配置校验；测试不依赖真实网络 | `go test ./filesystem -run TestS3Unit` |
+| S3 驱动(离线) | 用本地 httptest S3 stub 覆盖 Put/Get/Stream/Stat/Delete/Copy/Move、Files/AllFiles/Directories(目录占位 `/` 被 Files/AllFiles 跳过、Stat 返回 ErrNotFound)、DeleteDirectory、URL（自定义 URL / path-style / 默认域名 / Endpoint 路径前缀在 path-style 与虚拟主机下保留）、TemporaryURL（TTL 越界报错）、不存在映射 ErrNotFound、凭据/配置校验；测试不依赖真实网络 | `go test ./filesystem -run 'TestS3URLEndpointPath\|TestS3Unit'` |
 | S3 集成(可选) | 真实 MinIO/S3 端点覆盖同上与分页/大文件流式上传；未设置 `TEST_S3_*` 环境变量时 `t.Skip` | `go test ./filesystem -run TestS3Integration`(需 `TEST_S3_ENDPOINT`/`TEST_S3_BUCKET`) |
 | 日志 | 非 `ErrNotFound`/`ErrInvalidPath`/`ErrUnsupported` 错误产生 `component=filesystem`、`disk`、`op`、`path` 的 error 日志；不含内容/密钥 | `go test ./filesystem -run TestLogging` |
 | Close | 实现 `io.Closer` 的驱动被调用一次；重复 Close 不报错 | `go test ./filesystem -run TestClose` |

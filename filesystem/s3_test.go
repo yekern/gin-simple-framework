@@ -433,6 +433,73 @@ func openS3DiskNoServer(t *testing.T, cfg DiskConfig) (*Manager, error) {
 	return Open(t.Context(), Config{Disks: []DiskConfig{cfg}}, nil, discardLogger())
 }
 
+func TestS3URLEndpointPath(t *testing.T) {
+	ctx := t.Context()
+	cases := []struct {
+		name string
+		cfg  DiskConfig
+		path string
+		want string
+	}{
+		{
+			name: "path style keeps endpoint path",
+			cfg: DiskConfig{
+				Bucket: "my-bucket", Region: "us-east-1",
+				Endpoint: "https://s3.example.com/minio", PathStyle: true,
+				AccessKeyID: "ak", SecretAccessKey: "sk",
+				Prefix: "uploads",
+			},
+			path: "dir/a b.txt",
+			want: "https://s3.example.com/minio/my-bucket/uploads/dir/a%20b.txt",
+		},
+		{
+			name: "virtual host keeps endpoint path",
+			cfg: DiskConfig{
+				Bucket: "my-bucket", Region: "us-east-1",
+				Endpoint: "https://s3.example.com/minio", PathStyle: false,
+				AccessKeyID: "ak", SecretAccessKey: "sk",
+			},
+			path: "dir/a b.txt",
+			want: "https://my-bucket.s3.example.com/minio/dir/a%20b.txt",
+		},
+		{
+			name: "trailing slash in endpoint path is normalized",
+			cfg: DiskConfig{
+				Bucket: "my-bucket", Region: "us-east-1",
+				Endpoint: "https://s3.example.com/minio/", PathStyle: true,
+				AccessKeyID: "ak", SecretAccessKey: "sk",
+			},
+			path: "a.txt",
+			want: "https://s3.example.com/minio/my-bucket/a.txt",
+		},
+		{
+			name: "default aws endpoint unchanged",
+			cfg: DiskConfig{
+				Bucket: "my-bucket", Region: "us-east-1",
+				AccessKeyID: "ak", SecretAccessKey: "sk",
+			},
+			path: "a.txt",
+			want: "https://my-bucket.s3.us-east-1.amazonaws.com/a.txt",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, err := openS3DiskNoServer(t, tc.cfg)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			t.Cleanup(func() { _ = mgr.Close() })
+			got, err := mgr.Default().URL(ctx, tc.path)
+			if err != nil {
+				t.Fatalf("URL: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("URL = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestS3Unit(t *testing.T) {
 	ctx := t.Context()
 

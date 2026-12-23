@@ -1,10 +1,10 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-23
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；session/csrf/view 为 `已确认`，T108–T118 待实现）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；session/csrf/view 为 `已确认`，T109–T118 待实现）
 > 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T105，阶段 0–20，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**阶段 21（session）**进行中（T106–T107 已完成，T108–T111 待开始）；阶段 22–23（csrf/view）已规划待开始；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：**阶段 21（session）**进行中（T106–T108 已完成，T109–T111 待开始）；阶段 22–23（csrf/view）已规划待开始；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -45,7 +45,7 @@
 
 已完成阶段：阶段 0–20（T01–T105），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
-当前阶段：阶段 21（session）进行中（T106–T107 已完成）；阶段 22–23（csrf/view）已规划待开始。新阶段按依赖顺序在此登记：
+当前阶段：阶段 21（session）进行中（T106–T108 已完成）；阶段 22–23（csrf/view）已规划待开始。新阶段按依赖顺序在此登记：
 
 ```text
 阶段 21：session —— T106 配置/数据/MemoryStore → T107 中间件生命周期 → T108 Flash/ID 轮换
@@ -57,7 +57,7 @@
 
 ## 4. 任务清单
 
-当前未完成任务：阶段 21–23（session/csrf/view，T108–T118）。新阶段在此按顺序追加小节与表格，列固定为：
+当前未完成任务：阶段 21–23（session/csrf/view，T109–T118）。新阶段在此按顺序追加小节与表格，列固定为：
 
 ```text
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
@@ -65,7 +65,7 @@
 
 阶段全部完成后，把该阶段的标题、说明与任务表整段迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，§3 只保留一行完成记录。
 
-### 阶段 21：session（已确认，T106–T107 已完成，T108–T111 待开始）
+### 阶段 21：session（已确认，T106–T108 已完成，T109–T111 待开始）
 
 > 设计依据：[`session.md`](session.md)（`已确认`）。`session` 不进入 `app` 装配；Cookie 只保存不透明 Session ID；内置 Memory/Database/Redis Store；中间件在 handler 前写 Cookie、handler 后保存。
 
@@ -73,7 +73,7 @@
 |---|---|---|---|---|---|
 | T106 | `session.Config`/`ConfigFromEnv`（`SESSION_DRIVER` 默认 `database`、`SESSION_LIFETIME=2h`、`SESSION_COOKIE=session`、`SESSION_DB_CONNECTION`/`SESSION_DB_TABLE=sessions`、`SESSION_REDIS_CONNECTION`；非法值记 `env.Err()` 与回退/归一）；`Open`/`New` 校验（Lifetime>0、Cookie/表名、非 nil `cookie.Jar`、driver 对应 Manager/连接、未知驱动；显式 Store 注入）；`Store` 接口与 `MemoryStore`（并发安全、惰性过期、Load/Save/Delete）；`Session` 数据 API `Put/Get/Has/Exists/All/Forget/Flush` 与泛型 `Value/ValueOr/Pull`（JSON 往返、不可编码返回错误、All 深拷贝、nil Session 语义） | `session/config.go`、`session/store.go`、`session/session.go`、`session/config_test.go`、`session/store_test.go`、`session/session_test.go` | T103 | `go test -count=1 -v ./session -run '^(TestConfig\|TestNew\|TestData\|TestStoreMemory)$'`；`go test -race -count=1 ./session -run '^TestStoreMemory$'` | 已完成 |
 | T107 | `Manager` 与 `Middleware()` 请求生命周期：读取/校验 ID Cookie、加载 Store、无效或不存在 ID 重新生成、handler 前写 Session Cookie（继承 Jar 属性且 HttpOnly=true）、已有会话每次请求刷新 TTL、未触碰新会话不落库、加载失败 handler 前 `c.Fail` 中止、保存失败记录 `component=session` 日志、`session.From(c)` 与中间件未挂载返回 nil | `session/session.go`、`session/middleware.go`（或 `session/session.go` 内实现）、`session/middleware_test.go` | T106 | `go test -count=1 -v ./session -run '^TestMiddleware$'` | 已完成 |
-| T108 | Flash 生命周期（`Flash` 当前+下一次、`Now` 仅当前、`Reflash`/`Keep`/`Forget`、保存时 aging）与 ID 轮换（`Regenerate` 保留数据换 ID、`Invalidate` 清空换 ID、`Destroy` 清空并立即过期 Cookie；旧 ID 下次 Save 删除；Cookie 头在响应写出前生效） | `session/session.go`、`session/session_test.go`、`session/flash_test.go`、`session/regenerate_test.go` | T107 | `go test -count=1 -v ./session -run '^(TestFlash\|TestRegenerate)$'` | 待开始 |
+| T108 | Flash 生命周期（`Flash` 当前+下一次、`Now` 仅当前、`Reflash`/`Keep`/`Forget`、保存时 aging）与 ID 轮换（`Regenerate` 保留数据换 ID、`Invalidate` 清空换 ID、`Destroy` 清空并立即过期 Cookie；旧 ID 下次 Save 删除；Cookie 头在响应写出前生效） | `session/session.go`、`session/session_test.go`、`session/flash_test.go`、`session/regenerate_test.go` | T107 | `go test -count=1 -v ./session -run '^(TestFlash\|TestRegenerate)$'` | 已完成 |
 | T109 | `DatabaseStore`：`NewDatabaseStore`、`CreateTable`/`DropTable`（`sessions` 表 id/payload/expires_at 与索引、表名校验）、Load 忽略过期行、Save upsert 刷新 expires_at、Delete、`PurgeExpired`、方言 SQL（SQLite/MySQL/PostgreSQL）与非法方言/空 db 错误；SQLite 单元测试 + MySQL/PostgreSQL 集成测试按 `TEST_MYSQL_DSN`/`TEST_POSTGRES_DSN` 跳过 | `session/database.go`、`session/database_test.go` | T106 | `go test -count=1 -v ./session -run '^TestStoreDatabase$'`；`go test -count=1 -v ./session -run '^TestDatabaseIntegration$'`（未设环境变量时 skip 并注明） | 待开始 |
 | T110 | `RedisStore`：`NewRedisStore` 复用 `*redis.Client`，key `<连接前缀>session:<id>`，Load（`redis.ErrNotFound` 返回 found=false）、Save 带 TTL、Delete；miniredis 单元测试（含 TTL 过期与连接前缀叠加）+ 集群集成测试按 `TEST_REDIS_CLUSTER_ADDRS` 跳过 | `session/redis.go`、`session/redis_test.go` | T106 | `go test -count=1 -v ./session -run '^TestStoreRedis$'`；`go test -count=1 -v ./session -run '^TestRedisCluster$'`（未设环境变量时 skip 并注明） | 待开始 |
 | T111 | 收尾：`examples/session` 编译通过；`docs/session.md` 状态改 `已实现`；`docs/README.md`、`docs/configuration.md`（新增可选 `SESSION_*` 汇总）、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/session/**`、`docs/session.md`、`docs/README.md`、`docs/configuration.md`、`docs/tasks.md`、`CHANGELOG.md` | T106–T110 | `go test -count=1 -v ./session -run '^(TestConfig\|TestNew\|TestData\|TestStoreMemory\|TestMiddleware\|TestFlash\|TestRegenerate\|TestStoreDatabase\|TestStoreRedis)$'`；`go test -race -count=1 ./session -run '^TestStoreMemory$'`；`go build -o /dev/null ./examples/session`；`go vet ./session ./examples/session`；`test -z "$(gofmt -l session examples/session)"` | 待开始 |
@@ -147,5 +147,5 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 ## 7. 当前进度
 
 - 全部任务（T01–T105，阶段 0–20）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
-- 阶段 20（cookie）已完成（任务表已迁入归档）；阶段 21（session）进行中：T106–T107 已完成，T108–T111 待开始；阶段 22–23（csrf/view）已确认并已规划，T112–T118 待开始；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
+- 阶段 20（cookie）已完成（任务表已迁入归档）；阶段 21（session）进行中：T106–T108 已完成，T109–T111 待开始；阶段 22–23（csrf/view）已确认并已规划，T112–T118 待开始；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 新需求流程：先确认设计文档（`docs/<module>.md`）→ 在本文件追加阶段任务 → 逐任务验收 → 阶段完成后迁入归档。

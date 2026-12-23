@@ -20,15 +20,18 @@ import (
 type probeStore struct {
 	inner *MemoryStore
 
-	loadCalls int
-	saveCalls int
+	loadCalls   int
+	saveCalls   int
+	deleteCalls int
 
 	lastSaveID      string
 	lastSavePayload []byte
 	lastSaveTTL     time.Duration
+	lastDeleteID    string
 
-	loadErr error
-	saveErr error
+	loadErr   error
+	saveErr   error
+	deleteErr error
 }
 
 func newProbeStore() *probeStore {
@@ -55,6 +58,11 @@ func (s *probeStore) Save(ctx context.Context, id string, payload []byte, ttl ti
 }
 
 func (s *probeStore) Delete(ctx context.Context, id string) error {
+	s.deleteCalls++
+	s.lastDeleteID = id
+	if s.deleteErr != nil {
+		return s.deleteErr
+	}
 	return s.inner.Delete(ctx, id)
 }
 

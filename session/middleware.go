@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"net/http"
+	"strings"
 
 	"github.com/yekern/gin-simple-framework/web"
 )
@@ -94,7 +96,7 @@ func (m *Manager) Middleware() web.MiddlewareFunc {
 
 		ck := m.jar.Plain(m.cfg.Cookie, s.id, m.cfg.Lifetime)
 		ck.HttpOnly = true
-		m.jar.Set(c, ck)
+		m.writeCookie(c, ck)
 
 		c.Next()
 
@@ -107,15 +109,54 @@ func (m *Manager) persist(c *web.Context, s *Session, existing bool) {
 	if c != nil && c.Request != nil {
 		ctx = c.Request.Context()
 	}
-	if !existing && !s.dirty {
+	if !s.destroyed && (existing || s.dirty) {
+		payload, err := s.encode()
+		if err != nil {
+			m.logger.With("component", "session").Error("session save failed", "error", err)
+		} else if err := m.store.Save(ctx, s.id, payload, m.cfg.Lifetime); err != nil {
+			m.logger.With("component", "session").Error("session save failed", "error", err)
+		}
+	}
+	if s.oldID != "" {
+		if err := m.store.Delete(ctx, s.oldID); err != nil {
+			m.logger.With("component", "session").Error("session delete failed", "error", err)
+		}
+	}
+}
+
+// writeCookie replaces any earlier Set-Cookie header for the same cookie name
+// so immediate rotation or deletion takes effect before the response is written.
+func (m *Manager) writeCookie(c *web.Context, ck *http.Cookie) {
+	if c == nil || c.Context == nil || ck == nil {
 		return
 	}
-	payload, err := s.encode()
-	if err != nil {
-		m.logger.With("component", "session").Error("session save failed", "error", err)
+	header := c.Writer.Header()
+	prefix := ck.Name + "="
+	existing := header.Values("Set-Cookie")
+	kept := make([]string, 0, len(existing)+1)
+	for _, line := range existing {
+		if !strings.HasPrefix(line, prefix) {
+			kept = append(kept, line)
+		}
+	}
+	kept = append(kept, ck.String())
+	header["Set-Cookie"] = kept
+}
+
+func (s *Session) writeCookie() {
+	if s == nil || s.ctx == nil || s.mgr == nil {
 		return
 	}
-	if err := m.store.Save(ctx, s.id, payload, m.cfg.Lifetime); err != nil {
-		m.logger.With("component", "session").Error("session save failed", "error", err)
+	ck := s.mgr.jar.Plain(s.mgr.cfg.Cookie, s.id, s.mgr.cfg.Lifetime)
+	ck.HttpOnly = true
+	s.mgr.writeCookie(s.ctx, ck)
+}
+
+func (s *Session) expireCookie() {
+	if s == nil || s.ctx == nil || s.mgr == nil {
+		return
 	}
+	ck := s.mgr.jar.Forget(s.mgr.cfg.Cookie)
+	ck.HttpOnly = true
+	s.mgr.writeCookie(s.ctx, ck)
 }

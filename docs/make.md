@@ -1,17 +1,17 @@
 # make 设计（`gsf make` 代码生成）
 
-> 状态：评审中｜日期：2026-12-23
+> 状态：已确认｜日期：2026-12-23
 > 变更范围：`gsf` CLI 迁至 cobra 并改为 `gsf make <kind>` 子命令；拆分 `cmd/gsf` 与 `scaffold/make.go`；生成器 API 与生成文件内容不变
 > 用法示例：`examples/make/`（生成文件样板不变，含 `admin/role` 子包链）
 > 实现位置：`cmd/gsf/`（CLI）、`scaffold/`（生成器 + 内嵌模板）
 > 关联文档：[scaffold.md](scaffold.md)、[console.md](console.md)、[app.md](app.md)、[database.md](database.md)、[queue.md](queue.md)、[schedule.md](schedule.md)
-> 确认方式：T60–T64 按默认决策确认（Q-01～Q-06）并已实现；本次 CLI 改版待确认（Q-07～Q-10）
+> 确认方式：T60–T64 按默认决策确认（Q-01～Q-06）并已实现；本次 CLI 改版按默认决策确认（Q-07～Q-10）
 
 ## 一句话
 
 给 `gsf new` 建出的项目补一套**代码生成命令**：在项目根运行 `gsf make <kind> <Name>`，按项目现有约定把单个文件写到固定目录（`internal/model`、`internal/repo`、`internal/service`、`internal/handler`、`migrations/`、`jobs/`、`tasks/`、`commands/`、`factories/`、`seeders/`、`internal/middleware`），生成内容直接使用项目模块路径、框架 API 与文档约定。**`<Name>` 支持子包路径**（如 `admin/user` → `internal/handler/admin/user.go`，`package admin`）。**只创建新文件，不修改已有文件**；需要手工注册的地方在 stdout 输出 `next:` 提示。生成的样板见 `examples/make/`，可整体编译。
 
-## 本次 CLI 改版（待确认）
+## 本次 CLI 改版（已确认）
 
 ### 背景
 
@@ -36,11 +36,11 @@
 - 文件拆分：
   - `cmd/gsf`：root/错误映射、`project.go`、`new.go`、`make.go`（父命令 + 生成器子命令 + `runMake`）、`make_migration.go`（迁移 flag 与校验）。
   - `scaffold`：`make.go`（公共 API 与编排）、`make_target.go`（名字/子包/类型解析）、`make_migration.go`（迁移 ID/表名/模板推导）、`make_template.go`（模板数据与渲染）、`make_guide.go`（前置检查与 `next` 提示）、`make_file.go`（`go.mod` 读取与文件写入）。
-- `scaffold.Make` 公共 API（`MakeOptions`/`MakeResult`/`MakeKind`/`Make`）与生成文件内容不变；仅前置检查错误中的命令提示从 `gsf make:model ...` 改为 `gsf make model ...`。`examples/make/` 的 Go 样板不变。
+- `scaffold.Make` 公共 API（`MakeOptions`/`MakeResult`/`MakeKind`/`Make`）与生成文件内容不变；`scaffold/make.go` 按职责拆分（T65）不改变任何行为与输出。前置检查错误中的命令提示从 `gsf make:model ...` 改为 `gsf make model ...`，与 CLI 改名在 T66 同步落地（同一任务内更新 `scaffold` 与 `cmd/gsf` 测试断言）。`examples/make/` 的 Go 样板不变。
 
-### 待确认问题（默认值）
+### 确认问题（已确认）
 
-| ID | 问题 | 默认决策 |
+| ID | 问题 | 决策 |
 |---|---|---|
 | Q-07 | 是否接受破坏性命令改名并移除旧 `make:*`（不保留别名）？ | 接受：改为 `gsf make <kind>`，旧命令移除 |
 | Q-08 | `gsf list` 与 `-version` 兼容如何处理？ | `gsf list` 移除，改用 `gsf --help`/`gsf help`（含 cobra 内置 `completion`）；`--version` 保留并保持输出 `gsf <version>`，`-version` 移除；帮助采用 cobra 默认格式 |
@@ -230,14 +230,20 @@ gsf
 
 - root 命令设置 `Version` 并自定义版本模板为 `gsf <version>`；设置 `SilenceUsage`/`SilenceErrors`，由入口统一输出与映射退出码。
 - `new` 子命令：`Args` 恰好 1 个位置参数；`--module`、`--no-tidy` 不变；成功输出保持 `created <dir> (<n> files)` + `next: cd <dir> && go run ./cmd/app`。
-- `make` 父命令：无自身 `RunE`；`gsf make` / `gsf make --help` 打印子命令帮助并退出 0；未知 kind 为用法错误（退出码 2）。
+- `make` 父命令：`RunE` 打印子命令帮助（`gsf make` / `gsf make --help` 退出 0）；`Args` 拒绝多余位置参数并返回未知生成类型的用法错误（退出码 2）。
 - 每个生成器子命令：`Use: "<kind> <Name>"`、`Short` 描述、`Args` 恰好 1 个位置参数；`RunE` 调用共享 `runMake`。
 - `migration` 子命令：`--create`、`--table`（pflag，允许写在位置参数前后）；二者互斥在命令参数校验中检查（用法错误退出码 2）。
 - 项目根：仍从当前目录向上找最近 `go.mod`；找不到返回运行错误（退出码 1）；路径相对项目根展示。
 - 输出：成功两行 `created <相对路径>` + 可选 `next: <提示>`；`Next` 规则与旧版一致（见「边界与失败」）。
 - 帮助：使用 cobra 默认帮助格式（`Usage:`/`Available Commands:`/`Flags:`）；`gsf --help`、`gsf help`、`gsf make --help`、`gsf make handler --help` 输出到 stdout 并退出 0；根命令同时提供 cobra 内置 `completion <bash|zsh|fish|powershell>`（不生成业务代码）。
 - 兼容边界：`gsf make:model` 等旧命令与 `gsf list` 不再注册，调用时按未知命令处理（用法错误退出码 2）；`-version` 不再支持，使用 `--version`。
-- 错误分类实现：各命令 `RunE` 返回的错误包装为运行错误；`Execute` 返回的其余错误（未知命令/子命令、未知 flag、`Args` 校验、flag 校验）统一归为用法错误；`errors.go` 按此映射输出与退出码，不做错误字符串匹配。
+- 错误分类实现（类型化分类，不做字符串匹配）：
+  - 各命令 `RunE` 返回的错误统一包装为 `runError` → 运行错误（退出码 1，只输出 `error: <消息>`，不打印 usage；`ctx` 取消按运行错误处理）。
+  - 自定义 `Args` 与 migration 命令 `PreRunE` 互斥校验返回 `usageError` → 用法错误（退出码 2）。
+  - cobra 自身返回的其余错误（未知命令/子命令、未知 flag、flag 解析失败）不是 `runError` → 统一归为用法错误（退出码 2）。
+  - 帮助与 `--version` 返回 nil → 退出码 0；`errors.go` 按上述类型映射输出与退出码。
+- usage 输出：根命令设置 `SilenceUsage`/`SilenceErrors`，入口统一输出 `error: <消息>` 到 stderr；用法错误额外输出**出错命令**的 `UsageString()`（`usageError` 携带命令/用法，或失败后按 `root.Find(args)` 回退到根命令 usage），子命令缺参时不得打印根命令 usage。
+- CLI 测试：每次执行构造新的 root command tree，不跨用例复用 command 实例或 flag 状态。
 - 中文提示：位置参数校验使用自定义 `Args` 函数返回 `用法: ...`（不使用 `cobra.ExactArgs` 的英文默认消息）；`--create`/`--table` 互斥在 migration 命令的 `PreRunE` 显式检查并返回 `--create 与 --table 不能同时使用`（不依赖 cobra 互斥标记的英文消息）。
 
 ### 错误与退出码
@@ -250,14 +256,14 @@ gsf
 | 运行错误（找不到 `go.mod`、名字/子包非法、前置文件缺失、目标已存在、生成器其他错误） | stderr：`error: <消息>`（不打印 usage） | 1 |
 | 成功 | stdout：`created <路径>` + 可选 `next: <提示>` | 0 |
 
-用法错误消息保留中文提示（例如 `用法: gsf make model <Name>`、`用法: gsf new [--module path] [--no-tidy] <dir>`）；`--create` 与 `--table` 同时使用时提示 `--create 与 --table 不能同时使用`。`Args`/flag 解析错误统一归为用法错误；`RunE` 内生成器返回的错误归为运行错误。
+用法错误消息保留中文提示（例如 `用法: gsf make model <Name>`、`用法: gsf new [--module path] [--no-tidy] <dir>`）；`--create` 与 `--table` 同时使用时提示 `--create 与 --table 不能同时使用`。`Args`/flag 解析错误统一归为用法错误；`RunE` 内生成器返回的错误归为运行错误。用法错误同时输出出错命令的 usage；运行错误不输出 usage；`gsf make` 无参数与 `gsf make --help` 均输出子命令帮助并退出 0。
 
 ### 依赖边界
 
 - `cmd/gsf` 使用 `github.com/spf13/cobra`；框架 `console` 包、生成的应用模板和 `console/commands` 均不引入 cobra。
 - `scaffold` 不依赖 cobra；`scaffold.Make` 可被测试或其他调用方直接使用。
 
-## 文件布局（CLI 改版后，计划）
+## 文件布局（CLI 改版后）
 
 ```text
 cmd/gsf/
@@ -345,11 +351,11 @@ examples/make/
 
 | 场景 | 预期 | 验证 |
 |---|---|---|
-| 生成器（行为保持） | `scaffold` 拆分后 `scaffold.Make` API 与生成内容不变；各 kind、子包、前置检查、命名/文件安全、示例字节一致与生成项目 E2E 均通过；前置缺失提示新命令 `gsf make model Order` | `go test -count=1 -v ./scaffold -run '^TestMake'`；`go test -race -count=1 ./scaffold -run '^TestMakeNames$'` |
-| CLI 命令树 | `gsf --help` 列出 `new`/`make`；`gsf make` 与 `gsf make --help` 列出 11 个子命令并退出 0；`gsf make model User`、`gsf make handler admin/user`、`gsf make migration create_users`、`gsf make migration add_featured_flag --table posts` 均生成正确文件；`gsf completion bash` 成功；`gsf make:model`、`gsf list` 按未知命令退出 2 | `go test -count=1 -v ./cmd/gsf` |
-| CLI 参数与错误 | 缺/多位置参数、未知子命令、未知 flag、`--create` 与 `--table` 冲突退出 2 且 stderr 含 `error: ` 与 usage（冲突含中文提示）；找不到 `go.mod`、前置缺失、目标已存在退出 1 且只含 `error: `；成功输出 `created ...` + 可选 `next:`；`--version` 输出 `gsf <version>`；`gsf new` 成功输出、退出码与 `error:` 前缀保持，帮助与 usage 文本改为 cobra 格式 | `go test -count=1 -v ./cmd/gsf -run '^(TestMake|TestNew|TestVersion)'` |
+| 生成器（行为保持） | `scaffold` 拆分后 `scaffold.Make` API、错误提示与生成内容均不变；各 kind、子包、前置检查、命名/文件安全、示例字节一致与生成项目 E2E 均通过（提示改为 `gsf make model Order` 在 T66 与 CLI 同步验证） | `go test -count=1 -v ./scaffold -run '^TestMake'`；`go test -race -count=1 ./scaffold -run '^TestMakeNames$'`；`go vet ./scaffold` |
+| CLI 命令树 | `gsf --help` 列出 `new`/`make`；`gsf make` 与 `gsf make --help` 列出 11 个子命令并退出 0；`gsf make model User`、`gsf make handler admin/user`、`gsf make migration create_users`、`gsf make migration add_featured_flag --table posts` 均生成正确文件；`gsf completion bash` 成功；`gsf make:model`、`gsf list` 按未知命令退出 2；`-version` 退出 2；`--version` 精确输出 `gsf <version>` | `go test -count=1 -v ./cmd/gsf` |
+| CLI 参数与错误 | 缺/多位置参数、未知子命令、未知 flag、`--create` 与 `--table` 冲突退出 2 且 stderr 含 `error: ` 与**出错命令**的 usage（冲突含中文提示；子命令缺参打印子命令 usage 而非根命令）；找不到 `go.mod`、前置缺失、目标已存在退出 1 且只含 `error: ` 无 usage；成功输出 `created ...` + 可选 `next:`；前置缺失提示 `gsf make model Order`；`gsf new` 成功输出、退出码与 `error:` 前缀保持，帮助与 usage 文本改为 cobra 格式；每次测试构造新的 root command tree | `go test -count=1 -v ./cmd/gsf -run '^(TestMake|TestNew|TestVersion)'`；`go test -count=1 -v ./scaffold -run '^TestMake'` |
 | 示例与构建 | `examples/make/` 样板不变且字节一致；`gsf` 可构建；`examples/make` 可构建 | `go test -count=1 -v ./scaffold -run '^TestMakeExamples$'`；`go build -o /dev/null ./cmd/gsf`；`go build -o /dev/null ./examples/make/...` |
-| 静态与文档 | `go vet ./scaffold ./cmd/gsf`、`gofmt` 无输出；文档相对链接可达；文档状态/任务状态与代码一致；CHANGELOG 在实现完成时记录 1.6.0（含破坏性命令改名与依赖说明） | `go vet ./scaffold ./cmd/gsf`；`test -z "$(gofmt -l .)"`；§6 文档链接检查 |
+| 静态与文档 | `go vet ./scaffold ./cmd/gsf`、`gofmt` 无输出；文档相对链接可达；文档状态/任务状态与代码一致；`docs/make.md` 全文无未确认状态残留；CHANGELOG 在实现完成时记录 1.6.0 之后的下一个实际版本（含破坏性命令改名与依赖说明） | `go vet ./scaffold ./cmd/gsf`；`test -z "$(gofmt -l .)"`；`! grep -nE '评[审]中|待[确]认' docs/make.md`；§6 文档链接检查 |
 
 ## 决策记录
 
@@ -366,9 +372,9 @@ examples/make/
 | Q-05 | 文件 `str.Snake`，类型 `str.Camel`+后缀，表名取 GORM `NamingStrategy.TableName`；command 有分隔符时沿用、无分隔符时 kebab；task 名 snake；子包路径段为小写包名，生成文件 `package` 取子包最后一段，跨子包引用使用显式 import 别名 |
 | Q-06 | 迁移文件名/ID `<YYYYMMDD>_<snake>`（本地日期，`Now` 可注入）；`create_*` 建表、`*_to/from/in_*` 改表、`--create`/`--table` 显式指定、推导不出为空迁移；`--create` 与 `--table` 互斥；子包迁移写 `migrations/<subpath>/` |
 
-### 本次待确认（Q-07～Q-10，默认值）
+### 本次已确认（Q-07～Q-10）
 
-| ID | 默认决策 |
+| ID | 决策 |
 |---|---|
 | Q-07 | CLI 改为子命令 `gsf make <kind> <Name>`；移除旧 `make:*` 命令，不保留别名 |
 | Q-08 | 移除 `gsf list` 与单横线 `-version`；改用 `gsf --help`/`gsf help`（含 cobra 内置 `completion`）与 `--version`；帮助采用 cobra 默认格式；`--version` 输出保持 `gsf <version>` |

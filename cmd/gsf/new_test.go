@@ -8,23 +8,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/yekern/gin-simple-framework/console"
 )
 
-// runApp 按真实 CLI 方式执行 gsf 参数，返回退出码与输出。
+// runApp 按真实 CLI 方式执行 gsf 参数；每次构造新的 root command tree，不复用命令与 flag 状态。
 func runApp(t *testing.T, version string, args ...string) (int, string, string) {
 	t.Helper()
 	in := &bytes.Buffer{}
 	out := &bytes.Buffer{}
 	errBuf := &bytes.Buffer{}
-	app := console.New("gsf", version, nil)
-	app.SetIO(in, out, errBuf)
-	commands := append([]console.Command{&NewCommand{}}, makeCommands()...)
-	if err := app.Register(commands...); err != nil {
-		t.Fatalf("register commands: %v", err)
-	}
-	code := app.Run(context.Background(), args)
+	root := newRootCommand(version)
+	root.SetIn(in)
+	root.SetOut(out)
+	root.SetErr(errBuf)
+	code := execute(context.Background(), root, args)
 	return code, out.String(), errBuf.String()
 }
 
@@ -84,6 +80,20 @@ func TestNewCommand(t *testing.T) {
 		}
 	})
 
+	t.Run("flags after positional argument", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "after-flags")
+		code, out, errOut := runApp(t, "dev", "new", dir, "--module", "github.com/acme/after", "--no-tidy")
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+		}
+		if !strings.Contains(out, "created "+dir+" (7 files)\n") {
+			t.Errorf("stdout = %q", out)
+		}
+		if got := readFile(t, filepath.Join(dir, "go.mod")); !strings.Contains(got, "module github.com/acme/after\n") {
+			t.Errorf("go.mod missing --module value:\n%s", got)
+		}
+	})
+
 	t.Run("no-tidy skips go mod tidy", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
 		dir := filepath.Join(t.TempDir(), "offline-app")
@@ -101,7 +111,10 @@ func TestNewCommand(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 		}
-		for _, want := range []string{"Usage: gsf new", "--module", "--no-tidy"} {
+		if errOut != "" {
+			t.Fatalf("stderr = %q, want empty", errOut)
+		}
+		for _, want := range []string{"Usage:", "gsf new", "--module", "--no-tidy"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("help missing %q:\n%s", want, out)
 			}
@@ -118,8 +131,11 @@ func TestNewErrors(t *testing.T) {
 		if out != "" {
 			t.Errorf("stdout = %q, want empty", out)
 		}
-		if !strings.Contains(errOut, "error: 用法: gsf new") || !strings.Contains(errOut, "Usage: gsf new") {
+		if !strings.Contains(errOut, "error: 用法: gsf new") || !strings.Contains(errOut, "Usage:\n  gsf new") {
 			t.Errorf("stderr = %q", errOut)
+		}
+		if strings.Contains(errOut, "Available Commands:") {
+			t.Errorf("stderr printed root usage:\n%s", errOut)
 		}
 	})
 
@@ -128,7 +144,7 @@ func TestNewErrors(t *testing.T) {
 		if code != 2 {
 			t.Fatalf("exit code = %d, want 2", code)
 		}
-		if !strings.Contains(errOut, "用法: gsf new") {
+		if !strings.Contains(errOut, "error: 用法: gsf new") || !strings.Contains(errOut, "Usage:\n  gsf new") {
 			t.Errorf("stderr = %q", errOut)
 		}
 	})
@@ -138,7 +154,7 @@ func TestNewErrors(t *testing.T) {
 		if code != 2 {
 			t.Fatalf("exit code = %d, want 2", code)
 		}
-		if !strings.Contains(errOut, "bogus") {
+		if !strings.Contains(errOut, "error: ") || !strings.Contains(errOut, "bogus") || !strings.Contains(errOut, "Usage:\n  gsf new") {
 			t.Errorf("stderr = %q", errOut)
 		}
 	})
@@ -155,6 +171,9 @@ func TestNewErrors(t *testing.T) {
 		}
 		if !strings.Contains(errOut, "error: ") || !strings.Contains(errOut, "非空") {
 			t.Errorf("stderr = %q", errOut)
+		}
+		if strings.Contains(errOut, "Usage:") {
+			t.Errorf("run error printed usage:\n%s", errOut)
 		}
 		if got := readFile(t, keep); got != "keep" {
 			t.Fatalf("existing file modified: %q", got)
@@ -177,7 +196,7 @@ func TestNewErrors(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("exit code = %d, want 1; stderr = %q", code, errOut)
 		}
-		if !strings.Contains(errOut, "error: ") {
+		if !strings.Contains(errOut, "error: ") || strings.Contains(errOut, "Usage:") {
 			t.Errorf("stderr = %q", errOut)
 		}
 		if got := readFile(t, target); got != "keep" {
@@ -192,8 +211,8 @@ func TestNewErrors(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("exit code = %d, want 1; stderr = %q", code, errOut)
 		}
-		if !strings.Contains(errOut, "go mod tidy") {
-			t.Errorf("stderr = %q, want go mod tidy error", errOut)
+		if !strings.Contains(errOut, "go mod tidy") || strings.Contains(errOut, "Usage:") {
+			t.Errorf("stderr = %q, want go mod tidy error without usage", errOut)
 		}
 		for _, rel := range []string{"go.mod", ".env.example", "cmd/app/main.go", "internal/application/app.go"} {
 			if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
@@ -236,7 +255,7 @@ func TestVersion(t *testing.T) {
 
 	t.Run("version flag prints gsf version", func(t *testing.T) {
 		code, out, errOut := runApp(t, "v1.2.3", "--version")
-		if code != 0 {
+		if code != 0 || errOut != "" {
 			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 		}
 		if out != "gsf v1.2.3\n" {
@@ -246,10 +265,10 @@ func TestVersion(t *testing.T) {
 
 	t.Run("help lists new command", func(t *testing.T) {
 		code, out, errOut := runApp(t, "dev", "--help")
-		if code != 0 {
+		if code != 0 || errOut != "" {
 			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 		}
-		for _, want := range []string{"Usage: gsf", "new"} {
+		for _, want := range []string{"Usage:", "gsf", "new", "make"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("help missing %q:\n%s", want, out)
 			}

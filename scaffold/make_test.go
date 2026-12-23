@@ -195,10 +195,10 @@ func TestMakeMigration(t *testing.T) {
 func TestMakeLayered(t *testing.T) {
 	t.Run("prerequisites are enforced", func(t *testing.T) {
 		dir := newMakeProject(t, "example.com/demo")
-		if _, err := Make(MakeOptions{Dir: dir, Kind: MakeRepo, Name: "User", Now: makeNow}); err == nil || !strings.Contains(err.Error(), "internal/model/user.go") || !strings.Contains(err.Error(), "gsf make:model User") {
+		if _, err := Make(MakeOptions{Dir: dir, Kind: MakeRepo, Name: "User", Now: makeNow}); err == nil || !strings.Contains(err.Error(), "internal/model/user.go") || !strings.Contains(err.Error(), "gsf make model User") {
 			t.Fatalf("repo without model error = %v", err)
 		}
-		if _, err := Make(MakeOptions{Dir: dir, Kind: MakeHandler, Name: "admin/Role", Now: makeNow}); err == nil || !strings.Contains(err.Error(), "internal/service/admin/role.go") || !strings.Contains(err.Error(), "gsf make:service admin/Role") {
+		if _, err := Make(MakeOptions{Dir: dir, Kind: MakeHandler, Name: "admin/Role", Now: makeNow}); err == nil || !strings.Contains(err.Error(), "internal/service/admin/role.go") || !strings.Contains(err.Error(), "gsf make service admin/Role") {
 			t.Fatalf("handler without service error = %v", err)
 		}
 	})

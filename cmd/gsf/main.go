@@ -1,4 +1,4 @@
-// Command gsf 从框架内置模板生成新项目。
+// Command gsf generates projects and application files for gin-simple-framework.
 //
 //	go install github.com/yekern/gin-simple-framework/cmd/gsf@latest
 //	gsf new --module github.com/acme/myapp myapp
@@ -6,14 +6,13 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/signal"
 	"runtime/debug"
 	"strings"
 	"syscall"
 
-	"github.com/yekern/gin-simple-framework/console"
+	"github.com/spf13/cobra"
 )
 
 const defaultVersion = "dev"
@@ -22,13 +21,20 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	app := console.New("gsf", appVersion(), nil)
-	commands := append([]console.Command{&NewCommand{}}, makeCommands()...)
-	if err := app.Register(commands...); err != nil {
-		fmt.Fprintln(os.Stderr, "register command:", err)
-		os.Exit(1)
+	os.Exit(execute(ctx, newRootCommand(appVersion()), os.Args[1:]))
+}
+
+func newRootCommand(version string) *cobra.Command {
+	root := &cobra.Command{
+		Use:           "gsf",
+		Short:         "Gin Simple Framework 项目工具",
+		Version:       version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
 	}
-	os.Exit(app.Run(ctx, os.Args[1:]))
+	root.SetVersionTemplate("gsf {{.Version}}\n")
+	root.AddCommand(newNewCommand(), newMakeCommand())
+	return root
 }
 
 // appVersion 返回 CLI 版本：与写入 go.mod 的框架版本同源，本地开发构建回退 "dev"。

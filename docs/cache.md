@@ -297,7 +297,7 @@ cache.Put(ctx, c, "user:1", User{...}, time.Minute)
 - `Put`：`client.Set(ctx, key, value, ttl)`；`Delete`：`client.Delete(ctx, key)`。
 - `Pull`：用 Lua（`GET` + `DEL`，或 `GETDEL`）保证原子，返回 value/ok；Lua 经 `client.Eval`，key 由 redis 客户端自动加它自己的前缀。
 - `Increment`：Lua 原子执行 `INCRBY`，仅当 key 之前不存在且 `ttl > 0` 时 `PEXPIRE`，返回新值；`ttl <= 0` 新建也无过期；已有 key 的 TTL 不变。
-- `ClearPrefix`：调用 `client.Scan(ctx, prefix+"*", 500)` 分页遍历；**cluster 下不可对跨槽 key 做一次多 key `DEL`**：逐个 key `Delete`（或按 slot 分组后在各自 slot 内批量），保证不产生 `CROSSSLOT`；不使用 `KEYS`；出错即停并返回；只删匹配前缀的 key。
+- `ClearPrefix`：调用 `client.Scan(ctx, escapeGlob(prefix)+"*", 500)` 分页遍历；`SCAN MATCH` 前缀中的 Redis glob 元字符（`\`、`*`、`?`、`[`、`]`）逐个反斜杠转义，避免前缀被当作通配模式；**cluster 下不可对跨槽 key 做一次多 key `DEL`**：逐个 key `Delete`（或按 slot 分组后在各自 slot 内批量），保证不产生 `CROSSSLOT`；不使用 `KEYS`；出错即停并返回；只删匹配前缀的 key。
 - 所有 `*redis.Client` 命令都经过 Redis 的日志 Hook（`component=redis`、`connection=<名字>`）；Cache 层错误另记 `component=cache`（带 `op`/`key`）。Redis 连接由 `redis.Manager.Close()` 关闭，Cache 不负责关闭连接。
 
 ### FileStore
@@ -394,7 +394,7 @@ cache/
 | Pull / Increment | Pull 原子取出并删除（并发只有一个成功）；Increment 新建 key 设 TTL、已有 key 保持 TTL、负数 delta、非整数返回 `ErrInvalidCounter`、并发计数准确；DatabaseStore 仅对唯一约束冲突重试，非唯一 INSERT 错误立即返回原错误；四个内置 Store 都把计数器存为十进制 ASCII 整数字符串 | `go test ./cache -run TestAtomic` |
 | Remember | 命中不调用 loader；未命中调用一次并回填；loader 返回错误不写缓存且所有等待者得到错误；loader panic 被 recover，单飞状态释放；并发同 key loader 只执行一次；不同 key 互不阻塞；同 key 不同类型并发各自成功返回自身类型 | `go test ./cache -run TestRemember` |
 | MemoryStore | Get/Put/Delete/Pull/Increment/ClearPrefix 正确；读写字节复制；TTL 惰性过期；并发安全 `-race` | `go test ./cache -run TestMemory` |
-| RedisStore | 用 `redis.Manager` 的命名连接（miniredis 可测 standalone）；带 Cache 前缀；miss→ok=false；Pull Lua 原子；Increment Lua 的 TTL 规则；ClearPrefix 用 Scan + 逐 key/按槽删除、不动其他前缀、cluster 模式不产生 CROSSSLOT；不用 KEYS；Redis 错误返回 | `go test ./cache -run TestRedis`、`TestRedisClusterClearPrefix`(需集群集成环境) |
+| RedisStore | 用 `redis.Manager` 的命名连接（miniredis 可测 standalone）；带 Cache 前缀；miss→ok=false；Pull Lua 原子；Increment Lua 的 TTL 规则；ClearPrefix 用 Scan + 逐 key/按槽删除、前缀 glob 元字符转义（`app[1]:k` 与 `app1:k` 不串删）、不动其他前缀、cluster 模式不产生 CROSSSLOT；不用 KEYS；Redis 错误返回 | `go test ./cache -run TestRedis`、`TestRedisClearPrefixEscapesGlob`、`TestRedisClusterClearPrefix`(需集群集成环境) |
 | FileStore | 自动创建目录；Put/Get/Delete/Pull/Increment/ClearPrefix 正确；带 Cache 前缀；TTL 过期惰性删除；原子写并发读不出现半写；`.lock`/临时文件/其它文件不被 ClearPrefix 删除；损坏文件返回错误；两个 FileStore 实例（同进程）并发 Increment 不丢计数；context 取消的锁等待返回错误；路径不可写报错 | `go test ./cache -run TestFile` |
 | DatabaseStore | SQLite 临时库 + `cache.CreateTable` 建表：Put/Get/Delete/Pull/Increment/ClearPrefix 正确；带 Cache 前缀；`cache:Foo` 与 `cache:foo` 是两个不同 key；TTL 过期惰性处理（已过期行不返回；正 TTL 最小 1ms）；`ClearPrefix` 转义 `%`/`_`/`!`、大小写敏感（不删不同大小写前缀），空 prefix 返回 `ErrEmptyPrefix`；key 超过 255 字符报错；payload 超过 65535 字节返回 `ErrValueTooLarge`；非法表名/`db==nil`/不支持方言报错；并发 `Pull` 只有一个成功，版本冲突时重试不返回虚假 miss 且不删除并发 Put 的新值；`Increment` 并发计数准确、新建设 TTL/已有保持 TTL、非整数 `ErrInvalidCounter`、溢出报错；`CreateTable` 的 MySQL/PostgreSQL DDL 含表/列注释，三方言均含索引；Put/Increment/ClearPrefix 的三方言 SQL（upsert、条件更新、LIKE 转义）有方言断言；`-race` 通过 | `go test ./cache -run TestDatabase`；`go test -race ./cache -run TestDatabase` |
 | 日志 | Cache 错误日志带 `component=cache`、`op`、`key`、`err`，不含 value；不另建日志输出 | `go test ./cache -run TestLog` |
@@ -408,7 +408,7 @@ cache/
 | 配置 | `CACHE_DRIVER=memory`（memory/redis/file/database）、`CACHE_PREFIX` 未设时取 `APP_NAME`（为空则 `app`；显式空串不加前缀）、`CACHE_REDIS_CONNECTION` 未设置或空串时取 `redis.Manager` 默认连接、`CACHE_FILE_PATH=storage/cache`、`CACHE_DB_CONNECTION` 未设置或空串时取 `database.Manager` 默认连接、`CACHE_DB_TABLE=cache_entries` |
 | 驱动构造 | 驱动注册表 `cache.RegisterDriver(name, factory)`；`cache.Open(cfg, cache.Dependencies{Env, Redis, DB, Logger})` 按 `CACHE_DRIVER` 查注册表并调用工厂（与 queue 一致）；内置 memory/redis/file/database 同注册表登记；`cache.New(store, prefix, logger)` 显式注入自定义适配器 |
 | Store 接口 | `Get/Put/Delete/Pull/Increment/ClearPrefix` 六个方法；自定义 Store 通过 `RegisterDriver` 扩展，不改 cache 包 |
-| 内置 Store | `MemoryStore`（进程内、惰性过期、无 Close）；`RedisStore`（复用 `*redis.Client`，Lua 原子 Pull/Increment，Scan 清前缀）；`FileStore`（单机目录持久化、SHA-256 文件名、临时文件+rename 原子写、全局文件锁 `gofrs/flock` 串行写、惰性过期、无后台清理）；`DatabaseStore`（复用 `database.Manager` 命名连接，单表 `cache_entries`，`key_hash` 主键 + `cache_key` 原始值，payload ≤ 65535 字节，Unix 毫秒 `expires_at` + `token` 乐观并发（Pull/Increment 冲突重试），方言 upsert，大小写敏感 ClearPrefix（LIKE 候选 + Go 精确过滤 + 分批删），惰性过期、无后台清理，需先迁移） |
+| 内置 Store | `MemoryStore`（进程内、惰性过期、无 Close）；`RedisStore`（复用 `*redis.Client`，Lua 原子 Pull/Increment，Scan 清前缀并转义 glob 元字符）；`FileStore`（单机目录持久化、SHA-256 文件名、临时文件+rename 原子写、全局文件锁 `gofrs/flock` 串行写、惰性过期、无后台清理）；`DatabaseStore`（复用 `database.Manager` 命名连接，单表 `cache_entries`，`key_hash` 主键 + `cache_key` 原始值，payload ≤ 65535 字节，Unix 毫秒 `expires_at` + `token` 乐观并发（Pull/Increment 冲突重试），方言 upsert，大小写敏感 ClearPrefix（LIKE 候选 + Go 精确过滤 + 分批删），惰性过期、无后台清理，需先迁移） |
 | 迁移 | `cache.CreateTable`/`cache.DropTable`；`examples/app` 与 `scaffold/_template/app` 默认迁移 `20261223_create_cache_entries.go` |
 | JSON | `encoding/json`；包级泛型函数 `Get/Put/Pull/Remember` + 别名 `PutForever/RememberForever`；ttl <= 0 不过期 |
 | Remember | 进程内 singleflight（按结果类型隔离）；loader 错误不缓存；loader panic recover 转 error；缓存读写错误返回 |

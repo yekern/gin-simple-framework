@@ -310,6 +310,44 @@ func TestRedis(t *testing.T) {
 	})
 }
 
+func TestRedisClearPrefixEscapesGlob(t *testing.T) {
+	cases := []struct {
+		name      string
+		prefix    string
+		lookalike string
+	}{
+		{name: "brackets", prefix: "app[1]", lookalike: "app1:k"},
+		{name: "wildcards", prefix: "a*b?c", lookalike: "axbyc:k"},
+		{name: "backslash", prefix: `a\b`, lookalike: "ab:k"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, mr, _ := openTestRedisStore(t, tc.prefix)
+			ctx := t.Context()
+			if err := Put(ctx, c, "k", "v", 0); err != nil {
+				t.Fatalf("Put = %v", err)
+			}
+			wantKey := normalizePrefix(tc.prefix) + "k"
+			if !mr.Exists(wantKey) {
+				t.Fatalf("expected key %q not seeded", wantKey)
+			}
+			if err := mr.Set(tc.lookalike, "keep"); err != nil {
+				t.Fatalf("seed lookalike %q: %v", tc.lookalike, err)
+			}
+
+			if err := c.ClearPrefix(ctx); err != nil {
+				t.Fatalf("ClearPrefix = %v", err)
+			}
+			if mr.Exists(wantKey) {
+				t.Fatalf("intended key %q still exists after ClearPrefix", wantKey)
+			}
+			if !mr.Exists(tc.lookalike) {
+				t.Fatalf("glob lookalike %q was deleted by ClearPrefix", tc.lookalike)
+			}
+		})
+	}
+}
+
 func TestRedisPrefixLayering(t *testing.T) {
 	mr := miniredis.RunT(t)
 	conn := redisTestConnection(mr.Addr())

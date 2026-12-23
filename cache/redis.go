@@ -28,6 +28,18 @@ return value`
 
 var errNilRedisClient = errors.New("cache: redis client is nil")
 
+var redisGlobEscaper = strings.NewReplacer(
+	`\`, `\\`,
+	`*`, `\*`,
+	`?`, `\?`,
+	`[`, `\[`,
+	`]`, `\]`,
+)
+
+func escapeRedisGlob(value string) string {
+	return redisGlobEscaper.Replace(value)
+}
+
 func init() {
 	if err := registerBuiltinDriver("redis", func(dc DriverContext) (Store, error) {
 		if dc.Redis == nil {
@@ -150,7 +162,7 @@ func (s *RedisStore) ClearPrefix(ctx context.Context, prefix string) error {
 	if s == nil || s.client == nil {
 		return errNilRedisClient
 	}
-	for key, err := range s.client.Scan(ctx, prefix+"*", 500) {
+	for key, err := range s.client.Scan(ctx, escapeRedisGlob(prefix)+"*", 500) {
 		if err != nil {
 			return err
 		}

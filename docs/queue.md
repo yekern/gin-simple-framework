@@ -509,7 +509,7 @@ func RegisterDriver(name string, factory DriverFactory) error
 - **Push**：`INSERT INTO <table> (id, queue, payload, attempts, available_at, reserved_until, created_at) VALUES (...)`；`delay > 0` 时 `available_at = now + delay`，否则 `now`；`reserved_until` 为 NULL。
 - **Reserve(queues)**：按 `queues` 顺序逐个队列尝试；不长时间持有事务、不持有事务执行作业：
   1. 查询该队列最早可领取任务：`WHERE queue = ? AND available_at <= ? AND (reserved_until IS NULL OR reserved_until <= ?) ORDER BY created_at ASC, id ASC LIMIT 1`；
-  2. 原子领取：`UPDATE <table> SET attempts = attempts + 1, reserved_until = ? WHERE id = ? AND (reserved_until IS NULL OR reserved_until <= ?)`（`reserved_until = now + Lease`）；`RowsAffected = 0` 表示被其他 worker 抢走，重试查询；`RowsAffected = 1` 则返回 `Reserved`（`Attempts` = 查询到的 attempts + 1，`Payload` = 查到的 payload）；
+  2. 原子领取：`UPDATE <table> SET attempts = attempts + 1, reserved_until = ? WHERE id = ? AND attempts = ? AND available_at <= ? AND (reserved_until IS NULL OR reserved_until <= ?)`（`reserved_until = now + Lease`；条件同时匹配读取到的 attempts 与 available_at，避免并发领取或 Release 退避被绕过）；`RowsAffected = 0` 表示被其他 worker 抢走或已不可领取，重试查询；`RowsAffected = 1` 则返回 `Reserved`（`Attempts` = 查询到的 attempts + 1，与数据库一致；`Payload` = 查到的 payload）；
   3. 三个数据库都用这条「条件 UPDATE」即可（不依赖 MySQL/Postgres 的 `FOR UPDATE SKIP LOCKED`，SQLite 也能跑）；多 worker 并发时可能空转重试，但不会重复领取。
 - **Renew**：`UPDATE ... SET reserved_until = now + Lease WHERE id = ? AND attempts = ? AND reserved_until IS NOT NULL AND reserved_until > now`；`RowsAffected = 1` 成功，否则返回 `false`（租约已丢）。
 - **Delete**：`DELETE FROM <table> WHERE id = ? AND attempts = ? AND reserved_until IS NOT NULL AND reserved_until > now`；`RowsAffected = 1` 成功，否则 `false`。

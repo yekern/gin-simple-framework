@@ -40,8 +40,9 @@ func init() {
 // atomic reservation and lease checks. It supports MySQL, PostgreSQL, and
 // SQLite and shares its connection lifecycle with database.Manager.
 type DatabaseDriver struct {
-	db    *gorm.DB
-	table string
+	db                 *gorm.DB
+	table              string
+	afterReserveSelect func() // test hook; nil outside tests
 }
 
 // NewDatabaseDriver wraps db as a queue driver using table. An empty table name
@@ -192,7 +193,8 @@ func (d *DatabaseDriver) Reserve(ctx context.Context, queues []string) (Reserved
 			" ORDER BY created_at ASC, id ASC LIMIT 1")
 	updateSQL := rebindPlaceholders(dialect,
 		"UPDATE "+table+" SET attempts = attempts + 1, reserved_until = ?"+
-			" WHERE id = ? AND (reserved_until IS NULL OR reserved_until <= ?)")
+			" WHERE id = ? AND attempts = ? AND available_at <= ?"+
+			" AND (reserved_until IS NULL OR reserved_until <= ?)")
 
 	for _, queue := range queues {
 		for {
@@ -210,8 +212,12 @@ func (d *DatabaseDriver) Reserve(ctx context.Context, queues []string) (Reserved
 			if scanErr != nil {
 				return nil, scanErr
 			}
+			if hook := d.afterReserveSelect; hook != nil {
+				hook()
+			}
 
-			res := db.WithContext(ctx).Exec(updateSQL, now+Lease.Milliseconds(), id, now)
+			res := db.WithContext(ctx).Exec(updateSQL,
+				now+Lease.Milliseconds(), id, attempts, now, now)
 			if res.Error != nil {
 				return nil, res.Error
 			}

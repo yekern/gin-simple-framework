@@ -159,6 +159,103 @@ func setDatabaseAvailableAt(t *testing.T, db *gorm.DB, table, id string, value i
 	}
 }
 
+func TestDatabaseReserveReleaseInterleaving(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("released job is reserved with consistent attempts", func(t *testing.T) {
+		driver, db := newDatabaseQueueTestDriver(t, "")
+		if err := driver.Push(ctx, "default", "id-interleave", []byte("payload"), 0); err != nil {
+			t.Fatalf("Push: %v", err)
+		}
+		var hookErr error
+		driver.afterReserveSelect = func() {
+			driver.afterReserveSelect = nil
+			second, err := driver.Reserve(ctx, []string{"default"})
+			if err != nil {
+				hookErr = fmt.Errorf("interleaved Reserve: %w", err)
+				return
+			}
+			if second == nil {
+				hookErr = fmt.Errorf("interleaved Reserve returned nil")
+				return
+			}
+			if second.Attempts() != 1 {
+				hookErr = fmt.Errorf("interleaved Attempts = %d, want 1", second.Attempts())
+				return
+			}
+			released, err := second.Release(ctx, 0)
+			if err != nil || !released {
+				hookErr = fmt.Errorf("interleaved Release = (%v, %v)", released, err)
+			}
+		}
+
+		reserved, err := driver.Reserve(ctx, []string{"default"})
+		if hookErr != nil {
+			t.Fatalf("hook: %v", hookErr)
+		}
+		if err != nil {
+			t.Fatalf("Reserve = %v", err)
+		}
+		if reserved == nil {
+			t.Fatal("Reserve returned nil after interleaved Release")
+		}
+		if reserved.Attempts() != 2 {
+			t.Fatalf("Reserved.Attempts() = %d, want 2", reserved.Attempts())
+		}
+		if n := dbScalarInt(t, db, "SELECT attempts FROM queue_jobs WHERE id = ?", "id-interleave"); n != 2 {
+			t.Fatalf("db attempts = %d, want 2", n)
+		}
+		if deleted, err := reserved.Delete(ctx); err != nil || !deleted {
+			t.Fatalf("Delete = (%v, %v)", deleted, err)
+		}
+	})
+
+	t.Run("released with delay is not claimed before available_at", func(t *testing.T) {
+		driver, db := newDatabaseQueueTestDriver(t, "")
+		if err := driver.Push(ctx, "default", "id-delay", []byte("payload"), 0); err != nil {
+			t.Fatalf("Push: %v", err)
+		}
+		var hookErr error
+		driver.afterReserveSelect = func() {
+			driver.afterReserveSelect = nil
+			second, err := driver.Reserve(ctx, []string{"default"})
+			if err != nil {
+				hookErr = fmt.Errorf("interleaved Reserve: %w", err)
+				return
+			}
+			if second == nil {
+				hookErr = fmt.Errorf("interleaved Reserve returned nil")
+				return
+			}
+			released, err := second.Release(ctx, time.Hour)
+			if err != nil || !released {
+				hookErr = fmt.Errorf("interleaved Release = (%v, %v)", released, err)
+			}
+		}
+
+		reserved, err := driver.Reserve(ctx, []string{"default"})
+		if hookErr != nil {
+			t.Fatalf("hook: %v", hookErr)
+		}
+		if err != nil {
+			t.Fatalf("Reserve = %v", err)
+		}
+		if reserved != nil {
+			t.Fatalf("Reserve claimed job before available_at: %+v", reserved)
+		}
+		if n := dbScalarInt(t, db, "SELECT attempts FROM queue_jobs WHERE id = ?", "id-delay"); n != 1 {
+			t.Fatalf("db attempts = %d, want 1", n)
+		}
+		var reservedUntil sql.NullInt64
+		if err := db.Raw("SELECT reserved_until FROM queue_jobs WHERE id = ?", "id-delay").Row().Scan(&reservedUntil); err != nil {
+			t.Fatalf("scan reserved_until: %v", err)
+		}
+		if reservedUntil.Valid {
+			t.Fatalf("reserved_until = %+v, want NULL", reservedUntil)
+		}
+	})
+}
+
 func TestDatabaseDriver(t *testing.T) {
 	ctx := context.Background()
 

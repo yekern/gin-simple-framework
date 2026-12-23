@@ -414,7 +414,7 @@ examples/auth/
 - 不做自定义 claims 签发（roles/tenant 等放 JWT）；需要时通过 `Provider.Find` 加载完整用户后从数据库/缓存取，避免旧 claims 过期问题。
 - 内置 Redis/Memory/数据库 `refresh_tokens` 三种 RefreshStore 实现（数据库实现见「数据库 RefreshStore（已实现，T71）」）；不把 refresh token 存进 access JWT 或 Cookie helper。
 - 不做 `auth.Manager`/全局容器/自动扫描模型/自动注册；多 guard 在业务装配处（routes/服务）显式构造并挂到路由组；不依赖反射注册用户类型。
-- 应用骨架不内置 auth：`app.Options.Packages` 仅保留给自定义扩展（内置 Database/Redis/Cache/Queue/Filesystem 按配置启用，不再有内置开关，见 [app.md](app.md)）；需要 JWT 时由业务在 `Routes` 中手动调用 `auth.JWTConfigFromEnv(a.Env, ...)`、构造 `auth.JWT[U]`、`Validate()` 再注入中间件；错误通过 `Routes` 返回 error 中止启动；没有用户概念的系统完全不引入 auth、不读取 `JWT_*`。
+- 应用骨架（框架 `app` 包）不内置 auth：`app.Options.Packages` 仅保留给自定义扩展（内置 Database/Redis/Cache/Queue/Filesystem 按配置启用，不再有内置开关，见 [app.md](app.md)）；`Options.Routes` 签名为 `func(*routing.Engine, *app.App) error`，需要 JWT 时由业务在 `Routes` 中手动调用 `auth.JWTConfigFromEnv(a.Env, ...)`、构造 `auth.JWT[U]`、`Validate()` 再注入中间件；错误通过 `Routes` 返回 error 中止启动；没有用户概念的系统完全不引入 auth、不读取 `JWT_*`。
 - 认证失败不返回具体原因（防探测）；日志/响应中不打印 token、密码、Secret。
 
 ## 数据库 RefreshStore（已实现，T71）

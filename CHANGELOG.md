@@ -2,6 +2,30 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.12.0 - 2026-12-23
+
+### 新增
+
+- **框架 `app` 装配包**：新增 `github.com/yekern/gin-simple-framework/app`（`app/app.go`、`app/packages.go`），导出 `Options`/`App`/`New`/`Run`/`Close`/`OnClose`/`Package`/`CommandPackage`，内置模块按配置前缀自动装配；原 `examples/app/internal/application` 的装配实现与 7 个装配测试迁入框架 `app/` 包，语义保持不变。
+
+### 变更
+
+- **破坏性：生成项目移除 `internal/application`**：`examples/app` 与 `gsf new` 双模板不再包含本地装配代码；`cmd/app/main.go` 只填 `app.Options` 并调用框架 `app.Run`；`internal/routes` 注册签名为 `func(*routing.Engine, *app.App) error`。
+- **破坏性：模板文件数变化**：完整版模板为 `examples/app` 的 19 个非测试文件 + `.gitignore`（20 个内嵌文件，含 `go.mod` 生成 21 个文件）；`--mini` 为 4 个内嵌文件（含 `go.mod` 生成 5 个文件）；`gsf new` 输出计数同步为 `(21 files)` / `(5 files)`。
+- 自定义扩展服务保存在 `Package` 实例上并经闭包注入 `Routes`/`Commands`；`App` 字段由框架固定，不提供扩展字段或服务定位器。
+- 文档同步：`docs/app.md`、`docs/scaffold.md`、`docs/README.md`、`docs/console.md`、`docs/auth.md`、`docs/tasks.md`、`AGENTS.md`（T84–T86 完成）。
+
+### 升级须知
+
+- 现有项目可保留本地 `internal/application`，但不会获得后续装配修正；切入框架装配需删除本地装配代码、改为导入 `github.com/yekern/gin-simple-framework/app`，并将 `routes.Register` 签名改为 `*app.App`，或直接使用 `gsf new` 重新生成项目。
+- 依赖 `gsf new` 输出文件数或模板中 `internal/application` 的脚本/测试需同步更新为完整版 21 个文件、`--mini` 5 个文件。
+
+### 验证
+
+- `go test -count=1 -v ./app -run '^(TestOptionsWiring|TestConfigDrivenAssembly|TestPackages|TestCustomPackages|TestClose|TestLazyConnections|TestConfigErrors)$'`；`go test -count=1 -v ./examples/app/...`；`go build ./examples/app/...`。
+- `go test -count=1 -v ./scaffold -run '^(TestGenerate|TestTemplate|TestGeneratedProject|TestMakeGeneratedProject)$'`；`go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand|TestNewErrors|TestVersion)$'`；`go test -race -count=1 ./scaffold -run '^TestGenerate$'`；`go build -o /dev/null ./cmd/gsf`。
+- `go vet ./...`；`gofmt -l .`；§6 文档链接检查通过。
+
 ## 1.11.0 - 2026-12-23
 
 ### 新增

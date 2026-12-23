@@ -6,9 +6,9 @@
 
 This repo is **docs-first**:
 
-- `docs/` contains 16 module design documents and `docs/tasks.md` (52 tasks, the single source of truth for task status).
-- Only **T01** (`config.Env`) is implemented. Everything under `examples/` shows the intended API but most examples do not compile until their modules are built.
-- Next task is **T02** (`config.AppFromEnv`); wait for user confirmation before starting it.
+- `docs/` contains 19 module design documents, `docs/configuration.md`, and `docs/tasks.md` (T01–T86, 86 tasks, the single source of truth for task status).
+- All framework modules, examples, and generators are implemented; examples and generated projects compile and run. Design docs are marked `已实现`; `docs/tasks.md` is `已确认`.
+- **T01–T86 are complete**; wait for user confirmation before starting new work.
 
 ## Architecture & Data Flow
 
@@ -27,41 +27,43 @@ This repo is **docs-first**:
 - **Redis/cache/queue**: `redis.Manager` handles standalone/sentinel/cluster and exposes Lua primitives. Cache and queue are driver registries selected by config (no `if/switch` dispatch). Built-in queue drivers are Redis and Database only.
 - **Auth**: single Laravel-style guard; JWT component is opt-in and manually wired. Access token is JWT; refresh token is opaque, hashed server-side, and consumed atomically.
 - **Schedule**: a short-lived process runs every minute and claims due tasks (multi-instance safe). Sync mode changes execution ordering only, not failure handling.
-- **App assembly**: `examples/app/internal/application` wires `Options` and `Package`/`CommandPackage` values; feature slices (routes, handlers, jobs, seeders) stay plain packages.
+- **App assembly**: framework `app` package (`app/app.go`, `app/packages.go`) wires `Options` and `Package`/`CommandPackage` values with config-driven built-in modules; feature slices (routes, handlers, jobs, seeders) stay plain packages.
 - **Logging**: all application code and examples use the project logging component (slog-based), never stdlib `log`/`log.Fatal`. Context propagation uses `logging.Into`/`logging.From`.
 
 ## Key Directories
 
 ```text
-config/          Only implemented package: Env, typed getters, Require, List, Group, Err
-docs/            docs/README.md index; docs/<module>.md designs; docs/tasks.md status/plan
+app/             Framework application assembly (Options/App/New/Run/Package/CommandPackage)
+cmd/gsf/         Scaffold and make CLI (cobra)
+config/ logging/ i18n/ validation/ web/ routing/ database/
+redis/ cache/ queue/ schedule/ auth/ filesystem/ console/   Framework packages
+str/ collection/ cast/ datetime/  Utility packages
+scaffold/        Project generator + embedded templates
+docs/            docs/README.md index; module designs; docs/tasks.md (T01–T86)
 docs/reviews/    Read-only dated review snapshots (never edited)
-examples/        Target usage examples per module; examples/app is the single-binary skeleton
+examples/        Runnable examples per module; examples/app is the single-binary skeleton
 go.mod, go.sum   Module definition and dependency hashes
 ```
 
-Future framework packages follow the module docs: `logging/`, `i18n/`, `validation/`, `web/`, `routing/`, `database/`, `redis/`, `cache/`, `queue/`, `schedule/`, `auth/`, `filesystem/`, `console/`, `console/commands/`.
+All packages above are implemented and documented in their module design files.
 
 ## Development Commands
 
 No Makefile, CI, or build scripts exist; acceptance commands live in `docs/tasks.md`.
 
 ```bash
-# T01 acceptance (exact command from docs/tasks.md)
-go test -count=1 -v ./config -run '^(TestEnvPrecedence|TestEnvTypes|TestEnvErrors|TestEnvFile|TestGroup)$'
-
 # Package tests
-go test -count=1 -v ./config
-go test -race -count=1 ./<pkg>        # required by tasks that test concurrency
+go test -count=1 -v ./<pkg>
+go test -race -count=1 ./<pkg>        # required for concurrency tests
 
-# Example build (only in the task that owns it; most examples fail to compile until their modules land)
-go build ./examples/<module>
+# Example builds
+go build ./examples/...
 
 # Static checks
 go vet ./<pkg>
 gofmt -l .
 
-# T52 full acceptance (docs/tasks.md §6)
+# Full acceptance (docs/tasks.md §6)
 go test -count=1 ./...
 go test -race -count=1 ./logging ./i18n ./redis ./cache ./queue ./schedule ./auth
 CGO_ENABLED=0 go test -count=1 ./database ./queue ./auth
@@ -88,24 +90,24 @@ test -z "$(gofmt -l .)"
 
 ## Important Files
 
-- `go.mod`, `go.sum` — module `github.com/yekern/gin-simple-framework`, Go 1.27.3, only `github.com/joho/godotenv v1.5.1`
-- `config/env.go` — implemented `Env` API; `config/env_test.go` — T01 tests and helper patterns
+- `go.mod`, `go.sum` — module `github.com/yekern/gin-simple-framework`, Go 1.27.3; key direct deps include gin, GORM + pure-Go SQLite, go-redis, AWS SDK v2, validator/v10, godotenv, JWT, cobra
+- `config/env.go` — `Env` API; `config/env_test.go` — env config tests and helper patterns
 - `docs/README.md` — documentation index
-- `docs/tasks.md` — task list, dependencies, acceptance commands, status
-- `docs/config.md` — confirmed config design (status `已确认`); other module docs are still `草稿`
-- `examples/config/main.go`, `examples/config/.env.example` — intended config usage
+- `docs/tasks.md` — task list, dependencies, acceptance commands, status (T01–T86 complete)
+- `docs/*.md` — module design docs (all `已实现`); `docs/config.md` owns env config design
+- `examples/config/main.go`, `examples/config/.env.example` — config example usage
 - `examples/app/cmd/app/main.go` — single-binary example entry
-- `examples/app/internal/application/app.go`, `packages.go` — app wiring blueprint
+- `app/app.go`, `app/packages.go` — framework application assembly (`Options`/`App`/`New`/`Run`/`Package`/`CommandPackage`)
 - `examples/app/internal/routes/routes.go`, `handler/user.go` — route/handler conventions
 - `.gitignore` — ignores `.env*` (except `.env.example`), `storage/`, logs, SQLite files, test/build artifacts
 
 ## Runtime/Tooling Preferences
 
 - **Go 1.27.3**, module `github.com/yekern/gin-simple-framework`. Standard Go toolchain only; no Makefile, linter config, or CI.
-- **Dependencies**: keep minimal; current direct dep is `godotenv` (used via `godotenv.Parse` per file). Third-party libraries (gin, GORM, go-redis, AWS SDK v2, validator/v10) are wrapped behind project facades so business code uses project types. Mentioned native exception: gin middleware mounts directly.
+- **Dependencies**: keep third-party surface minimal; direct deps cover gin, GORM, pure-Go SQLite, go-redis, AWS SDK v2, validator/v10, godotenv (via `godotenv.Parse` per file), JWT, cobra, and utility libs. Third-party libraries are wrapped behind project facades so business code uses project types. Mentioned native exception: gin middleware mounts directly.
 - **No CGO**: SQLite tests/builds run with `CGO_ENABLED=0`; do not use `mattn/go-sqlite3` or `gorm.io/driver/sqlite`.
 - **Test doubles**: unit tests use pure-Go SQLite, miniredis, `httptest`, in-memory/fake drivers; real service integration tests only run when env vars such as `TEST_MYSQL_DSN`, `TEST_POSTGRES_DSN`, or `TEST_S3_*` are set.
-- **Single artifact**: HTTP/CLI/queue/scheduler all live in one binary; examples under `examples/` compile against the project packages as modules land.
+- **Single artifact**: HTTP/CLI/queue/scheduler all live in one binary; examples under `examples/` compile against the implemented project packages.
 
 ## Testing & QA
 

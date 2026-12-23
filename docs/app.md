@@ -1,7 +1,7 @@
 # app 设计（应用骨架与装配）
 
-> 状态：已确认｜日期：2026-12-23
-> 装配归属（本次改版，T84–T86 待开始）：装配实现收进框架 `app` 包（`github.com/yekern/gin-simple-framework/app`）；生成项目删除 `internal/application`，只保留 `Options` 清单与业务扩展；自定义扩展服务由 `Package` 实例持有并经闭包注入（不往 `App` 加字段、不提供服务定位器）
+> 状态：已实现｜日期：2026-12-23
+> 装配归属（T84–T86 已实现）：装配实现收进框架 `app` 包（`github.com/yekern/gin-simple-framework/app`）；生成项目删除 `internal/application`，只保留 `Options` 清单与业务扩展；自定义扩展服务由 `Package` 实例持有并经闭包注入（不往 `App` 加字段、不提供服务定位器）
 > 模块装配：内置模块「配置即启用」，不再提供 `Database()/Redis()/Cache()/Queue()/Filesystem()` 构造函数；`Packages` 仅保留给开发者自定义扩展（见「配置即启用」）
 > 默认栈：SQLite + memory cache + database queue + local filesystem + 数据库 `refresh_tokens`（无 Redis 默认依赖）；默认迁移同时包含 `cache_entries`（切换 `CACHE_DRIVER=database` 即可用，无需另写迁移）
 > 用法示例：`examples/app/`
@@ -521,7 +521,7 @@ examples/app/
 | 自定义扩展入口 | `Options.Packages` 中的自定义包 `Configure` 先于 `env.Err()`、`Init` 在内置模块之后按顺序执行且可读取 `a.DB`/`a.Cache`；`Configure` 中 `RegisterDriver` 注册的自定义 cache/queue/filesystem 驱动可被环境驱动名选中（`Init` 注册过晚不生效）；`CommandPackage` 命令注册；nil/无名/重名包报错；服务保存在 Package 实例上、经闭包注入 Routes/Commands（`App` 字段固定）；`app` 包不提供内置构造器 | `go test -count=1 -v ./app -run '^(TestCustomPackages|TestPackages)$'` |
 | 惰性连接保持 | mysql/postgres/Redis 指向关闭端口时启动与 `--help`/`list` 成功，首次查询/命令失败；SQLite 仍由驱动在 `Open` 初始化；配置错误早失败且错误不含密码/DSN/token | `go test -count=1 -v ./app -run '^(TestLazyConnections|TestConfigErrors)$'` |
 
-### 验收（框架 app 装配改版，T84–T86）
+### 验收（框架 app 装配改版，T84–T86 已实现）
 
 | 场景 | 预期 | 验证 |
 |---|---|---|

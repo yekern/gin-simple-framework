@@ -1,13 +1,13 @@
 # scaffold 设计（新项目脚手架）
 
-> 状态：已确认｜日期：2026-12-23
-> 装配归属（本次改版，T84–T86 待开始）：装配实现归框架 `app` 包；模板删除 `internal/application/{app,packages}.go`，只保留 `Options` 清单与业务扩展接口；完整版模板 = `examples/app` 的 19 个非测试文件 + `.gitignore`（共 20 个内嵌文件，生成 21 个文件）；`--mini` 为 4 个内嵌文件（生成 5 个文件）；完整版仍按 `.env.example` 配置启用 SQLite/database queue，mini 无 `DB_*/REDIS_*/QUEUE_*` 时 `App.DB/Redis/Queue` 为 nil、Cache/Filesystem 默认可用（详见 [app.md](app.md)）
+> 状态：已实现｜日期：2026-12-23
+> 装配归属（T84–T86 已实现）：装配实现归框架 `app` 包；模板删除 `internal/application/{app,packages}.go`，只保留 `Options` 清单与业务扩展接口；完整版模板 = `examples/app` 的 19 个非测试文件 + `.gitignore`（共 20 个内嵌文件，生成 21 个文件）；`--mini` 为 4 个内嵌文件（生成 5 个文件）；完整版仍按 `.env.example` 配置启用 SQLite/database queue，mini 无 `DB_*/REDIS_*/QUEUE_*` 时 `App.DB/Redis/Queue` 为 nil、Cache/Filesystem 默认可用（详见 [app.md](app.md)）
 > 已实现基线：T53–T55（最小模板 + console CLI）
 > 已实现改版：默认完整版 + `--mini`（T68–T70，Q-11～Q-15 已确认；2026-12-23 按 T65–T67 cobra CLI 与 T71–T72 SQLite 默认栈重新评估后落地）
 > CLI 改版已实现：cobra CLI（T65–T67，见 [make.md](make.md) 的 Q-07～Q-10）
 > 实现：`cmd/gsf/`（CLI）与 `scaffold/`（生成器 + `_template/{app,mini}` 内嵌模板）；样板 `examples/scaffold/` 已在 T54 删除
 > 关联文档：[app.md](app.md)、[console.md](console.md)
-> 确认方式：基线按默认决策确认（Q-01～Q-06）；模板模式改版按默认值确认 Q-11～Q-15（A 方案、`--mini` 唯一开关、排在 cobra CLI 与认证 SQLite 改版之后）；框架 `app` 装配改版决策 Q-16～Q-18 已确认（T84–T86 待开始，模板与示例在实现时切换）
+> 确认方式：基线按默认决策确认（Q-01～Q-06）；模板模式改版按默认值确认 Q-11～Q-15（A 方案、`--mini` 唯一开关、排在 cobra CLI 与认证 SQLite 改版之后）；框架 `app` 装配改版决策 Q-16～Q-18 已确认（T84–T86 已实现，模板与示例已切换）
 
 ## 一句话
 
@@ -20,8 +20,8 @@
 - 完整复制 `examples/app` 不能开箱运行：它通过 `.env.example` 配置启用 Database/Queue（Cache/Filesystem 始终装配，Redis 可选）并手动接入 JWT 示例，缺 `.env`（或 `JWT_SECRET` 等最小配置）时 `go run ./cmd/app --help` 初始化失败；T71–T72 后默认栈已是 SQLite + memory cache + database queue + local filesystem，不需要 Redis，`.env.example` 即最小配置。
 - 新需求（已实现，T68–T70）：默认 `gsf new` 改为完整版（复制 `examples/app` 的非测试文件，直接获得迁移/填充/队列/认证等完整能力），只有显式 `--mini` 才生成最小可运行骨架；T65–T67（cobra CLI）与 T71–T72（SQLite 默认栈）先行落地，T68 双模板、T69 `new --mini`、T70 文档收尾均已完成。
 - 配套认证改版（T71–T72 已完成，见 [auth.md](auth.md)）：`auth` 内置数据库 RefreshStore（表 `refresh_tokens`），`examples/app` 默认栈已切换为 SQLite + memory cache + database queue + local filesystem（Redis 可选、不默认启用）；完整版模板同步该默认栈，默认验收不需要 Redis/miniredis。
-- 缓存数据库驱动（已完成，见 [cache.md](cache.md)）：`cache` 新增内置 `database` 驱动与 `cache_entries` 迁移辅助；`examples/app` 与完整版模板增加 `20261223_create_cache_entries.go` 默认迁移（T74 时完整版模板为 21 个非测试文件 / 22 个内嵌文件 / 生成 23 个文件；T84–T86 删除 `internal/application` 后见 §6.1），默认 `CACHE_DRIVER=memory` 不变。
-- 框架装配改版（T84–T86 待开始）：装配实现移入框架 `app` 包，生成项目删除 `internal/application` 并只保留 `Options` 清单与业务扩展；完整版生成 21 个文件、`--mini` 生成 5 个文件；详见 [app.md](app.md)「装配：框架 `app` 包」与本文 Q-16～Q-18。
+- 缓存数据库驱动（已完成，见 [cache.md](cache.md)）：`cache` 新增内置 `database` 驱动与 `cache_entries` 迁移辅助；`examples/app` 与完整版模板增加 `20261223_create_cache_entries.go` 默认迁移（T74 时完整版模板为 21 个非测试文件 / 22 个内嵌文件 / 生成 23 个文件；T84–T85 删除 `internal/application` 后见 §6.1），默认 `CACHE_DRIVER=memory` 不变。
+- 框架装配改版（T84–T86 已完成）：装配实现移入框架 `app` 包，生成项目删除 `internal/application` 并只保留 `Options` 清单与业务扩展；完整版生成 21 个文件、`--mini` 生成 5 个文件；详见 [app.md](app.md)「装配：框架 `app` 包」与本文 Q-16～Q-18。
 
 ## 2. 方案对比（已确认）
 
@@ -207,7 +207,7 @@ scaffold/
 
 ## 9. 开发任务
 
-任务拆分与状态见 [`tasks.md`](tasks.md)：T53（`scaffold` 生成器与最小模板）、T54（`cmd/gsf` CLI 并删除样板）、T55（生成项目 E2E、文档与收尾）；模板模式改版（T68–T70 已完成）：T68（双模板与 `Mini`）、T69（`gsf new --mini` 与输出/测试更新）、T70（文档与 1.8.0 收尾）；框架 `app` 装配改版（T84–T86 待开始）：T84（框架 `app` 包与 `examples/app` 切换）、T85（模板与脚手架/CLI 测试同步）、T86（文档与 1.12.0 收尾）。
+任务拆分与状态见 [`tasks.md`](tasks.md)：T53（`scaffold` 生成器与最小模板）、T54（`cmd/gsf` CLI 并删除样板）、T55（生成项目 E2E、文档与收尾）；模板模式改版（T68–T70 已完成）：T68（双模板与 `Mini`）、T69（`gsf new --mini` 与输出/测试更新）、T70（文档与 1.8.0 收尾）；框架 `app` 装配改版（T84–T86 已完成）：T84（框架 `app` 包与 `examples/app` 切换）、T85（模板与脚手架/CLI 测试同步）、T86（文档与 1.12.0 收尾）。
 
 ### Q-11～Q-15（已确认，按默认值）
 

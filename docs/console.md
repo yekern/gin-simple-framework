@@ -125,7 +125,7 @@ Usage: app <command> [flags] [args]
 Run 'app list' to see available commands.
 ```
 
-接入框架自带命令（`console` 包本身只内置 `help`/`list`/`--version`,不自动注册任何业务或框架命令;以下在 `main` 顶层 import 后由调用方显式注册;单二进制应用骨架由框架 `app.New` 固定注册 `serve`/`route:list`/`schedule:run`/`schedule:work` 并按配置启用情况追加 `db:*`/`queue:work`):
+接入框架自带命令（`console` 包本身只内置 `help`/`list`/`--version`,不自动注册任何业务或框架命令;以下在 `main` 顶层 import 后由调用方显式注册;单二进制应用骨架由框架 `app` 包的 `app.New` 固定注册 `serve`/`route:list`/`schedule:run`/`schedule:work` 并按配置启用情况追加 `db:*`/`queue:work`):
 
 ```go
 // 文件顶部 import:

@@ -1,7 +1,7 @@
 # scaffold 设计（新项目脚手架）
 
 > 状态：已确认｜日期：2026-12-23
-> 用法示例：`examples/scaffold/`（样板；生成器/模板已迁入 `scaffold/`，CLI 在 T54 提升为 `cmd/gsf` 后删除样板）
+> 实现：`cmd/gsf/`（CLI）与 `scaffold/`（生成器 + `_template/app` 内嵌模板）；样板 `examples/scaffold/` 已在 T54 删除
 > 关联文档：[app.md](app.md)、[console.md](console.md)
 > 确认方式：按默认决策确认（Q-01～Q-06 全部采用默认值）
 
@@ -134,7 +134,7 @@ scaffold/
 └── _template/app/...
 ```
 
-样板 `examples/scaffold/` 的生成器与模板已在 T53 迁入 `scaffold/scaffold.go` 与 `scaffold/_template/app`；样板 `main.go` 在 T54 提升为 `cmd/gsf` 后删除整个样板目录。
+生成器与模板已在 T53 迁入 `scaffold/scaffold.go` 与 `scaffold/_template/app`；样板 `main.go` 在 T54 提升为 `cmd/gsf/`，样板目录 `examples/scaffold/` 已删除。
 
 ## 7. 默认值（已确认）
 

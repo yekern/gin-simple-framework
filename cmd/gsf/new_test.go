@@ -34,7 +34,7 @@ func TestNewCommand(t *testing.T) {
 		if errOut != "" {
 			t.Fatalf("stderr = %q, want empty", errOut)
 		}
-		want := fmt.Sprintf("created %s (7 files)\nnext: cd %s && go run ./cmd/app\n", dir, dir)
+		want := fmt.Sprintf("created %s (22 files)\nnext: cd %s && cp .env.example .env && go run ./cmd/app\n", dir, dir)
 		if out != want {
 			t.Fatalf("stdout = %q, want %q", out, want)
 		}
@@ -42,6 +42,87 @@ func TestNewCommand(t *testing.T) {
 			t.Errorf("go.mod missing default module:\n%s", got)
 		}
 		if got := readFile(t, filepath.Join(dir, ".env.example")); !strings.Contains(got, "APP_NAME=demo-app\n") {
+			t.Errorf(".env.example missing default APP_NAME:\n%s", got)
+		}
+		for _, rel := range []string{
+			".env.example",
+			".gitignore",
+			"go.mod",
+			"cmd/app/main.go",
+			"commands/commands.go",
+			"factories/user_factory.go",
+			"internal/application/app.go",
+			"internal/application/packages.go",
+			"internal/handler/user.go",
+			"internal/model/user.go",
+			"internal/routes/routes.go",
+			"jobs/send_welcome_email.go",
+			"lang/messages.go",
+			"migrations/20261222_create_refresh_tokens.go",
+			"migrations/20261222_create_queue_jobs.go",
+			"seeders/user_seeder.go",
+		} {
+			if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+				t.Errorf("generated file %s missing: %v", rel, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".env")); !os.IsNotExist(err) {
+			t.Errorf(".env should not be auto-created: stat err = %v", err)
+		}
+	})
+
+	t.Run("module flag before positional argument", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "ignored-dir")
+		code, out, errOut := runApp(t, "dev", "new", "--module", "github.com/acme/demo", "--no-tidy", dir)
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+		}
+		if !strings.Contains(out, "created "+dir+" (22 files)\n") || !strings.Contains(out, "cp .env.example .env") {
+			t.Errorf("stdout = %q", out)
+		}
+		if got := readFile(t, filepath.Join(dir, "go.mod")); !strings.Contains(got, "module github.com/acme/demo\n") {
+			t.Errorf("go.mod missing --module value:\n%s", got)
+		}
+		mainGo := readFile(t, filepath.Join(dir, "cmd/app/main.go"))
+		if !strings.Contains(mainGo, `"github.com/acme/demo/internal/application"`) {
+			t.Errorf("main.go missing rewritten module import:\n%s", mainGo)
+		}
+		if strings.Contains(mainGo, "examples/app/internal") {
+			t.Errorf("main.go kept template module prefix:\n%s", mainGo)
+		}
+		if !strings.Contains(mainGo, "application.Database()") {
+			t.Errorf("main.go should be the full template:\n%s", mainGo)
+		}
+	})
+
+	t.Run("flags after positional argument", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "after-flags")
+		code, out, errOut := runApp(t, "dev", "new", dir, "--module", "github.com/acme/after", "--no-tidy")
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+		}
+		if !strings.Contains(out, "created "+dir+" (22 files)\n") || !strings.Contains(out, "cp .env.example .env") {
+			t.Errorf("stdout = %q", out)
+		}
+		if got := readFile(t, filepath.Join(dir, "go.mod")); !strings.Contains(got, "module github.com/acme/after\n") {
+			t.Errorf("go.mod missing --module value:\n%s", got)
+		}
+	})
+
+	t.Run("mini flag creates minimal project and prints next steps", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "mini-app")
+		code, out, errOut := runApp(t, "dev", "new", "--mini", "--no-tidy", dir)
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
+		}
+		if errOut != "" {
+			t.Fatalf("stderr = %q, want empty", errOut)
+		}
+		want := fmt.Sprintf("created %s (7 files)\nnext: cd %s && go run ./cmd/app\n", dir, dir)
+		if out != want {
+			t.Fatalf("stdout = %q, want %q", out, want)
+		}
+		if got := readFile(t, filepath.Join(dir, ".env.example")); !strings.Contains(got, "APP_NAME=mini-app\n") {
 			t.Errorf(".env.example missing default APP_NAME:\n%s", got)
 		}
 		for _, rel := range []string{
@@ -57,40 +138,20 @@ func TestNewCommand(t *testing.T) {
 				t.Errorf("generated file %s missing: %v", rel, err)
 			}
 		}
-	})
-
-	t.Run("module flag before positional argument", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "ignored-dir")
-		code, out, errOut := runApp(t, "dev", "new", "--module", "github.com/acme/demo", "--no-tidy", dir)
-		if code != 0 {
-			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
-		}
-		if !strings.Contains(out, "created "+dir+" (7 files)\n") {
-			t.Errorf("stdout = %q", out)
-		}
-		if got := readFile(t, filepath.Join(dir, "go.mod")); !strings.Contains(got, "module github.com/acme/demo\n") {
-			t.Errorf("go.mod missing --module value:\n%s", got)
-		}
-		mainGo := readFile(t, filepath.Join(dir, "cmd/app/main.go"))
-		if !strings.Contains(mainGo, `"github.com/acme/demo/internal/application"`) {
-			t.Errorf("main.go missing rewritten module import:\n%s", mainGo)
-		}
-		if strings.Contains(mainGo, "examples/app/internal") {
-			t.Errorf("main.go kept template module prefix:\n%s", mainGo)
+		if _, err := os.Stat(filepath.Join(dir, "internal/handler/user.go")); !os.IsNotExist(err) {
+			t.Errorf("mini project should not include full-template user handler: stat err = %v", err)
 		}
 	})
 
-	t.Run("flags after positional argument", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "after-flags")
-		code, out, errOut := runApp(t, "dev", "new", dir, "--module", "github.com/acme/after", "--no-tidy")
+	t.Run("mini flag after positional argument", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "mini-after")
+		code, out, errOut := runApp(t, "dev", "new", dir, "--mini", "--no-tidy")
 		if code != 0 {
 			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 		}
-		if !strings.Contains(out, "created "+dir+" (7 files)\n") {
-			t.Errorf("stdout = %q", out)
-		}
-		if got := readFile(t, filepath.Join(dir, "go.mod")); !strings.Contains(got, "module github.com/acme/after\n") {
-			t.Errorf("go.mod missing --module value:\n%s", got)
+		want := fmt.Sprintf("created %s (7 files)\nnext: cd %s && go run ./cmd/app\n", dir, dir)
+		if out != want {
+			t.Errorf("stdout = %q, want %q", out, want)
 		}
 	})
 
@@ -114,7 +175,7 @@ func TestNewCommand(t *testing.T) {
 		if errOut != "" {
 			t.Fatalf("stderr = %q, want empty", errOut)
 		}
-		for _, want := range []string{"Usage:", "gsf new", "--module", "--no-tidy"} {
+		for _, want := range []string{"Usage:", "gsf new", "--module", "--no-tidy", "--mini"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("help missing %q:\n%s", want, out)
 			}
@@ -214,7 +275,7 @@ func TestNewErrors(t *testing.T) {
 		if !strings.Contains(errOut, "go mod tidy") || strings.Contains(errOut, "Usage:") {
 			t.Errorf("stderr = %q, want go mod tidy error without usage", errOut)
 		}
-		for _, rel := range []string{"go.mod", ".env.example", "cmd/app/main.go", "internal/application/app.go"} {
+		for _, rel := range []string{"go.mod", ".env.example", "cmd/app/main.go", "internal/application/app.go", "internal/handler/user.go"} {
 			if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
 				t.Errorf("generated file %s not retained: %v", rel, err)
 			}

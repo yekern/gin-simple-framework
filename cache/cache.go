@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -115,7 +116,16 @@ type Cache struct {
 	store  Store
 	prefix string // normalized, includes trailing ':' when non-empty
 	logger *slog.Logger
-	group  singleflight.Group
+	groups sync.Map // map[reflect.Type]*singleflight.Group; isolates Remember by result type
+}
+
+func (c *Cache) rememberGroup[T any]() *singleflight.Group {
+	key := reflect.TypeFor[T]()
+	if group, ok := c.groups.Load(key); ok {
+		return group.(*singleflight.Group)
+	}
+	group, _ := c.groups.LoadOrStore(key, &singleflight.Group{})
+	return group.(*singleflight.Group)
 }
 
 // New creates a Cache around an explicit Store. A nil logger uses
@@ -310,7 +320,7 @@ func Remember[T any](ctx context.Context, c *Cache, key string, ttl time.Duratio
 		return value, nil
 	}
 
-	v, err, _ := c.group.Do(fullKey, func() (any, error) {
+	v, err, _ := c.rememberGroup[T]().Do(fullKey, func() (any, error) {
 		result, runErr := func() (res rememberResult[T], err error) {
 			defer func() {
 				if r := recover(); r != nil {

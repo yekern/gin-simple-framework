@@ -563,6 +563,58 @@ func TestGeneric(t *testing.T) {
 	})
 }
 
+func TestRememberSameKeyDifferentTypes(t *testing.T) {
+	mem := NewMemory()
+	c := New(mem, "cache", nil)
+	ctx := t.Context()
+
+	var mapCalls, sliceCalls atomic.Int32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var gotMap map[string]int
+	var mapErr error
+	var gotSlice []string
+	var sliceErr error
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		gotMap, mapErr = Remember(ctx, c, "shared-types", time.Minute, func(context.Context) (map[string]int, error) {
+			mapCalls.Add(1)
+			time.Sleep(20 * time.Millisecond)
+			return map[string]int{"a": 1}, nil
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		gotSlice, sliceErr = Remember(ctx, c, "shared-types", time.Minute, func(context.Context) ([]string, error) {
+			sliceCalls.Add(1)
+			time.Sleep(20 * time.Millisecond)
+			return []string{"x", "y"}, nil
+		})
+	}()
+	close(start)
+	wg.Wait()
+
+	if mapErr != nil {
+		t.Fatalf("map Remember error = %v", mapErr)
+	}
+	if sliceErr != nil {
+		t.Fatalf("slice Remember error = %v", sliceErr)
+	}
+	if !reflect.DeepEqual(gotMap, map[string]int{"a": 1}) {
+		t.Fatalf("map result = %#v", gotMap)
+	}
+	if !reflect.DeepEqual(gotSlice, []string{"x", "y"}) {
+		t.Fatalf("slice result = %#v", gotSlice)
+	}
+	if mapCalls.Load() != 1 || sliceCalls.Load() != 1 {
+		t.Fatalf("loader calls map=%d slice=%d, want 1 each", mapCalls.Load(), sliceCalls.Load())
+	}
+}
+
 func TestRemember(t *testing.T) {
 	t.Run("hit does not call loader", func(t *testing.T) {
 		mem := NewMemory()

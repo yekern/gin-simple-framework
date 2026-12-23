@@ -1,6 +1,7 @@
 # app 设计（应用骨架与装配）
 
-> 状态：已实现｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-23
+> 默认栈：SQLite + memory cache + database queue + local filesystem + 数据库 `refresh_tokens`（无 Redis 默认依赖）；需要 Redis 时显式把 `application.Redis()` 加入 `Packages` 并切换对应驱动
 > 用法示例：`examples/app/`
 > 关联文档：[config.md](config.md)、[logging.md](logging.md)、[web.md](web.md)、[routing.md](routing.md)、[database.md](database.md)、[redis.md](redis.md)、[cache.md](cache.md)、[queue.md](queue.md)、[schedule.md](schedule.md)、[auth.md](auth.md)、[filesystem.md](filesystem.md)、[console.md](console.md)、[validation.md](validation.md)、[i18n.md](i18n.md)
 
@@ -115,11 +116,11 @@ func main() {
 		Version:  version,
 		Messages: lang.Messages(),
 		// 完整应用按顺序列出要启用的模块；简单 API 不填 Packages 即可只启动 web。
-		// 顺序即初始化顺序：依赖方排在后面（Database/Redis 在 Cache/Queue 前）。
+		// 默认 SQLite + memory cache + database queue，不需要 Redis；
+		// 需要 Redis 缓存/队列/调度锁时再把 application.Redis() 加入列表并切换对应驱动。
 		// 认证（JWT）不在框架装配里：需要时由业务在 routes.Register 里手动构造并注入。
 		Packages: []application.Package{
 			application.Database(),
-			application.Redis(),
 			application.Cache(),
 			application.Queue(),
 			application.Filesystem(),
@@ -303,9 +304,6 @@ func Register(r *routing.Engine, a *application.App) error {
 	if a.DB == nil || a.Cache == nil || a.Queue == nil {
 		return errors.New("示例用户路由需要启用 Database/Cache/Queue Package")
 	}
-	if a.Redis == nil {
-		return errors.New("示例 /me 与 /auth/login 需要启用 Redis Package")
-	}
 	h := handler.New(a.DB.Default(), a.Cache, a.Queue, a.Filesystem, a.Translator)
 
 	api := r.Group("/api/v1").Name("api.")
@@ -324,7 +322,7 @@ func Register(r *routing.Engine, a *application.App) error {
 		Issuer:       jwtCfg.Issuer,
 		TTL:          jwtCfg.TTL,
 		RefreshTTL:   jwtCfg.RefreshTTL,
-		RefreshStore: auth.NewRedisRefreshStore(a.Redis.Default()),
+		RefreshStore: auth.NewDatabaseRefreshStore(a.DB.Default()),
 		Provider:     auth.GORMProvider[model.User]{DB: a.DB.Default()},
 	}
 	if err := guard.Validate(); err != nil {
@@ -351,10 +349,12 @@ APP_NAME=my-app
 APP_ENV=local
 APP_DEBUG=true
 DB_DRIVER=sqlite
+QUEUE_DRIVER=database
+CACHE_DRIVER=memory
 JWT_SECRET=change-me-to-a-long-random-secret-at-least-32-bytes
 ```
 
-说明：示例启用了全部 `Packages`，需要本机 Redis（默认 `127.0.0.1:6379`）；SQLite 文件默认 `storage/database.sqlite`；SQLite 使用纯 Go 驱动（`modernc.org/sqlite`，无需 CGO）。`JWT_SECRET` 只因为示例的 `/me` 路由手动接入了 auth 才需要——不用用户认证的项目可删掉该路由和 `JWT_SECRET`，应用骨架本身不读取 `JWT_*`。其它配置都有默认值，需要时再查询文档覆盖。
+说明：示例默认启用 Database/Cache/Queue/Filesystem，使用 SQLite + memory cache + database queue + local filesystem，不需要 Redis；SQLite 文件默认 `storage/database.sqlite`，SQLite 使用纯 Go 驱动（`modernc.org/sqlite`，无需 CGO）。需要 Redis 缓存/队列/调度锁时显式把 `application.Redis()` 加入 `Packages` 并切换对应驱动。`JWT_SECRET` 只因为示例的 `/me` 路由手动接入了 auth 才需要——不用用户认证的项目可删掉该路由和 `JWT_SECRET`，应用骨架本身不读取 `JWT_*`。其它配置都有默认值，需要时再查询文档覆盖。
 
 | 配置域 | 文档 |
 |---|---|
@@ -451,13 +451,13 @@ examples/app/
 | 模块列表循环 | `Packages` 中有 nil/无名/重名时 `New` 返回错误；所有模块先 `Configure` 再统一 `env.Err()`，再按列表顺序 `Init`；顺序依赖（Cache(redis) 在 Redis 后、Queue 在 Database/Redis 后）错误时启动失败并关闭已初始化模块；实现 `CommandPackage` 的模块命令自动注册，未列出的模块不注册 | `go test ./examples/app/internal/application -run TestPackages` |
 | 认证可选 | `internal/application` 不读 `JWT_*`、不要求 `JWT_SECRET`、不 import `auth`；示例 `/me` 与 `/auth/login` 只在 `routes.go` 手动构造 guard 并 `Validate`（`handler`/`model` 保留用户示例并按需删除）；失败经 `Routes` error 让启动失败并关闭已打开资源 | `go test ./examples/app/internal/routes -run TestAuthOptional` |
 | 配置错误早失败 | 仅已启用模块 + 业务代码：缺 `DB_DATABASE`、非法 `APP_DEBUG` 等在启动时一次报错并退出非零；示例手动接入 auth 时 `JWT_SECRET` 过短也由 routes 返回错误；错误不含密码/DSN/token；已打开资源在失败路径关闭 | `go test ./examples/app/internal/application -run TestConfigErrors` |
-| HTTP 链路 | 种子用户登录 `POST /api/v1/auth/login` 返回 access+refresh token；带 access token 请求 `GET /api/v1/me` 返回当前用户；`POST /api/v1/users` 校验、入库、派发欢迎邮件；`GET /api/v1/users/:id`（id 必须为数字，否则 40400）走 cache；仅启用部分 Packages 时 routes 返回启动错误而非请求期 panic | `go test ./examples/app -run TestHTTPFlow`（临时 sqlite + miniredis，断言 token/JSON/状态码） |
+| HTTP 链路 | 种子用户登录 `POST /api/v1/auth/login` 返回 access+refresh token（refresh 存 `refresh_tokens`）；带 access token 请求 `GET /api/v1/me` 返回当前用户；`POST /api/v1/users` 校验、入库、派发欢迎邮件；`GET /api/v1/users/:id`（id 必须为数字，否则 40400）走 cache；仅启用部分 Packages 时 routes 返回启动错误而非请求期 panic | `go test ./examples/app -run TestHTTPFlow`（临时 SQLite + memory cache + database queue，无 Redis，断言 token/JSON/状态码） |
 | 优雅停机 | `SIGINT/SIGTERM` 后不再接新请求、等待在途请求（≤ `HTTP_SHUTDOWN_TIMEOUT`）、返回后关闭 DB/Redis/日志 | `go test ./web -run TestServer`、`go test ./examples/app -run TestShutdown` |
 | 数据库迁移/填充 | `./app db:migrate` 建表并记录 `schema_migrations`；重复执行无副作用；`./app db:seed` 全部执行；`./app db:seed users` 只跑一个；`./app db:migrate:status` 输出状态表 | `go test ./database -run TestSchemaMigration`、`go test ./examples/app -run TestDBCommands`（sqlite 临时库） |
 | 队列 worker | `./app queue:work --once` 消费一个任务并打印结果；`./app queue:work --queue=high,default` 阻塞消费；`SendWelcomeEmail.Handle` 被调用；`QueueEvents` 注册的回调触发；传了 `Jobs`/`QueueEvents` 但未启用 Queue、传了 `Seeders` 但未启用 Database 时 `New` 报错 | `go test ./queue -run TestWorker`、`go test ./examples/app/internal/application -run TestOptionsRequiresPackage`（miniredis） |
 | 定时任务 | `./app schedule:run` 执行到期任务；`./app schedule:work` 按分钟循环且取消后退出；多实例共享同一 Redis Locker 时同一任务同一分钟只执行一次 | `go test ./schedule -run TestMinuteClaim`、`go test ./examples/app -run TestScheduleCommands` |
 | 资源关闭 | 命令返回/停机后 DB、Redis、文件系统、日志文件均关闭；`New` 失败路径无泄漏；`os.Exit` 不跳过 `Run` 内的关闭 | `go test ./examples/app/internal/application -run TestClose` |
-| 最小化配置 | `examples/app/.env.example` 只包含 `APP_NAME`/`APP_ENV`/`APP_DEBUG`/`DB_DRIVER`/`JWT_SECRET` 等最小项，其余配置默认值生效；文档索引可查全部可选键；示例在最小 `.env` + 本机 Redis 下可启动 | `go test ./examples/app -run TestMinimalConfig` |
+| 最小化配置 | `examples/app/.env.example` 只包含 `APP_NAME`/`APP_ENV`/`APP_DEBUG`/`DB_DRIVER`/`QUEUE_DRIVER`/`CACHE_DRIVER`/`JWT_SECRET` 等最小项，其余配置默认值生效；文档索引可查全部可选键；示例在最小 `.env`（SQLite，无 Redis）下可启动 | `go test ./examples/app -run TestMinimalConfig` |
 
 ## 默认值（已确认）
 

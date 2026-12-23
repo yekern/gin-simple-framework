@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,8 +14,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/alicebob/miniredis/v2"
 
 	"github.com/yekern/gin-simple-framework/auth"
 	"github.com/yekern/gin-simple-framework/config"
@@ -90,25 +87,12 @@ func newTestEnv(t *testing.T, values map[string]string) *config.Env {
 	return config.NewEnv(filepath.Join(t.TempDir(), ".env"))
 }
 
-func miniRedisHostPort(t *testing.T, mr *miniredis.Miniredis) (string, int) {
-	t.Helper()
-	host, portText, err := net.SplitHostPort(mr.Addr())
-	if err != nil {
-		t.Fatalf("split miniredis addr: %v", err)
-	}
-	port, err := strconv.Atoi(portText)
-	if err != nil {
-		t.Fatalf("parse miniredis port: %v", err)
-	}
-	return host, port
-}
-
 func fullOptions(env *config.Env, queueEvents func(*queue.Queue) *queue.Queue) application.Options {
 	return application.Options{
 		Version:     "1.0.0",
 		Env:         env,
 		Messages:    lang.Messages(),
-		Packages:    []application.Package{application.Database(), application.Redis(), application.Cache(), application.Queue(), application.Filesystem()},
+		Packages:    []application.Package{application.Database(), application.Cache(), application.Queue(), application.Filesystem()},
 		Routes:      routes.Register,
 		Jobs:        jobs.All(),
 		Seeders:     seeders.All(),
@@ -183,8 +167,6 @@ func doJSON(t *testing.T, handler http.Handler, method, path string, body any, t
 
 func TestHTTPFlow(t *testing.T) {
 	ctx := context.Background()
-	mr := miniredis.RunT(t)
-	host, port := miniRedisHostPort(t, mr)
 	tmp := t.TempDir()
 
 	env := newTestEnv(t, map[string]string{
@@ -193,10 +175,8 @@ func TestHTTPFlow(t *testing.T) {
 		"APP_DEBUG":       "false",
 		"DB_DRIVER":       "sqlite",
 		"DB_DATABASE":     filepath.Join(tmp, "database.sqlite"),
-		"REDIS_HOST":      host,
-		"REDIS_PORT":      strconv.Itoa(port),
 		"CACHE_DRIVER":    "memory",
-		"QUEUE_DRIVER":    "redis",
+		"QUEUE_DRIVER":    "database",
 		"FILESYSTEM_ROOT": filepath.Join(tmp, "storage"),
 		"JWT_SECRET":      testJWTSecret,
 	})
@@ -397,14 +377,17 @@ func TestDBCommands(t *testing.T) {
 		if out := mustRunCommand(t, app, "db:migrate"); !strings.Contains(out, "migrate: ok") {
 			t.Fatalf("second db:migrate output = %q", out)
 		}
-		if n := countRows(t, app, "SELECT COUNT(*) FROM schema_migrations"); n != 1 {
-			t.Fatalf("schema_migrations rows = %d, want 1", n)
+		if n := countRows(t, app, "SELECT COUNT(*) FROM schema_migrations"); n != 3 {
+			t.Fatalf("schema_migrations rows = %d, want 3", n)
 		}
 		if !app.DB.Default().Migrator().HasTable("users") {
 			t.Fatal("users table was not created")
 		}
 		out := mustRunCommand(t, app, "db:migrate:status")
-		for _, want := range []string{"ID", "STATUS", "BATCH", "APPLIED_AT", "20261222_create_users", "applied"} {
+		for _, want := range []string{
+			"ID", "STATUS", "BATCH", "APPLIED_AT", "applied",
+			"20261222_create_users", "20261222_create_refresh_tokens", "20261222_create_queue_jobs",
+		} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("db:migrate:status missing %q:\n%s", want, out)
 			}
@@ -535,7 +518,8 @@ func TestMinimalConfig(t *testing.T) {
 		activeKeys[strings.TrimSpace(key)] = strings.TrimSpace(value)
 	}
 	wantKeys := map[string]bool{
-		"APP_NAME": true, "APP_ENV": true, "APP_DEBUG": true, "DB_DRIVER": true, "JWT_SECRET": true,
+		"APP_NAME": true, "APP_ENV": true, "APP_DEBUG": true, "DB_DRIVER": true,
+		"QUEUE_DRIVER": true, "CACHE_DRIVER": true, "JWT_SECRET": true,
 	}
 	for key := range activeKeys {
 		if !wantKeys[key] {
@@ -554,20 +538,12 @@ func TestMinimalConfig(t *testing.T) {
 		t.Fatalf("JWT_SECRET length = %d, want >= 32", len(activeKeys["JWT_SECRET"]))
 	}
 
-	mr := miniredis.RunT(t)
-	host, port := miniRedisHostPort(t, mr)
 	clearAppEnv(t)
 	tmp := t.TempDir()
 	if err := os.WriteFile(filepath.Join(tmp, ".env"), exampleBytes, 0o600); err != nil {
 		t.Fatalf("write temp .env: %v", err)
 	}
 	t.Chdir(tmp)
-	if err := os.Setenv("REDIS_HOST", host); err != nil {
-		t.Fatalf("setenv REDIS_HOST: %v", err)
-	}
-	if err := os.Setenv("REDIS_PORT", strconv.Itoa(port)); err != nil {
-		t.Fatalf("setenv REDIS_PORT: %v", err)
-	}
 
 	env := config.NewEnv(".env")
 	app, err := application.New(context.Background(), fullOptions(env, nil))
@@ -583,8 +559,8 @@ func TestMinimalConfig(t *testing.T) {
 	if app.Config.Name != "my-app" || app.Config.Env != "local" || !app.Config.Debug {
 		t.Fatalf("App.Config = %+v", app.Config)
 	}
-	if app.DB == nil || app.Redis == nil || app.Cache == nil || app.Queue == nil || app.Filesystem == nil {
-		t.Fatal("full example app did not initialize all packages")
+	if app.DB == nil || app.Cache == nil || app.Queue == nil || app.Filesystem == nil || app.Redis != nil {
+		t.Fatal("full example app should initialize DB/Cache/Queue/Filesystem without Redis")
 	}
 	if app.Server.Addr != ":8080" {
 		t.Fatalf("default Server.Addr = %q, want :8080", app.Server.Addr)

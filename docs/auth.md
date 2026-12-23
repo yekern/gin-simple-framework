@@ -1,6 +1,8 @@
 # auth 设计（JWT + 多 Guards）
 
-> 状态：已实现｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-23
+> 实现：JWT/Redis/Memory/数据库 `refresh_tokens` RefreshStore、Provider、Middleware
+> T71/T72 已完成：数据库 RefreshStore；`examples/app` 默认栈 SQLite + memory cache + database queue + local filesystem（无 Redis 默认依赖）
 > 用法示例：`examples/auth/main.go`、`examples/auth/models.go`、`examples/auth/.env.example`
 > 关联文档：[config.md](config.md)、[web.md](web.md)、[database.md](database.md)、[logging.md](logging.md)
 > 包路径：`github.com/yekern/gin-simple-framework/auth`
@@ -10,7 +12,7 @@
 
 **按需接入**：`auth` 是独立可选包，不内置进应用骨架、`Packages` 或 `App` 字段。没有用户概念的系统不 import `auth`、不配置 `JWT_*`；需要认证的项目在自己的 routes/服务里手动构造 `auth.JWT[U]`、调用 `Validate()` 并注入路由组（示例见 `examples/app/internal/routes/routes.go`）。
 
-认证 = 泛型 JWT Guard `auth.JWT[U]`（HS256 签名/校验 + `Provider[U]` 按 ID 加载用户 + `web.MiddlewareFunc` 中间件 + 泛型 `auth.User[U](c)` 取当前用户）。多身份就是多个 `JWT[User]` / `JWT[Admin]` 值，各自挂到路由组；token 里带 `guard` claim 做身份隔离，不需要为每个 guard 写一套必填环境变量——共用全局 `JWT_SECRET`，需要隔离密钥/TTL/issuer 时再用 `JWT_<NAME>_*` 覆盖。支持短效 access token + 一次性轮换 refresh token（refresh token 为随机不透明串，哈希后存 Redis/Memory，`RefreshStore` 接口可自定义），以及登录/刷新/登出辅助。支持多身份的 Provider（内置 `GORMProvider[U]`，自定义实现 `Provider[U]` 即可）；不涉及 session、OAuth、RBAC。
+认证 = 泛型 JWT Guard `auth.JWT[U]`（HS256 签名/校验 + `Provider[U]` 按 ID 加载用户 + `web.MiddlewareFunc` 中间件 + 泛型 `auth.User[U](c)` 取当前用户）。多身份就是多个 `JWT[User]` / `JWT[Admin]` 值，各自挂到路由组；token 里带 `guard` claim 做身份隔离，不需要为每个 guard 写一套必填环境变量——共用全局 `JWT_SECRET`，需要隔离密钥/TTL/issuer 时再用 `JWT_<NAME>_*` 覆盖。支持短效 access token + 一次性轮换 refresh token（refresh token 为随机不透明串，哈希后存 Redis/Memory/数据库 `refresh_tokens`，`RefreshStore` 接口可自定义），以及登录/刷新/登出辅助。支持多身份的 Provider（内置 `GORMProvider[U]`，自定义实现 `Provider[U]` 即可）；不涉及 session、OAuth、RBAC。
 
 ## 怎么用
 
@@ -48,7 +50,7 @@ func (a Admin) AuthPassword() string   { return a.PasswordHash }
 ### 配置多个 Guard
 
 ```go
-// 前置:db 来自 database.Manager.Default()/DB(name),redisMgr 来自 redis.Manager。
+// 前置：db 来自 database.Manager.Default()/DB(name)。
 env := config.NewEnv(".env")
 
 // 1. 先把所有需要读取的配置读完(包含 logging),再统一检查 env.Err()
@@ -68,13 +70,9 @@ defer closeLog()
 users := auth.GORMProvider[User]{DB: db}   // db 已由上层取得
 admins := auth.GORMProvider[Admin]{DB: db}
 
-// refresh token 存储：生产用 Redis（可与会话/缓存共享 Redis manager，建议独立连接或 DB）；
-// 测试/单进程可用 auth.NewMemoryRefreshStore()；数据库存储可自己实现 RefreshStore。
-rdb, err := redisMgr.Client("default")
-if err != nil {
-    return err
-}
-refreshStore := auth.NewRedisRefreshStore(rdb)
+// refresh token 存储：数据库用 auth.NewDatabaseRefreshStore(db)（refresh_tokens 表）；
+// 多实例/Redis 场景可先构造 redis 客户端再用 auth.NewRedisRefreshStore(client)；测试/单进程可用 auth.NewMemoryRefreshStore()。
+refreshStore := auth.NewDatabaseRefreshStore(db)
 
 userGuard := auth.JWT[User]{
     Name:         "user",
@@ -292,6 +290,9 @@ type RefreshStore interface {
 
 func NewRedisRefreshStore(client *redis.Client) RefreshStore // 生产用：key auth:refresh:<guard>:<hash>，Lua/GETDEL 原子消费
 func NewMemoryRefreshStore() RefreshStore                    // 单进程/测试用；重启丢失
+func NewDatabaseRefreshStore(db *gorm.DB) RefreshStore       // T71：表 refresh_tokens，原子 Consume；数据库方言无关
+func CreateRefreshTokensTable(ctx context.Context, s *database.Schema) error // T71：默认迁移 helper
+func DropRefreshTokensTable(ctx context.Context, s *database.Schema) error   // T71：迁移回滚 helper
 ```
 
 - `Validate`：Guard 名合法；`len(Secret) >= 32`；`Provider != nil`；`TTL >= 0`；`RefreshTTL >= 0`；`RefreshStore` 可以为 nil；否则 `errors.Join` 返回全部配置错误（`ErrInvalidConfig` 包装）。`Issue/Parse/Authenticate/IssuePair/Refresh/Revoke` 内部也会先校验，校验失败直接报错/fail-closed。
@@ -377,7 +378,7 @@ const CodeUnauthenticated = 40100 // web 业务码
 
 - `DB` 必须非 nil（空指针返回 `ErrInvalidConfig`）；`IDColumn`/`LoginColumn` 默认 `id`/`email`，必须匹配 `^[A-Za-z_][A-Za-z0-9_]*$`，否则返回 `ErrInvalidConfig`（防止标识符注入）。
 - `Find`/`FindByLogin` 用 `db.WithContext(ctx)` 执行，不缓存用户；每次认证都会查一次数据库（高并发场景可自行实现带缓存的 `Provider[U]`）。
-- 支持 MySQL/PostgreSQL/SQLite，遵循 database 模块连接和时区；不定义 gorm model、不改表结构。
+- 支持 MySQL/PostgreSQL/SQLite，遵循 database 模块连接和时区；不定义 gorm model；数据库 refresh_tokens 表由 `CreateRefreshTokensTable`/`DropRefreshTokensTable` 迁移 helper 创建（应用迁移调用）。
 - 表/列映射由业务 model（`gorm` 约定或 TableName）决定；软删除（gorm `DeletedAt`）自动生效（删除的用户认证失败）。
 
 ## 文件布局
@@ -386,6 +387,7 @@ const CodeUnauthenticated = 40100 // web 业务码
 auth/
 ├── jwt.go        // JWT[U]、JWTConfig、JWTConfigFromEnv、Issue/Parse/Authenticate/Middleware、Validate
 ├── refresh.go    // TokenPair、RefreshStore、RefreshRecord、IssuePair/Refresh/Revoke、Redis/Memory store
+├── refresh_database.go // NewDatabaseRefreshStore、Create/DropRefreshTokensTable
 ├── context.go    // User[U]、UserFrom[U]、上下文 key、user_id 兼容、CodeUnauthenticated
 ├── provider.go   // Authenticatable、Provider[U]、LoginProvider[U]、GORMProvider[U]
 ├── password.go   // HasPassword、HashPassword、CheckPassword
@@ -404,15 +406,26 @@ examples/auth/
 
 ## 边界与不做
 
-- 不做 Session/Cookie 认证、单点登录、OAuth/OIDC；refresh token 为一次性轮换的不透明 token（Redis/Memory store，可自定义 `RefreshStore`），不做 refresh token 家族重用检测/“登出全部设备”/绝对会话上限；access token 无状态黑名单，登出后 exp 前仍有效。
+- 不做 Session/Cookie 认证、单点登录、OAuth/OIDC；refresh token 为一次性轮换的不透明 token（Redis/Memory/数据库 `refresh_tokens` store，可自定义 `RefreshStore`），不做 refresh token 家族重用检测/“登出全部设备”/绝对会话上限；access token 无状态黑名单，登出后 exp 前仍有效。
 - 不做 RS256/ES256/密钥轮换（JWKS）；需要非对称签名或密钥轮换时后续在 `JWT.Validate/Parse` 里加 KeyFunc，不改 Guard 调用方式。
 - 不做 RBAC/权限码/Ability/Policy；授权（角色、权限、`can`）由业务在 Handler 或单独授权模块处理；guard 只解决“你是谁”。
 - 不做用户 CRUD/注册/找回密码/邮箱验证/密码强度策略；`HashPassword/CheckPassword` 只提供 bcrypt 哈希与比对。
 - 不做自定义 claims 签发（roles/tenant 等放 JWT）；需要时通过 `Provider.Find` 加载完整用户后从数据库/缓存取，避免旧 claims 过期问题。
-- 不内置数据库 RefreshStore（需自定义 `RefreshStore`）；内置 Redis 与 Memory 两种实现；不把 refresh token 存进 access JWT 或 Cookie helper。
+- 内置 Redis/Memory/数据库 `refresh_tokens` 三种 RefreshStore 实现（数据库实现见「数据库 RefreshStore（已实现，T71）」）；不把 refresh token 存进 access JWT 或 Cookie helper。
 - 不做 `auth.Manager`/全局容器/自动扫描模型/自动注册；多 guard 在业务装配处（routes/服务）显式构造并挂到路由组；不依赖反射注册用户类型。
 - 应用骨架不内置 auth：`application.Options.Packages` 只有 Database/Redis/Cache/Queue/Filesystem；需要 JWT 时由业务在 `Routes` 中手动调用 `auth.JWTConfigFromEnv(a.Env, ...)`、构造 `auth.JWT[U]`、`Validate()` 再注入中间件；错误通过 `Routes` 返回 error 中止启动；没有用户概念的系统完全不引入 auth、不读取 `JWT_*`。
 - 认证失败不返回具体原因（防探测）；日志/响应中不打印 token、密码、Secret。
+
+## 数据库 RefreshStore（已实现，T71）
+
+- 表名已确认：`refresh_tokens`（不是 `personal_access_tokens`；access token 仍是无状态 JWT，不落库）。
+- 字段：`id` 主键、`guard`（varchar 64，not null）、`token_hash`（char 64，not null，SHA-256 hex）、`user_id`（varchar 64，not null）、`expires_at`（datetime/timestamp，not null）、`created_at`（timestamp）；唯一索引 `(guard, token_hash)`，普通索引 `expires_at`。
+- `auth.NewDatabaseRefreshStore(db *gorm.DB)` 使用固定表 `refresh_tokens`；`db == nil` 时所有操作返回错误（fail-closed）。`auth.CreateRefreshTokensTable`/`DropRefreshTokensTable` 基于 `database.Schema`，供应用默认迁移调用。
+- `Put`：写入/替换 `(guard, token_hash)` 的 `user_id` 与 `expires_at = now + ttl`；不保存原始 refresh token。
+- `Consume`：SQLite/PostgreSQL 用单语句 `DELETE ... WHERE guard/token_hash/未过期 RETURNING user_id` 原子删除并返回记录；MySQL 用事务内 `SELECT ... FOR UPDATE` 后条件 `DELETE`；保证并发下同一 refresh token 至多成功一次，不存在/已过期/已消费返回 `ok=false`；`Delete` 幂等。
+- 过期记录可惰性处理（`Consume` 不返回过期记录；查询按 `expires_at > now`），不要求后台清理任务；错误包装为 `auth: ...` 且不包含 token/hash 原文。
+- 测试：`TestDatabaseRefreshStore` 覆盖 SQLite 往返、过期、重复消费、多 guard 隔离、并发 `Consume` 只有一个成功（`-race`）、`db==nil`/SQL 错误 fail-closed、Put/Delete 幂等；现有 Redis/Memory store 测试不变。
+- `examples/app` 已增加默认迁移 `refresh_tokens`（T72）与 `queue_jobs`；`routes.go` 使用 `NewDatabaseRefreshStore(a.DB.Default())`，不再要求 Redis；`examples/app` 默认栈为 SQLite + memory cache + database queue + local filesystem（T72 已完成；`docs/scaffold.md` 完整版模板同步 source 已具备该默认栈）。
 
 ## 验收
 
@@ -424,6 +437,7 @@ examples/auth/
 | 多 Guards | `userGuard` 签发的 token 用 `adminGuard` Parse 返回 ErrTokenInvalid（guard 不符）；共用同一 secret 时仍然隔离；不同 guard 各自 TTL/secret/refresh TTL/provider 互不影响；同类型多 guard 时 `UserFrom` 按名取到对应用户；refresh token 按 guard key 隔离 | `go test ./auth -run TestMultiGuard` |
 | Refresh Token | `RefreshStore=nil` 时 IssuePair/Refresh 返回 ErrRefreshDisabled、Issue 仍可用；IssuePair 返回 access+refresh（TokenPair 字段/TTL 秒）；存储只保存 SHA-256 哈希与 user_id，不保存原始 refresh token；旧 refresh token 消费后不可复用；并发用同一 refresh token 只有一个成功，其余 ErrInvalidRefreshToken；用户删除后 Refresh 失败；Put/Consume 错误 fail-closed；RefreshTTL 默认 168h、每次刷新滑动续期；Refresh 不修改 access token 校验规则 | `go test ./auth -run TestRefresh` |
 | Refresh Store | Memory store Put/Consume/Delete、过期、并发安全 `-race`；Redis store（miniredis）：key `auth:refresh:<guard>:<hash>` 带 TTL、Consume Lua 原子、Delete 幂等、不误删其他 guard/用户、Redis 错误返回；自定义 RefreshStore 实现测试 | `go test ./auth -run TestRefreshStore` |
+| 数据库 RefreshStore（T71） | `refresh_tokens` 表/helper、Put/Consume/Delete、TTL 过期、多 guard 隔离、并发 Consume 只有一个成功、db 为空/SQL 错误 fail-closed、原始 token 不落库 | `go test -count=1 -v ./auth -run '^TestDatabaseRefreshStore$'`；`go test -race -count=1 ./auth -run '^TestDatabaseRefreshStore$'` |
 | Revoke | Revoke 删除 refresh token 后 Refresh 返回 ErrInvalidRefreshToken；不存在/空串/已过期幂等返回 nil；只撤销当前 token，不影响同一用户其他登录的 refresh token；不删除 access token（仍可解析到 exp） | `go test ./auth -run TestRevoke` |
 | Middleware | 未带 token/格式错/过期/无效 token → 返回 `BizError` code 40100 固定消息、Abort、Handler 不执行；有效 token → 设置 `auth.User[U](c)`、`UserFrom`、`auth_guard`、数字 ID 时 `c.UserID()` 可读；非数字 ID 不设置 user_id；自定义 Extract 生效；`User[U]` 未认证返回 nil | `go test ./auth -run TestMiddleware` |
 | Provider/GORM | 自定义 Provider 实现 Find；GORMProvider 在 sqlite 临时库 Find/FindByLogin 正确；未找到映射 ErrUserNotFound；DB 错误返回；非法 IDColumn/LoginColumn/DB nil 返回 ErrInvalidConfig；特殊字符 ID 通过绑定参数安全查询 | `go test ./auth -run TestProvider` |
@@ -435,7 +449,7 @@ examples/auth/
 | 项 | 默认 |
 |---|---|
 | 接入方式 | 独立可选包，手动注入：不进入应用骨架/Packages/App 字段；业务在 routes/服务里构造 guard、Validate 并加到路由组；无用户系统不引入、不读 `JWT_*`、不需要 `JWT_SECRET`；无全局单例/自动注册 |
-| 认证方式 | access token 无状态 JWT，HS256（HMAC-SHA256）；密钥 `JWT_SECRET` >= 32 字节；refresh token 为随机不透明串，哈希后存 RefreshStore（Redis/Memory/自定义），TTL 默认 7 天 |
+| 认证方式 | access token 无状态 JWT，HS256（HMAC-SHA256）；密钥 `JWT_SECRET` >= 32 字节；refresh token 为随机不透明串，哈希后存 RefreshStore（Redis/Memory/数据库 `refresh_tokens`/自定义），TTL 默认 7 天 |
 | 多 Guards | 多个值类型 `auth.JWT[U]`，各自 Name/Secret/Issuer/TTL/RefreshTTL/RefreshStore/Provider，挂到各自路由组；token `guard` claim 隔离；默认共用 `JWT_SECRET`，可用 `JWT_<NAME>_SECRET` 覆盖（各 guard 均有独立 secret 时全局 `JWT_SECRET` 可不设）；refresh key 带 guard 隔离 |
 | 默认值/校验 | `Validate()` 只读不修改：Secret≥32、Name 合法、Issuer 非空、TTL/RefreshTTL≥0、Provider 若实现 `Validate()` 则调用；生效默认 Name=default、Issuer=gin-simple-framework、TTL=2h、RefreshTTL=168h；`Revoke` 在 RefreshStore=nil 时返回 nil；Refresh 遇用户被删返回同时匹配 ErrInvalidRefreshToken 与 ErrUserNotFound 的包装错误 |
 | 配置读取 | `JWTConfigFromEnv(env, guard)` 读 `JWT_SECRET`/`JWT_TTL`（默认 2h）/`JWT_REFRESH_TTL`（默认 168h）/`JWT_ISSUER`（默认 APP_NAME），并支持 `JWT_<NAME>_SECRET/TTL/REFRESH_TTL/ISSUER` 覆盖；缺 secret 记入 `env.Err()` |
@@ -445,6 +459,6 @@ examples/auth/
 | 中间件失败 | `web.NewBizError(40100, "未登录或登录已过期")` + Abort；不区分过期/无效/用户不存在；不向客户端泄露细节 |
 | Token 提取 | 默认 `Authorization: Bearer <token>`；`Extract func(*web.Context) string` 可自定义（Cookie 等） |
 | 密码 | `HashPassword`/`CheckPassword`（bcrypt 默认 cost）作为登录辅助；`HasPassword{AuthPassword() string}`；不做注册/找回密码 |
-| Refresh Token | `IssuePair` 签 access+refresh；`Refresh(ctx, refreshToken)` 原子 Consume 旧 token + 轮换新 token 对 + 重新 `Provider.Find` 用户；`Revoke(ctx, refreshToken)` 幂等删除（登出）；刷新滑动续期、无绝对会话上限；单设备会话，无家族复用检测/登出全部；Redis refresh store 内置，Memory 仅测试；不内置 DB store |
+| Refresh Token | `IssuePair` 签 access+refresh；`Refresh(ctx, refreshToken)` 原子 Consume 旧 token + 轮换新 token 对 + 重新 `Provider.Find` 用户；`Revoke(ctx, refreshToken)` 幂等删除（登出）；刷新滑动续期、无绝对会话上限；单设备会话，无家族复用检测/登出全部；Redis/数据库 refresh store 内置，Memory 仅测试 |
 | 刷新/吊销 | access token 无状态不可单独吊销（exp 前有效）；登出撤销 refresh token；轮换 `JWT_SECRET` 使全部 access token 失效；不做 access token 黑名单/Refresh 家族检测 |
 | 授权 | 不做 RBAC/权限码/Policy；只认证身份 |

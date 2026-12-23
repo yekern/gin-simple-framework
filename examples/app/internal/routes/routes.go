@@ -31,9 +31,6 @@ func Register(r *routing.Engine, a *application.App) error {
 	api.GET("/users/:id", h.GetUser).Where("id", routing.Number).Name("users.show")
 
 	// 可选：本示例演示用户认证。系统没有用户概念时，整段删除即可（不需要 JWT_SECRET，也不引入 auth）。
-	if a.Redis == nil {
-		return errors.New("示例的 /me 路由使用 JWT refresh token，需要启用 Redis Package；不用用户认证时请删除该路由")
-	}
 	jwtCfg := auth.JWTConfigFromEnv(a.Env, "user")
 	if err := a.Env.Err(); err != nil {
 		return fmt.Errorf("auth 配置错误: %w", err)
@@ -44,7 +41,7 @@ func Register(r *routing.Engine, a *application.App) error {
 		Issuer:       jwtCfg.Issuer,
 		TTL:          jwtCfg.TTL,
 		RefreshTTL:   jwtCfg.RefreshTTL,
-		RefreshStore: auth.NewRedisRefreshStore(a.Redis.Default()),
+		RefreshStore: auth.NewDatabaseRefreshStore(a.DB.Default()),
 		Provider:     auth.GORMProvider[model.User]{DB: a.DB.Default()},
 	}
 	if err := guard.Validate(); err != nil {

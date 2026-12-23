@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：T01–T64 全部完成；T65–T67（`gsf` CLI cobra 改版，`docs/make.md` 评审中）待确认；T68–T70（默认完整版 + `--mini`，`docs/scaffold.md` 已确认）待开始，排在 CLI 改版之后，任务状态见 [`tasks.md`](tasks.md)
+> 当前阶段：T01–T64、T71–T72 已完成；下一步先重新评估并修订 T68–T70 与 T65–T67 的任务/需求（按用户排序 T65–T67 放最后）；`docs/make.md` 的 cobra CLI 改版仍评审中，`docs/scaffold.md` 的默认完整版 + `--mini` 需按新状态复核，任务状态见 [`tasks.md`](tasks.md)
 > 唯一任务状态来源：[`docs/tasks.md`](tasks.md)
 
 ## 设计文档
@@ -21,11 +21,11 @@
 | [cache.md](cache.md) | Memory/Redis/File 缓存驱动与驱动注册表 |
 | [queue.md](queue.md) | Redis/Database 队列、Worker、重试、DLQ、事件回调 |
 | [schedule.md](schedule.md) | cron 定时任务、Call/Job/Exec、分布式锁、同步/异步 |
-| [auth.md](auth.md) | 可选 JWT Guard、Provider、Refresh Token、多 Guards |
+| [auth.md](auth.md) | 可选 JWT Guard、Provider、Refresh Token、多 Guards（含数据库 `refresh_tokens` RefreshStore） |
 | [filesystem.md](filesystem.md) | 本地/S3 文件系统、多磁盘管理器、驱动注册表 |
 | [console.md](console.md) | 自定义命令行与框架自带命令 |
-| [app.md](app.md) | 单二进制应用骨架、Options/Packages 装配、示例结构 |
-| [scaffold.md](scaffold.md) | 新项目脚手架：`gsf new` 命令、内置模板与生成规则（默认完整版 + `--mini` 已确认，待 CLI 改版后实现） |
+| [app.md](app.md) | 单二进制应用骨架、Options/Packages 装配、示例结构（示例默认 SQLite/memory/database queue，无 Redis） |
+| [scaffold.md](scaffold.md) | 新项目脚手架：`gsf new` 命令、内置模板与生成规则（默认完整版 + `--mini` 已确认，待按最新状态重新评估） |
 | [make.md](make.md) | `gsf make` 代码生成（cobra CLI 改版评审中）：handler/service/repo/model/migration/job/task/command/seeder/factory/middleware |
 | [utils.md](utils.md) | 业务工具包：`str` 字符串、`collection` 切片与 map、`cast` 类型转换、`datetime` 时间 |
 

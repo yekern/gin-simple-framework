@@ -2,14 +2,10 @@ package routes
 
 import (
 	"context"
-	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/alicebob/miniredis/v2"
 
 	"github.com/yekern/gin-simple-framework/config"
 	"github.com/yekern/gin-simple-framework/examples/app/internal/application"
@@ -71,23 +67,9 @@ func routesTestEnv(t *testing.T, values map[string]string) *config.Env {
 	return config.NewEnv(filepath.Join(t.TempDir(), ".env"))
 }
 
-func startRoutesRedis(t *testing.T) (string, string) {
-	t.Helper()
-	mr := miniredis.RunT(t)
-	host, portText, err := net.SplitHostPort(mr.Addr())
-	if err != nil {
-		t.Fatalf("split miniredis addr: %v", err)
-	}
-	if _, err := strconv.Atoi(portText); err != nil {
-		t.Fatalf("parse miniredis port: %v", err)
-	}
-	return host, portText
-}
-
 func fullPackages() []application.Package {
 	return []application.Package{
 		application.Database(),
-		application.Redis(),
 		application.Cache(),
 		application.Queue(),
 	}
@@ -98,15 +80,12 @@ func TestAuthOptional(t *testing.T) {
 
 	fullEnv := func(t *testing.T, extra map[string]string) *config.Env {
 		t.Helper()
-		host, port := startRoutesRedis(t)
 		values := map[string]string{
 			"APP_NAME":     "my-app",
 			"DB_DRIVER":    "sqlite",
 			"DB_DATABASE":  filepath.Join(t.TempDir(), "app.sqlite"),
-			"REDIS_HOST":   host,
-			"REDIS_PORT":   port,
 			"CACHE_DRIVER": "memory",
-			"QUEUE_DRIVER": "redis",
+			"QUEUE_DRIVER": "database",
 		}
 		for key, value := range extra {
 			values[key] = value
@@ -124,30 +103,6 @@ func TestAuthOptional(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "Database/Cache/Queue") {
 			t.Fatalf("error = %v, want Database/Cache/Queue hint", err)
-		}
-	})
-
-	t.Run("routes fail at startup without redis", func(t *testing.T) {
-		env := routesTestEnv(t, map[string]string{
-			"DB_DRIVER":    "sqlite",
-			"DB_DATABASE":  filepath.Join(t.TempDir(), "app.sqlite"),
-			"CACHE_DRIVER": "memory",
-			"QUEUE_DRIVER": "database",
-		})
-		_, err := application.New(ctx, application.Options{
-			Env: env,
-			Packages: []application.Package{
-				application.Database(),
-				application.Cache(),
-				application.Queue(),
-			},
-			Routes: Register,
-		})
-		if err == nil {
-			t.Fatal("expected routes.Register to fail without redis")
-		}
-		if !strings.Contains(err.Error(), "Redis Package") {
-			t.Fatalf("error = %v, want Redis Package hint", err)
 		}
 	})
 

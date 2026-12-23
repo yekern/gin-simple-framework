@@ -2,6 +2,23 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.6.0 - 2026-12-23
+
+### 新增
+
+- **认证数据库 RefreshStore**：`auth.NewDatabaseRefreshStore(db *gorm.DB)` 基于 `refresh_tokens` 表保存 refresh token 哈希；`auth.CreateRefreshTokensTable` / `auth.DropRefreshTokensTable` 提供基于 `database.Schema` 的迁移 helper。`Consume` 在事务内条件删除，仅 `RowsAffected == 1` 成功，保证并发下同一 refresh token 只能消费一次；不保存原始 token，不依赖 Redis。
+- **默认 SQLite 开发栈**：`examples/app` 默认启用 `Database/Cache/Queue/Filesystem`（不再默认启用 Redis），默认 SQLite + memory cache + database queue + local filesystem；新增默认迁移 `refresh_tokens` 与 `queue_jobs`；认证路由改用数据库 RefreshStore；`.env.example` 增加 `QUEUE_DRIVER=database`、`CACHE_DRIVER=memory`。
+
+### 变更
+
+- `examples/app` 的 HTTP/DB/命令/E2E 测试改为 SQLite + database queue，无需 Redis/miniredis；Redis 仍作为可选 Package 与独立存储/驱动保留。
+- `docs/auth.md` 补充数据库 RefreshStore 设计与验收；`docs/app.md` 默认栈说明更新；`docs/tasks.md` 记录 T71–T72 完成（后续 T65–T67/T68–T70 任务与需求待按新状态重新评估）。
+
+### 验证
+
+- `go test -count=1 -v ./auth -run '^(TestDatabaseRefreshStore|TestRefresh|TestRefreshStore)$'`；`go test -race -count=1 ./auth -run '^TestDatabaseRefreshStore$'` 通过。
+- `go test -count=1 ./examples/app/...`、`go test -count=1 -v ./examples/app -run '^(TestHTTPFlow|TestDBCommands|TestMinimalConfig|TestSingleBinaryRoles|TestDefaultCommands|TestShutdown)$'` 通过；`go vet ./auth ./examples/app/...`、`gofmt`、`go build -o /dev/null ./examples/app/...` 通过。
+
 ## 1.5.0 - 2026-12-23
 
 ### 新增

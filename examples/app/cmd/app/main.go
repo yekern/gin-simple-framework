@@ -39,11 +39,11 @@ func main() {
 		Version:  version,
 		Messages: lang.Messages(),
 		// 完整应用按顺序列出要启用的模块；简单 API 不填 Packages 即可只启动 web。
-		// 顺序即初始化顺序：依赖方排在后面（Database/Redis 在 Cache/Queue 前）。
+		// 默认使用 SQLite + memory cache + database queue，不需要 Redis；
+		// 需要 Redis 缓存/队列/调度锁时再把 application.Redis() 加入列表并切换对应驱动。
 		// 认证（JWT）不在框架装配里：需要时由业务在 routes.Register 中手动构造并注入。
 		Packages: []application.Package{
 			application.Database(),
-			application.Redis(),
 			application.Cache(),
 			application.Queue(),
 			application.Filesystem(),

@@ -13,17 +13,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
-	"github.com/alicebob/miniredis/v2"
-
+	"github.com/yekern/gin-simple-framework/database"
 	"github.com/yekern/gin-simple-framework/examples/app/jobs"
 	"github.com/yekern/gin-simple-framework/queue"
-	"github.com/yekern/gin-simple-framework/redis"
 )
 
 func buildAppBinary(t *testing.T) string {
@@ -65,19 +62,16 @@ func binaryEnv(values map[string]string) []string {
 	return env
 }
 
-func baseBinaryValues(t *testing.T, mr *miniredis.Miniredis, tmp string) map[string]string {
+func baseBinaryValues(t *testing.T, tmp string) map[string]string {
 	t.Helper()
-	host, port := miniRedisHostPort(t, mr)
 	return map[string]string{
 		"APP_NAME":        "my-app",
 		"APP_ENV":         "local",
 		"APP_DEBUG":       "false",
 		"DB_DRIVER":       "sqlite",
 		"DB_DATABASE":     filepath.Join(tmp, "database.sqlite"),
-		"REDIS_HOST":      host,
-		"REDIS_PORT":      strconv.Itoa(port),
 		"CACHE_DRIVER":    "memory",
-		"QUEUE_DRIVER":    "redis",
+		"QUEUE_DRIVER":    "database",
 		"FILESYSTEM_ROOT": filepath.Join(tmp, "storage"),
 		"JWT_SECRET":      testJWTSecret,
 		"LOG_CONSOLE":     "false",
@@ -256,14 +250,14 @@ func openTestQueue(t *testing.T, values map[string]string) *queue.Queue {
 	t.Helper()
 	env := newTestEnv(t, values)
 	discard := slog.New(slog.DiscardHandler)
-	mgr, err := redis.Open(context.Background(), redis.ConfigFromEnv(env), discard)
+	mgr, err := database.Open(context.Background(), database.ConfigFromEnv(env), discard)
 	if err != nil {
-		t.Fatalf("redis.Open: %v", err)
+		t.Fatalf("database.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
 	q, err := queue.Open(queue.ConfigFromEnv(env), queue.Dependencies{
 		Env:    env,
-		Redis:  mgr,
+		DB:     mgr,
 		Logger: discard,
 	}, jobs.All()...)
 	if err != nil {
@@ -274,9 +268,8 @@ func openTestQueue(t *testing.T, values map[string]string) *queue.Queue {
 
 func TestSingleBinaryRoles(t *testing.T) {
 	bin := buildAppBinary(t)
-	mr := miniredis.RunT(t)
 	tmp := t.TempDir()
-	values := baseBinaryValues(t, mr, tmp)
+	values := baseBinaryValues(t, tmp)
 	env := binaryEnv(values)
 
 	stdout, stderr, code := runBinary(t, bin, tmp, env, "route:list")
@@ -327,9 +320,8 @@ func TestSingleBinaryRoles(t *testing.T) {
 
 func TestDefaultCommands(t *testing.T) {
 	bin := buildAppBinary(t)
-	mr := miniredis.RunT(t)
 	tmp := t.TempDir()
-	values := baseBinaryValues(t, mr, tmp)
+	values := baseBinaryValues(t, tmp)
 	env := binaryEnv(values)
 
 	stdout, stderr, code := runBinary(t, bin, tmp, env, "--help")
@@ -387,9 +379,8 @@ func TestDefaultCommands(t *testing.T) {
 
 func TestScheduleCommands(t *testing.T) {
 	bin := buildAppBinary(t)
-	mr := miniredis.RunT(t)
 	tmp := t.TempDir()
-	values := baseBinaryValues(t, mr, tmp)
+	values := baseBinaryValues(t, tmp)
 	values["LOG_CONSOLE"] = "true"
 	values["LOG_FILE"] = ""
 	env := binaryEnv(values)
@@ -402,12 +393,8 @@ func TestScheduleCommands(t *testing.T) {
 		t.Fatalf("schedule:run output missing heartbeat log:\nstdout=%s\nstderr=%s", stdout, stderr)
 	}
 
-	workMR := miniredis.RunT(t)
-	workHost, workPort := miniRedisHostPort(t, workMR)
 	workTmp := t.TempDir()
 	workValues := cloneValues(values)
-	workValues["REDIS_HOST"] = workHost
-	workValues["REDIS_PORT"] = strconv.Itoa(workPort)
 	workValues["DB_DATABASE"] = filepath.Join(workTmp, "database.sqlite")
 	workValues["FILESYSTEM_ROOT"] = filepath.Join(workTmp, "storage")
 	workCmd := startBinary(t, bin, tmp, binaryEnv(workValues), "schedule:work")
@@ -423,9 +410,8 @@ func TestScheduleCommands(t *testing.T) {
 
 func TestShutdown(t *testing.T) {
 	bin := buildAppBinary(t)
-	mr := miniredis.RunT(t)
 	tmp := t.TempDir()
-	values := baseBinaryValues(t, mr, tmp)
+	values := baseBinaryValues(t, tmp)
 	logFile := values["LOG_FILE"]
 	addr := freeAddr(t)
 	host, port, err := net.SplitHostPort(addr)

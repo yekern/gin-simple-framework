@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：全部模块已实现（T01–T52 已完成），任务状态见 [`tasks.md`](tasks.md)
+> 当前阶段：16 份模块文档已实现（T01–T52 已完成）；新项目脚手架（`scaffold.md`）需求已确认，T53–T55 待开始，任务状态见 [`tasks.md`](tasks.md)
 > 唯一任务状态来源：[`docs/tasks.md`](tasks.md)
 
 ## 设计文档
@@ -25,6 +25,7 @@
 | [filesystem.md](filesystem.md) | 本地/S3 文件系统、多磁盘管理器、驱动注册表 |
 | [console.md](console.md) | 自定义命令行与框架自带命令 |
 | [app.md](app.md) | 单二进制应用骨架、Options/Packages 装配、示例结构 |
+| [scaffold.md](scaffold.md) | 新项目脚手架：`gsf new` 命令、内置模板与生成规则 |
 
 ## 任务与验收
 

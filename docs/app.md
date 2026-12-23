@@ -428,7 +428,7 @@ examples/app/
 - 不把框架模块绑死在 app 包：`internal/application` 属于应用骨架代码（每个项目可改）；框架包之间互不依赖，应用层负责组装；
 - 不做单二进制“全模式一次启动”：默认一个进程一个角色（`serve` / `queue:work` / `schedule:run`）；worker 和调度不随 HTTP 启动（需要本地同时跑可起多个进程或用进程管理器）；
 - 外部模块按 `Packages` 显式启用：未启用时不读对应配置、不连接、不注册相关内置命令；核心与未启用外部模块时 `./app --help`/`list` 无需外部服务；已启用模块的启动仍是急切连接（配置错误/连接失败在启动时暴露），因此启用 DB/Redis 时 `--help`/`list` 也要求它们可用（需要时可改为惰性）；
-- 不提供项目生成器（`init`/脚手架模板 CLI）、热重载、make:* 代码生成；
+- 热重载、make:* 代码生成不在本骨架范围；新项目脚手架是独立工具，见 [scaffold.md](scaffold.md)（不改变本骨架与 `Options` 装配）；
 - 不内置 Dockerfile/docker-compose/systemd/K8s 清单、CI 配置、部署脚本；文档只给同一镜像不同 command 的部署方式；
 - 不在 HTTP 服务启动时自动迁移/填充/启动 worker/调度器；
 - 不在日志/错误里输出密码、DSN、token；`JWT_SECRET` 由部署方提供。
@@ -472,4 +472,4 @@ examples/app/
 | 测试方式 | 使用 `application.New` 时不改全局 logger；HTTP 测试用 `httptest`；真实监听测试用 `web.Server.Serve` + 随机端口；时间相关用注入的 Now/固定时间 |
 | 目录约定 | `cmd/app/`、`internal/{application,model,handler,routes,service}`、`commands/`、`jobs/`、`migrations/`、`factories/`、`seeders/`、`lang/`、`storage/` |
 | 依赖方向 | `cmd/app` → `internal/application` → 框架包；`internal/routes` 可读 `*application.App`；框架包不依赖应用代码；handler 不读 env，路由按需读注入的 `a.Env`（如手动装配 auth） |
-| 不做 | DI 容器、自动发现/反射、项目生成器、热重载、单进程同时跑全部角色、Docker/K8s 清单；不做按请求惰性连接外部服务（已启用模块在启动时连接） |
+| 不做 | DI 容器、自动发现/反射、热重载、单进程同时跑全部角色、Docker/K8s 清单；不做按请求惰性连接外部服务（已启用模块在启动时连接）；脚手架见 [scaffold.md](scaffold.md) |

@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/yekern/gin-simple-framework/database"
 	"gorm.io/gorm"
 )
 
@@ -59,23 +59,19 @@ var (
 	_ Sizer      = (*DatabaseDriver)(nil)
 )
 
-func (d *DatabaseDriver) resolve() (*gorm.DB, string, string, error) {
+func (d *DatabaseDriver) resolve() (*gorm.DB, string, database.Dialect, error) {
 	if d == nil || d.db == nil {
 		return nil, "", "", errDatabaseDBNil
 	}
 	if d.table == "" || !tableNamePattern.MatchString(d.table) {
 		return nil, "", "", fmt.Errorf("queue: invalid table name %q", d.table)
 	}
-	dialect := ""
-	if d.db.Dialector != nil {
-		dialect = d.db.Dialector.Name()
+	name := database.DialectorName(d.db)
+	dialect, ok := database.ParseDialect(name)
+	if !ok {
+		return nil, "", "", fmt.Errorf("queue: unsupported database dialect %q", name)
 	}
-	switch dialect {
-	case "mysql", "postgres", "sqlite":
-		return d.db, d.table, dialect, nil
-	default:
-		return nil, "", "", fmt.Errorf("queue: unsupported database dialect %q", dialect)
-	}
+	return d.db, d.table, dialect, nil
 }
 
 func databaseDelayMillis(delay time.Duration) int64 {
@@ -87,25 +83,6 @@ func databaseDelayMillis(delay time.Duration) int64 {
 		return 1
 	}
 	return ms
-}
-
-func rebindPlaceholders(dialect, query string) string {
-	if dialect != "postgres" {
-		return query
-	}
-	var b strings.Builder
-	b.Grow(len(query) + 8)
-	n := 1
-	for i := 0; i < len(query); i++ {
-		if query[i] == '?' {
-			b.WriteByte('$')
-			b.WriteString(strconv.Itoa(n))
-			n++
-		} else {
-			b.WriteByte(query[i])
-		}
-	}
-	return b.String()
 }
 
 func normalizeContext(ctx context.Context) context.Context {
@@ -123,9 +100,9 @@ func (d *DatabaseDriver) Push(ctx context.Context, queue, id string, payload []b
 	}
 	now := time.Now().UnixMilli()
 	availableAt := now + databaseDelayMillis(delay)
-	query := rebindPlaceholders(dialect,
-		"INSERT INTO "+table+
-			" (id, queue, payload, attempts, available_at, reserved_until, created_at)"+
+	query := dialect.RebindPlaceholders(
+		"INSERT INTO " + table +
+			" (id, queue, payload, attempts, available_at, reserved_until, created_at)" +
 			" VALUES (?, ?, ?, ?, ?, NULL, ?)")
 	return db.WithContext(normalizeContext(ctx)).Exec(query,
 		id, queue, string(payload), 0, availableAt, now).Error
@@ -168,7 +145,7 @@ func (d *DatabaseDriver) PushBulk(ctx context.Context, queue string, items []Pus
 				now,
 			)
 		}
-		query := rebindPlaceholders(dialect, sb.String())
+		query := dialect.RebindPlaceholders(sb.String())
 
 		if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			return tx.Exec(query, args...).Error
@@ -187,13 +164,13 @@ func (d *DatabaseDriver) Reserve(ctx context.Context, queues []string) (Reserved
 		return nil, err
 	}
 	ctx = normalizeContext(ctx)
-	selectSQL := rebindPlaceholders(dialect,
-		"SELECT id, payload, attempts FROM "+table+
-			" WHERE queue = ? AND available_at <= ? AND (reserved_until IS NULL OR reserved_until <= ?)"+
+	selectSQL := dialect.RebindPlaceholders(
+		"SELECT id, payload, attempts FROM " + table +
+			" WHERE queue = ? AND available_at <= ? AND (reserved_until IS NULL OR reserved_until <= ?)" +
 			" ORDER BY created_at ASC, id ASC LIMIT 1")
-	updateSQL := rebindPlaceholders(dialect,
-		"UPDATE "+table+" SET attempts = attempts + 1, reserved_until = ?"+
-			" WHERE id = ? AND attempts = ? AND available_at <= ?"+
+	updateSQL := dialect.RebindPlaceholders(
+		"UPDATE " + table + " SET attempts = attempts + 1, reserved_until = ?" +
+			" WHERE id = ? AND attempts = ? AND available_at <= ?" +
 			" AND (reserved_until IS NULL OR reserved_until <= ?)")
 
 	for _, queue := range queues {
@@ -241,7 +218,7 @@ func (d *DatabaseDriver) Clear(ctx context.Context, queue string) (int64, error)
 	if err != nil {
 		return 0, err
 	}
-	query := rebindPlaceholders(dialect, "DELETE FROM "+table+" WHERE queue = ?")
+	query := dialect.RebindPlaceholders("DELETE FROM " + table + " WHERE queue = ?")
 	res := db.WithContext(normalizeContext(ctx)).Exec(query, queue)
 	if res.Error != nil {
 		return 0, res.Error
@@ -257,12 +234,12 @@ func (d *DatabaseDriver) Sizes(ctx context.Context, queue string) (Sizes, error)
 		return Sizes{}, err
 	}
 	now := time.Now().UnixMilli()
-	query := rebindPlaceholders(dialect,
-		"SELECT "+
-			"COALESCE(SUM(CASE WHEN (reserved_until IS NULL OR reserved_until <= ?) AND available_at <= ? THEN 1 ELSE 0 END), 0), "+
-			"COALESCE(SUM(CASE WHEN (reserved_until IS NULL OR reserved_until <= ?) AND available_at > ? THEN 1 ELSE 0 END), 0), "+
-			"COALESCE(SUM(CASE WHEN reserved_until IS NOT NULL AND reserved_until > ? THEN 1 ELSE 0 END), 0) "+
-			"FROM "+table+" WHERE queue = ?")
+	query := dialect.RebindPlaceholders(
+		"SELECT " +
+			"COALESCE(SUM(CASE WHEN (reserved_until IS NULL OR reserved_until <= ?) AND available_at <= ? THEN 1 ELSE 0 END), 0), " +
+			"COALESCE(SUM(CASE WHEN (reserved_until IS NULL OR reserved_until <= ?) AND available_at > ? THEN 1 ELSE 0 END), 0), " +
+			"COALESCE(SUM(CASE WHEN reserved_until IS NOT NULL AND reserved_until > ? THEN 1 ELSE 0 END), 0) " +
+			"FROM " + table + " WHERE queue = ?")
 	row := db.WithContext(normalizeContext(ctx)).Raw(query, now, now, now, now, now, queue).Row()
 	var pending, delayed, reserved int64
 	if err := row.Scan(&pending, &delayed, &reserved); err != nil {
@@ -289,8 +266,8 @@ func (r *databaseReserved) Renew(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	now := time.Now().UnixMilli()
-	query := rebindPlaceholders(dialect,
-		"UPDATE "+table+" SET reserved_until = ?"+
+	query := dialect.RebindPlaceholders(
+		"UPDATE " + table + " SET reserved_until = ?" +
 			" WHERE id = ? AND attempts = ? AND reserved_until IS NOT NULL AND reserved_until > ?")
 	res := db.WithContext(normalizeContext(ctx)).Exec(query,
 		now+Lease.Milliseconds(), r.id, r.attempts, now)
@@ -306,8 +283,8 @@ func (r *databaseReserved) Delete(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	now := time.Now().UnixMilli()
-	query := rebindPlaceholders(dialect,
-		"DELETE FROM "+table+
+	query := dialect.RebindPlaceholders(
+		"DELETE FROM " + table +
 			" WHERE id = ? AND attempts = ? AND reserved_until IS NOT NULL AND reserved_until > ?")
 	res := db.WithContext(normalizeContext(ctx)).Exec(query, r.id, r.attempts, now)
 	if res.Error != nil {
@@ -322,8 +299,8 @@ func (r *databaseReserved) Release(ctx context.Context, delay time.Duration) (bo
 		return false, err
 	}
 	now := time.Now().UnixMilli()
-	query := rebindPlaceholders(dialect,
-		"UPDATE "+table+" SET reserved_until = NULL, available_at = ?"+
+	query := dialect.RebindPlaceholders(
+		"UPDATE " + table + " SET reserved_until = NULL, available_at = ?" +
 			" WHERE id = ? AND attempts = ? AND reserved_until IS NOT NULL AND reserved_until > ?")
 	res := db.WithContext(normalizeContext(ctx)).Exec(query,
 		now+databaseDelayMillis(delay), r.id, r.attempts, now)

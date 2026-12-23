@@ -725,14 +725,15 @@ func TestDatabase(t *testing.T) {
 				}
 
 				store := NewDatabase(db, "")
-				putSQL := store.putSQL(tc.dialect)
+				sqlDialect := database.Dialect(tc.dialect)
+				putSQL := store.putSQL(sqlDialect)
 				if !strings.Contains(putSQL, tc.upsert) {
 					t.Fatalf("putSQL(%s) missing %q: %s", tc.dialect, tc.upsert, putSQL)
 				}
 				if tc.dialect == "postgres" && (!strings.Contains(putSQL, "$1") || !strings.Contains(putSQL, "$5")) {
 					t.Fatalf("postgres putSQL placeholders: %s", putSQL)
 				}
-				clearSQL := store.clearPrefixSelectSQL(tc.dialect)
+				clearSQL := store.clearPrefixSelectSQL(sqlDialect)
 				likeWant := "LIKE ? ESCAPE '!'"
 				if tc.dialect == "postgres" {
 					likeWant = "LIKE $1 ESCAPE '!'"
@@ -742,7 +743,7 @@ func TestDatabase(t *testing.T) {
 						t.Fatalf("clearPrefixSelectSQL(%s) missing %q: %s", tc.dialect, want, clearSQL)
 					}
 				}
-				insertSQL, replaceSQL, updateSQL, _ := store.incrementSQLs(tc.dialect)
+				insertSQL, replaceSQL, updateSQL, _ := store.incrementSQLs(sqlDialect)
 				for _, statement := range []string{insertSQL, replaceSQL, updateSQL} {
 					if !strings.Contains(statement, "key_hash") {
 						t.Fatalf("increment SQL missing key_hash: %s", statement)

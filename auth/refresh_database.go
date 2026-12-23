@@ -104,18 +104,15 @@ func (s *databaseRefreshStore) Consume(ctx context.Context, guard, hash string) 
 	}
 	ctx = normalizeRefreshContext(ctx)
 	now := s.currentTime()
-	dialect := ""
-	if s.db.Dialector != nil {
-		dialect = s.db.Dialector.Name()
+	name := database.DialectorName(s.db)
+	dialect, ok := database.ParseDialect(name)
+	if !ok {
+		return RefreshRecord{}, false, fmt.Errorf("auth: consume database refresh token: unsupported dialect %q", name)
 	}
-	switch dialect {
-	case "sqlite", "postgres":
+	if dialect.SupportsDeleteReturning() {
 		return s.consumeReturning(ctx, guard, hash, now)
-	case "mysql":
-		return s.consumeLocked(ctx, guard, hash, now)
-	default:
-		return RefreshRecord{}, false, fmt.Errorf("auth: consume database refresh token: unsupported dialect %q", dialect)
 	}
+	return s.consumeLocked(ctx, guard, hash, now)
 }
 
 // consumeReturning deletes the matching row in a single statement. SQLite and

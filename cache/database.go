@@ -114,49 +114,19 @@ func NewDatabase(db *gorm.DB, table string) *DatabaseStore {
 
 var _ Store = (*DatabaseStore)(nil)
 
-func (s *DatabaseStore) resolve() (*gorm.DB, string, string, error) {
+func (s *DatabaseStore) resolve() (*gorm.DB, string, database.Dialect, error) {
 	if s == nil || s.db == nil {
 		return nil, "", "", errDatabaseDBNil
 	}
 	if !cacheTableNamePattern.MatchString(s.table) {
 		return nil, "", "", fmt.Errorf("cache: invalid table name %q", s.table)
 	}
-	dialect := ""
-	if s.db.Dialector != nil {
-		dialect = s.db.Dialector.Name()
+	name := database.DialectorName(s.db)
+	dialect, ok := database.ParseDialect(name)
+	if !ok {
+		return nil, "", "", fmt.Errorf("cache: unsupported database dialect %q", name)
 	}
-	switch dialect {
-	case "mysql", "postgres", "sqlite":
-		return s.db, s.table, dialect, nil
-	default:
-		return nil, "", "", fmt.Errorf("cache: unsupported database dialect %q", dialect)
-	}
-}
-
-func cacheQuoteIdentifier(dialect, name string) string {
-	if dialect == "mysql" {
-		return "`" + strings.ReplaceAll(name, "`", "``") + "`"
-	}
-	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
-}
-
-func cacheRebindPlaceholders(dialect, query string) string {
-	if dialect != "postgres" {
-		return query
-	}
-	var b strings.Builder
-	b.Grow(len(query) + 8)
-	n := 1
-	for i := range len(query) {
-		if query[i] == '?' {
-			b.WriteByte('$')
-			b.WriteString(strconv.Itoa(n))
-			n++
-		} else {
-			b.WriteByte(query[i])
-		}
-	}
-	return b.String()
+	return s.db, s.table, dialect, nil
 }
 
 func cacheNormalizeContext(ctx context.Context) context.Context {
@@ -204,33 +174,33 @@ func (s *DatabaseStore) expiresAt(ttl time.Duration) any {
 	return s.nowMillis() + ms
 }
 
-func (s *DatabaseStore) tableRef(dialect string) string {
-	return cacheQuoteIdentifier(dialect, s.table)
+func (s *DatabaseStore) tableRef(dialect database.Dialect) string {
+	return dialect.QuoteIdentifier(s.table)
 }
 
-func (s *DatabaseStore) selectSQL(dialect, columns string) string {
-	return cacheRebindPlaceholders(dialect,
-		"SELECT "+columns+" FROM "+s.tableRef(dialect)+" WHERE "+cacheQuoteIdentifier(dialect, "key_hash")+" = ?")
+func (s *DatabaseStore) selectSQL(dialect database.Dialect, columns string) string {
+	return dialect.RebindPlaceholders(
+		"SELECT " + columns + " FROM " + s.tableRef(dialect) + " WHERE " + dialect.QuoteIdentifier("key_hash") + " = ?")
 }
 
-func (s *DatabaseStore) putSQL(dialect string) string {
+func (s *DatabaseStore) putSQL(dialect database.Dialect) string {
 	table := s.tableRef(dialect)
-	kh := cacheQuoteIdentifier(dialect, "key_hash")
-	ck := cacheQuoteIdentifier(dialect, "cache_key")
-	payload := cacheQuoteIdentifier(dialect, "payload")
-	expires := cacheQuoteIdentifier(dialect, "expires_at")
-	token := cacheQuoteIdentifier(dialect, "token")
+	kh := dialect.QuoteIdentifier("key_hash")
+	ck := dialect.QuoteIdentifier("cache_key")
+	payload := dialect.QuoteIdentifier("payload")
+	expires := dialect.QuoteIdentifier("expires_at")
+	token := dialect.QuoteIdentifier("token")
 	insert := "INSERT INTO " + table + " (" + kh + ", " + ck + ", " + payload + ", " + expires + ", " + token + ") VALUES (?, ?, ?, ?, ?)"
 	switch dialect {
-	case "mysql":
-		return cacheRebindPlaceholders(dialect, insert+" ON DUPLICATE KEY UPDATE "+
-			ck+"=VALUES("+ck+"), "+payload+"=VALUES("+payload+"), "+expires+"=VALUES("+expires+"), "+token+"=VALUES("+token+")")
-	case "postgres":
-		return cacheRebindPlaceholders(dialect, insert+" ON CONFLICT ("+kh+") DO UPDATE SET "+
-			ck+"=EXCLUDED."+ck+", "+payload+"=EXCLUDED."+payload+", "+expires+"=EXCLUDED."+expires+", "+token+"=EXCLUDED."+token)
+	case database.DialectMySQL:
+		return dialect.RebindPlaceholders(insert + " ON DUPLICATE KEY UPDATE " +
+			ck + "=VALUES(" + ck + "), " + payload + "=VALUES(" + payload + "), " + expires + "=VALUES(" + expires + "), " + token + "=VALUES(" + token + ")")
+	case database.DialectPostgres:
+		return dialect.RebindPlaceholders(insert + " ON CONFLICT (" + kh + ") DO UPDATE SET " +
+			ck + "=EXCLUDED." + ck + ", " + payload + "=EXCLUDED." + payload + ", " + expires + "=EXCLUDED." + expires + ", " + token + "=EXCLUDED." + token)
 	default:
-		return cacheRebindPlaceholders(dialect, insert+" ON CONFLICT ("+kh+") DO UPDATE SET "+
-			ck+"=excluded."+ck+", "+payload+"=excluded."+payload+", "+expires+"=excluded."+expires+", "+token+"=excluded."+token)
+		return dialect.RebindPlaceholders(insert + " ON CONFLICT (" + kh + ") DO UPDATE SET " +
+			ck + "=excluded." + ck + ", " + payload + "=excluded." + payload + ", " + expires + "=excluded." + expires + ", " + token + "=excluded." + token)
 	}
 }
 
@@ -244,8 +214,8 @@ func (s *DatabaseStore) Get(ctx context.Context, key string) ([]byte, bool, erro
 		return nil, false, err
 	}
 	ctx = cacheNormalizeContext(ctx)
-	kh := cacheQuoteIdentifier(dialect, "key_hash")
-	tokenCol := cacheQuoteIdentifier(dialect, "token")
+	kh := dialect.QuoteIdentifier("key_hash")
+	tokenCol := dialect.QuoteIdentifier("token")
 	row := db.WithContext(ctx).Raw(s.selectSQL(dialect, "payload, expires_at, token"), hash).Row()
 	var (
 		payload   []byte
@@ -258,8 +228,8 @@ func (s *DatabaseStore) Get(ctx context.Context, key string) ([]byte, bool, erro
 		return nil, false, scanErr
 	}
 	if expiresAt.Valid && expiresAt.Int64 <= s.nowMillis() {
-		del := cacheRebindPlaceholders(dialect,
-			"DELETE FROM "+s.tableRef(dialect)+" WHERE "+kh+" = ? AND "+tokenCol+" = ?")
+		del := dialect.RebindPlaceholders(
+			"DELETE FROM " + s.tableRef(dialect) + " WHERE " + kh + " = ? AND " + tokenCol + " = ?")
 		if err := db.WithContext(ctx).Exec(del, hash, token).Error; err != nil {
 			return nil, false, err
 		}
@@ -298,8 +268,8 @@ func (s *DatabaseStore) Delete(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	query := cacheRebindPlaceholders(dialect,
-		"DELETE FROM "+s.tableRef(dialect)+" WHERE "+cacheQuoteIdentifier(dialect, "key_hash")+" = ?")
+	query := dialect.RebindPlaceholders(
+		"DELETE FROM " + s.tableRef(dialect) + " WHERE " + dialect.QuoteIdentifier("key_hash") + " = ?")
 	return db.WithContext(cacheNormalizeContext(ctx)).Exec(query, hash).Error
 }
 
@@ -315,10 +285,10 @@ func (s *DatabaseStore) Pull(ctx context.Context, key string) ([]byte, bool, err
 		return nil, false, err
 	}
 	ctx = cacheNormalizeContext(ctx)
-	kh := cacheQuoteIdentifier(dialect, "key_hash")
-	tokenCol := cacheQuoteIdentifier(dialect, "token")
-	del := cacheRebindPlaceholders(dialect,
-		"DELETE FROM "+s.tableRef(dialect)+" WHERE "+kh+" = ? AND "+tokenCol+" = ?")
+	kh := dialect.QuoteIdentifier("key_hash")
+	tokenCol := dialect.QuoteIdentifier("token")
+	del := dialect.RebindPlaceholders(
+		"DELETE FROM " + s.tableRef(dialect) + " WHERE " + kh + " = ? AND " + tokenCol + " = ?")
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
@@ -354,7 +324,7 @@ func (s *DatabaseStore) Pull(ctx context.Context, key string) ([]byte, bool, err
 // isCacheUniqueViolation reports whether err is a unique-constraint conflict
 // for the supported cache database dialects. Other INSERT failures are not
 // retryable and must be returned to the caller.
-func isCacheUniqueViolation(dialect string, err error) bool {
+func isCacheUniqueViolation(dialect database.Dialect, err error) bool {
 	if err == nil {
 		return false
 	}
@@ -374,13 +344,13 @@ func isCacheUniqueViolation(dialect string, err error) bool {
 	}
 	message := strings.ToLower(err.Error())
 	switch dialect {
-	case "sqlite":
+	case database.DialectSQLite:
 		return strings.Contains(message, "unique constraint") ||
 			strings.Contains(message, "primary key constraint")
-	case "mysql":
+	case database.DialectMySQL:
 		return strings.Contains(message, "duplicate entry") ||
 			strings.Contains(message, "error 1062")
-	case "postgres":
+	case database.DialectPostgres:
 		return strings.Contains(message, "duplicate key value") ||
 			strings.Contains(message, "unique constraint")
 	default:
@@ -490,7 +460,7 @@ func (s *DatabaseStore) ClearPrefix(ctx context.Context, prefix string) error {
 	}
 	ctx = cacheNormalizeContext(ctx)
 	table := s.tableRef(dialect)
-	kh := cacheQuoteIdentifier(dialect, "key_hash")
+	kh := dialect.QuoteIdentifier("key_hash")
 	selectSQL := s.clearPrefixSelectSQL(dialect)
 	escaped := escapeCachePrefix(prefix)
 	rows, err := db.WithContext(ctx).Raw(selectSQL, escaped).Rows()
@@ -532,35 +502,35 @@ func (s *DatabaseStore) ClearPrefix(ctx context.Context, prefix string) error {
 			args = append(args, hash)
 		}
 		sb.WriteByte(')')
-		if err := db.WithContext(ctx).Exec(cacheRebindPlaceholders(dialect, sb.String()), args...).Error; err != nil {
+		if err := db.WithContext(ctx).Exec(dialect.RebindPlaceholders(sb.String()), args...).Error; err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *DatabaseStore) clearPrefixSelectSQL(dialect string) string {
-	kh := cacheQuoteIdentifier(dialect, "key_hash")
-	ck := cacheQuoteIdentifier(dialect, "cache_key")
-	return cacheRebindPlaceholders(dialect,
-		"SELECT "+kh+", "+ck+" FROM "+s.tableRef(dialect)+" WHERE "+ck+" LIKE ? ESCAPE '!'")
+func (s *DatabaseStore) clearPrefixSelectSQL(dialect database.Dialect) string {
+	kh := dialect.QuoteIdentifier("key_hash")
+	ck := dialect.QuoteIdentifier("cache_key")
+	return dialect.RebindPlaceholders(
+		"SELECT " + kh + ", " + ck + " FROM " + s.tableRef(dialect) + " WHERE " + ck + " LIKE ? ESCAPE '!'")
 }
 
-func (s *DatabaseStore) incrementSQLs(dialect string) (insertSQL, replaceSQL, updateSQL, existsSQL string) {
+func (s *DatabaseStore) incrementSQLs(dialect database.Dialect) (insertSQL, replaceSQL, updateSQL, existsSQL string) {
 	table := s.tableRef(dialect)
-	kh := cacheQuoteIdentifier(dialect, "key_hash")
-	ck := cacheQuoteIdentifier(dialect, "cache_key")
-	payloadCol := cacheQuoteIdentifier(dialect, "payload")
-	expiresCol := cacheQuoteIdentifier(dialect, "expires_at")
-	tokenCol := cacheQuoteIdentifier(dialect, "token")
-	insertSQL = cacheRebindPlaceholders(dialect,
-		"INSERT INTO "+table+" ("+kh+", "+ck+", "+payloadCol+", "+expiresCol+", "+tokenCol+") VALUES (?, ?, ?, ?, ?)")
-	replaceSQL = cacheRebindPlaceholders(dialect,
-		"UPDATE "+table+" SET "+payloadCol+" = ?, "+expiresCol+" = ?, "+tokenCol+" = ? WHERE "+kh+" = ? AND "+tokenCol+" = ?")
-	updateSQL = cacheRebindPlaceholders(dialect,
-		"UPDATE "+table+" SET "+payloadCol+" = ?, "+tokenCol+" = ? WHERE "+kh+" = ? AND "+tokenCol+" = ?")
-	existsSQL = cacheRebindPlaceholders(dialect,
-		"SELECT 1 FROM "+table+" WHERE "+kh+" = ?")
+	kh := dialect.QuoteIdentifier("key_hash")
+	ck := dialect.QuoteIdentifier("cache_key")
+	payloadCol := dialect.QuoteIdentifier("payload")
+	expiresCol := dialect.QuoteIdentifier("expires_at")
+	tokenCol := dialect.QuoteIdentifier("token")
+	insertSQL = dialect.RebindPlaceholders(
+		"INSERT INTO " + table + " (" + kh + ", " + ck + ", " + payloadCol + ", " + expiresCol + ", " + tokenCol + ") VALUES (?, ?, ?, ?, ?)")
+	replaceSQL = dialect.RebindPlaceholders(
+		"UPDATE " + table + " SET " + payloadCol + " = ?, " + expiresCol + " = ?, " + tokenCol + " = ? WHERE " + kh + " = ? AND " + tokenCol + " = ?")
+	updateSQL = dialect.RebindPlaceholders(
+		"UPDATE " + table + " SET " + payloadCol + " = ?, " + tokenCol + " = ? WHERE " + kh + " = ? AND " + tokenCol + " = ?")
+	existsSQL = dialect.RebindPlaceholders(
+		"SELECT 1 FROM " + table + " WHERE " + kh + " = ?")
 	return insertSQL, replaceSQL, updateSQL, existsSQL
 }
 

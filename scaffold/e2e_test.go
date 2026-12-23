@@ -17,33 +17,195 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
-func TestGeneratedProject(t *testing.T) {
-	t.Run("template application matches example app", func(t *testing.T) {
-		repoRoot := repoRootDir(t)
-		for _, name := range []string{"app.go", "packages.go"} {
-			tpl, err := templateFS.ReadFile(templateRoot + "/internal/application/" + name)
-			if err != nil {
-				t.Fatalf("read embedded template %s: %v", name, err)
-			}
-			example, err := os.ReadFile(filepath.Join(repoRoot, "examples/app/internal/application", name))
-			if err != nil {
-				t.Fatalf("read example application %s: %v", name, err)
-			}
-			if !bytes.Equal(tpl, example) {
-				t.Errorf("template internal/application/%s differs from examples/app/internal/application/%s", name, name)
-			}
-		}
-	})
+type apiResponse struct {
+	Code int             `json:"code"`
+	Msg  string          `json:"msg"`
+	Data json.RawMessage `json:"data"`
+}
 
-	t.Run("generated project builds and serves ping", func(t *testing.T) {
+func TestGeneratedProject(t *testing.T) {
+	t.Run("full project builds migrates seeds and authenticates", func(t *testing.T) {
 		repoRoot := repoRootDir(t)
 		work := t.TempDir()
 		dir := filepath.Join(work, "demo-app")
 		res, err := Generate(context.Background(), Options{
 			Dir:    dir,
 			Module: "example.com/demo",
+		})
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		if len(res.Files) != 22 {
+			t.Fatalf("generated files = %v, want 22 files", res.Files)
+		}
+
+		runGo(t, dir, "mod", "edit",
+			"-require=github.com/yekern/gin-simple-framework@v0.0.0",
+			"-replace=github.com/yekern/gin-simple-framework="+repoRoot,
+		)
+		runGo(t, dir, "mod", "tidy")
+
+		bin := filepath.Join(work, "bin", "app")
+		if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+			t.Fatalf("mkdir bin: %v", err)
+		}
+		runGo(t, dir, "build", "-o", bin, "./cmd/app")
+
+		envBytes, err := os.ReadFile(filepath.Join(dir, ".env.example"))
+		if err != nil {
+			t.Fatalf("read .env.example: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".env"), envBytes, 0o600); err != nil {
+			t.Fatalf("write .env: %v", err)
+		}
+		env := projectEnv(nil)
+
+		stdout, stderr, code := runBinary(t, bin, dir, env, "--help")
+		if code != 0 {
+			t.Fatalf("--help exit = %d, stderr = %q", code, stderr)
+		}
+		for _, want := range []string{
+			"Usage:", "serve", "route:list", "schedule:run", "schedule:work",
+			"db:migrate", "db:migrate:rollback", "db:migrate:status", "db:seed",
+			"queue:work", "user:count",
+		} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("--help missing %q:\n%s", want, stdout)
+			}
+		}
+
+		stdout, stderr, code = runBinary(t, bin, dir, env, "db:migrate")
+		if code != 0 || !strings.Contains(stdout, "migrate: ok") {
+			t.Fatalf("db:migrate code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+		stdout, stderr, code = runBinary(t, bin, dir, env, "db:migrate:status")
+		if code != 0 {
+			t.Fatalf("db:migrate:status code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+		for _, want := range []string{
+			"20261222_create_users", "20261222_create_refresh_tokens", "20261222_create_queue_jobs", "applied",
+		} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("db:migrate:status missing %q:\n%s", want, stdout)
+			}
+		}
+		if strings.Contains(stdout, "pending") {
+			t.Fatalf("db:migrate:status unexpectedly pending:\n%s", stdout)
+		}
+		stdout, stderr, code = runBinary(t, bin, dir, env, "db:seed")
+		if code != 0 || !strings.Contains(stdout, "seed: ok (1)") {
+			t.Fatalf("db:seed code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+
+		addr := freeAddr(t)
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			t.Fatalf("split addr %q: %v", addr, err)
+		}
+		serveEnv := projectEnv(map[string]string{"HTTP_HOST": host, "HTTP_PORT": port})
+		proc := startBinary(t, bin, dir, serveEnv, "serve")
+		resp := waitForHTTP(t, "http://"+addr+"/api/v1/me", proc)
+		_ = resp.Body.Close()
+
+		loginBody := `{"email":"demo@example.com","password":"secret123"}`
+		loginResp, err := http.Post("http://"+addr+"/api/v1/auth/login", "application/json", strings.NewReader(loginBody))
+		if err != nil {
+			t.Fatalf("login request: %v", err)
+		}
+		loginRaw, err := io.ReadAll(loginResp.Body)
+		_ = loginResp.Body.Close()
+		if err != nil {
+			t.Fatalf("read login response: %v", err)
+		}
+		if loginResp.StatusCode != http.StatusOK {
+			t.Fatalf("login status = %d, body = %s", loginResp.StatusCode, loginRaw)
+		}
+		var loginEnv apiResponse
+		if err := json.Unmarshal(loginRaw, &loginEnv); err != nil {
+			t.Fatalf("decode login response %q: %v", loginRaw, err)
+		}
+		if loginEnv.Code != 0 {
+			t.Fatalf("login code = %d, msg = %q", loginEnv.Code, loginEnv.Msg)
+		}
+		var pair struct {
+			AccessToken  string `json:"access_token"`
+			RefreshToken string `json:"refresh_token"`
+		}
+		if err := json.Unmarshal(loginEnv.Data, &pair); err != nil {
+			t.Fatalf("decode token pair: %v", err)
+		}
+		if pair.AccessToken == "" || pair.RefreshToken == "" {
+			t.Fatalf("token pair = %+v", pair)
+		}
+
+		meReq, err := http.NewRequest(http.MethodGet, "http://"+addr+"/api/v1/me", nil)
+		if err != nil {
+			t.Fatalf("build /me request: %v", err)
+		}
+		meReq.Header.Set("Authorization", "Bearer "+pair.AccessToken)
+		meResp, err := http.DefaultClient.Do(meReq)
+		if err != nil {
+			t.Fatalf("/me request: %v", err)
+		}
+		meRaw, err := io.ReadAll(meResp.Body)
+		_ = meResp.Body.Close()
+		if err != nil {
+			t.Fatalf("read /me response: %v", err)
+		}
+		var meEnv apiResponse
+		if err := json.Unmarshal(meRaw, &meEnv); err != nil {
+			t.Fatalf("decode /me response %q: %v", meRaw, err)
+		}
+		if meEnv.Code != 0 {
+			t.Fatalf("/me code = %d, msg = %q", meEnv.Code, meEnv.Msg)
+		}
+		var me struct {
+			Name  string `json:"name"`
+			Email string `json:"email"`
+		}
+		if err := json.Unmarshal(meEnv.Data, &me); err != nil {
+			t.Fatalf("decode /me data: %v", err)
+		}
+		if me.Name != "Demo" || me.Email != "demo@example.com" {
+			t.Fatalf("/me payload = %+v", me)
+		}
+
+		if exit := proc.signalAndWait(t, syscall.SIGTERM, 10*time.Second); exit != 0 {
+			t.Fatalf("serve exit after SIGTERM = %d, stdout=%q stderr=%q",
+				exit, proc.stdout.String(), proc.stderr.String())
+		}
+
+		db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "storage", "database.sqlite")),
+			&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		if err != nil {
+			t.Fatalf("open generated sqlite database: %v", err)
+		}
+		var rows []struct {
+			Guard     string `gorm:"column:guard"`
+			TokenHash string `gorm:"column:token_hash"`
+		}
+		if err := db.Table("refresh_tokens").Find(&rows).Error; err != nil {
+			t.Fatalf("query refresh_tokens: %v", err)
+		}
+		if len(rows) != 1 || rows[0].Guard != "user" || rows[0].TokenHash == "" || rows[0].TokenHash == pair.RefreshToken {
+			t.Fatalf("refresh_tokens rows = %+v, want one hashed user refresh token", rows)
+		}
+	})
+
+	t.Run("mini project builds and serves ping", func(t *testing.T) {
+		repoRoot := repoRootDir(t)
+		work := t.TempDir()
+		dir := filepath.Join(work, "demo-app")
+		res, err := Generate(context.Background(), Options{
+			Dir:    dir,
+			Module: "example.com/demo",
+			Mini:   true,
 		})
 		if err != nil {
 			t.Fatalf("Generate: %v", err)

@@ -1,6 +1,7 @@
-// Package scaffold 从内嵌的最小应用模板生成新的 gin-simple-framework 项目。
+// Package scaffold 从内嵌的完整版/最小版应用模板生成新的 gin-simple-framework 项目。
 //
-// 生成时重写 Go 模块路径与应用名，并写入 go.mod；目标目录必须不存在或为空。
+// 默认使用完整版模板；Mini 为 true 时使用最小版模板。生成时重写 Go 模块路径与应用名，
+// 并写入 go.mod；目标目录必须不存在或为空。
 package scaffold
 
 import (
@@ -16,14 +17,15 @@ import (
 )
 
 const (
-	templateRoot    = "_template/app"
-	templateModule  = "github.com/yekern/gin-simple-framework/examples/app"
-	frameworkModule = "github.com/yekern/gin-simple-framework"
-	goVersion       = "1.27.3"
-	defaultAppName  = "my-app"
+	templateRootApp  = "_template/app"
+	templateRootMini = "_template/mini"
+	templateModule   = "github.com/yekern/gin-simple-framework/examples/app"
+	frameworkModule  = "github.com/yekern/gin-simple-framework"
+	goVersion        = "1.27.3"
+	defaultAppName   = "my-app"
 )
 
-//go:embed all:_template/app
+//go:embed all:_template/app all:_template/mini
 var templateFS embed.FS
 
 // Options 控制一次项目生成。
@@ -38,6 +40,8 @@ type Options struct {
 	FrameworkVersion string
 	// Tidy 为 true 时生成后执行 go mod tidy；失败保留已生成文件。
 	Tidy bool
+	// Mini 为 true 时使用 _template/mini 最小版；默认 false 使用 _template/app 完整版。
+	Mini bool
 }
 
 // Result 是生成结果。
@@ -67,6 +71,11 @@ func Generate(ctx context.Context, opts Options) (*Result, error) {
 
 	if err := ensureEmptyDir(dir); err != nil {
 		return nil, err
+	}
+
+	templateRoot := templateRootApp
+	if opts.Mini {
+		templateRoot = templateRootMini
 	}
 
 	res := &Result{Dir: dir}

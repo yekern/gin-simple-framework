@@ -12,6 +12,7 @@ func TestMakeGeneratedProject(t *testing.T) {
 	if _, err := Generate(context.Background(), Options{
 		Dir:    dir,
 		Module: "example.com/demo",
+		Mini:   true,
 	}); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}

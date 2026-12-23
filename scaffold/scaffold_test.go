@@ -1,7 +1,9 @@
 package scaffold
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +15,31 @@ import (
 )
 
 var expectedFiles = []string{
+	".env.example",
+	".gitignore",
+	"cmd/app/main.go",
+	"commands/commands.go",
+	"commands/user_count.go",
+	"factories/user_factory.go",
+	"go.mod",
+	"internal/application/app.go",
+	"internal/application/packages.go",
+	"internal/handler/user.go",
+	"internal/model/user.go",
+	"internal/routes/routes.go",
+	"jobs/jobs.go",
+	"jobs/send_welcome_email.go",
+	"lang/en.go",
+	"lang/messages.go",
+	"lang/zh_cn.go",
+	"migrations/20261222_create_queue_jobs.go",
+	"migrations/20261222_create_refresh_tokens.go",
+	"migrations/20261222_create_users.go",
+	"seeders/seeders.go",
+	"seeders/user_seeder.go",
+}
+
+var expectedMiniFiles = []string{
 	".env.example",
 	".gitignore",
 	"cmd/app/main.go",
@@ -59,6 +86,9 @@ func TestGenerate(t *testing.T) {
 		assertNoTemplatePrefix(t, dir)
 		if got := readFile(t, filepath.Join(dir, "cmd/app/main.go")); !strings.Contains(got, `"demo-app/internal/application"`) {
 			t.Errorf("main.go missing rewritten application import:\n%s", got)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".env")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf(".env should not be auto-created: stat err = %v", err)
 		}
 	})
 
@@ -130,6 +160,38 @@ func TestGenerate(t *testing.T) {
 		}
 		if env := readFile(t, filepath.Join(dir, ".env.example")); !strings.Contains(env, "APP_NAME=custom\n") {
 			t.Errorf(".env.example missing APP_NAME=custom:\n%s", env)
+		}
+	})
+
+	t.Run("mini option generates minimal skeleton", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "mini-app")
+		res, err := Generate(context.Background(), Options{
+			Dir:              dir,
+			Module:           "github.com/acme/mini",
+			FrameworkVersion: "v1.2.3",
+			Mini:             true,
+		})
+		if err != nil {
+			t.Fatalf("Generate mini: %v", err)
+		}
+		sort.Strings(res.Files)
+		if !reflect.DeepEqual(res.Files, expectedMiniFiles) {
+			t.Fatalf("Result.Files = %v, want %v", res.Files, expectedMiniFiles)
+		}
+		if got := readFile(t, filepath.Join(dir, ".env.example")); !strings.Contains(got, "APP_NAME=mini-app\n") {
+			t.Errorf(".env.example missing APP_NAME=mini-app:\n%s", got)
+		}
+		wantMod := "module github.com/acme/mini\n\ngo 1.27.3\n\nrequire github.com/yekern/gin-simple-framework v1.2.3\n"
+		if got := readFile(t, filepath.Join(dir, "go.mod")); got != wantMod {
+			t.Errorf("go.mod = %q, want %q", got, wantMod)
+		}
+		assertNoTemplatePrefix(t, dir)
+		mainGo := readFile(t, filepath.Join(dir, "cmd/app/main.go"))
+		if !strings.Contains(mainGo, `"github.com/acme/mini/internal/application"`) {
+			t.Errorf("mini main.go missing rewritten import:\n%s", mainGo)
+		}
+		if code := stripLineComments(mainGo); strings.Contains(code, "Packages:") || strings.Contains(code, "application.Database()") {
+			t.Errorf("mini main.go must leave Packages empty:\n%s", code)
 		}
 	})
 
@@ -222,75 +284,140 @@ func TestGenerateErrors(t *testing.T) {
 }
 
 func TestTemplate(t *testing.T) {
-	t.Run("embedded template contains minimal skeleton", func(t *testing.T) {
-		var got []string
-		err := fs.WalkDir(templateFS, templateRoot, func(name string, d fs.DirEntry, walkErr error) error {
+	t.Run("embedded full template matches example app", func(t *testing.T) {
+		repoRoot := repoRootDir(t)
+		exampleRoot := filepath.Join(repoRoot, "examples/app")
+		var shared []string
+		err := filepath.WalkDir(exampleRoot, func(path string, d os.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
 			if d.IsDir() {
 				return nil
 			}
-			got = append(got, strings.TrimPrefix(name, templateRoot+"/"))
+			rel, err := filepath.Rel(exampleRoot, path)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			if strings.HasSuffix(rel, "_test.go") {
+				return nil
+			}
+			shared = append(shared, rel)
+			tpl, err := templateFS.ReadFile(templateRootApp + "/" + rel)
+			if err != nil {
+				t.Errorf("embedded full template missing %s: %v", rel, err)
+				return nil
+			}
+			example, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(tpl, example) {
+				t.Errorf("template _template/app/%s differs from examples/app/%s", rel, rel)
+			}
 			return nil
 		})
 		if err != nil {
-			t.Fatalf("walk template: %v", err)
+			t.Fatalf("walk example app: %v", err)
+		}
+		if len(shared) != 20 {
+			t.Fatalf("examples/app non-test files = %d, want 20", len(shared))
+		}
+
+		var got []string
+		err = fs.WalkDir(templateFS, templateRootApp, func(name string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				return nil
+			}
+			got = append(got, strings.TrimPrefix(name, templateRootApp+"/"))
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk full template: %v", err)
 		}
 		sort.Strings(got)
-		withoutGoMod := make([]string, 0, len(got))
-		for _, rel := range got {
-			if rel != "go.mod" {
-				withoutGoMod = append(withoutGoMod, rel)
+		sort.Strings(shared)
+		want := append(append([]string(nil), shared...), ".gitignore")
+		sort.Strings(want)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("embedded full template files = %v, want %v", got, want)
+		}
+
+		gitignore := readTemplate(t, templateRootApp, ".gitignore")
+		for _, want := range []string{".env", "storage/"} {
+			if !strings.Contains(gitignore, want) {
+				t.Errorf("full .gitignore missing %q:\n%s", want, gitignore)
 			}
 		}
-		want := make([]string, 0, len(expectedFiles))
-		for _, rel := range expectedFiles {
+	})
+
+	t.Run("embedded mini template contains minimal skeleton", func(t *testing.T) {
+		var got []string
+		err := fs.WalkDir(templateFS, templateRootMini, func(name string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				return nil
+			}
+			got = append(got, strings.TrimPrefix(name, templateRootMini+"/"))
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk mini template: %v", err)
+		}
+		sort.Strings(got)
+		want := make([]string, 0, len(expectedMiniFiles))
+		for _, rel := range expectedMiniFiles {
 			if rel != "go.mod" {
 				want = append(want, rel)
 			}
 		}
-		if !reflect.DeepEqual(withoutGoMod, want) {
-			t.Fatalf("embedded template files = %v, want %v", withoutGoMod, want)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("embedded mini template files = %v, want %v", got, want)
 		}
 
-		env := readTemplate(t, ".env.example")
+		env := readTemplate(t, templateRootMini, ".env.example")
 		for _, key := range []string{"APP_NAME=" + defaultAppName + "\n", "APP_ENV=", "APP_DEBUG="} {
 			if !strings.Contains(env, key) {
 				t.Errorf(".env.example missing %q:\n%s", key, env)
 			}
 		}
-		gitignore := readTemplate(t, ".gitignore")
+		gitignore := readTemplate(t, templateRootMini, ".gitignore")
 		for _, want := range []string{".env", "storage/"} {
 			if !strings.Contains(gitignore, want) {
 				t.Errorf(".gitignore missing %q:\n%s", want, gitignore)
 			}
 		}
 
-		mainGo := readTemplate(t, "cmd/app/main.go")
+		mainGo := readTemplate(t, templateRootMini, "cmd/app/main.go")
 		if !strings.Contains(mainGo, `"`+templateModule+`/internal/application"`) ||
 			!strings.Contains(mainGo, `"`+templateModule+`/internal/routes"`) {
-			t.Errorf("main.go should use template module prefix:\n%s", mainGo)
+			t.Errorf("mini main.go should use template module prefix:\n%s", mainGo)
 		}
 		if code := stripLineComments(mainGo); strings.Contains(code, "Packages:") || strings.Contains(code, "application.Database()") {
-			t.Errorf("template main.go must leave Packages empty:\n%s", code)
+			t.Errorf("mini template main.go must leave Packages empty:\n%s", code)
 		}
 
-		routesGo := readTemplate(t, "internal/routes/routes.go")
+		routesGo := readTemplate(t, templateRootMini, "internal/routes/routes.go")
 		if !strings.Contains(routesGo, `r.GET("/ping"`) || !strings.Contains(routesGo, `"message": "pong"`) {
-			t.Errorf("routes.go missing /ping handler:\n%s", routesGo)
+			t.Errorf("mini routes.go missing /ping handler:\n%s", routesGo)
 		}
 		if !strings.Contains(routesGo, `"`+templateModule+`/internal/application"`) {
-			t.Errorf("routes.go should use template module prefix:\n%s", routesGo)
+			t.Errorf("mini routes.go should use template module prefix:\n%s", routesGo)
 		}
 
-		appGo := readTemplate(t, "internal/application/app.go")
+		appGo := readTemplate(t, templateRootMini, "internal/application/app.go")
 		if !strings.Contains(appGo, "type Options struct") || !strings.Contains(appGo, "func Run(") {
-			t.Errorf("app.go missing application assembly API:\n%s", appGo)
+			t.Errorf("mini app.go missing application assembly API:\n%s", appGo)
 		}
-		packagesGo := readTemplate(t, "internal/application/packages.go")
+		packagesGo := readTemplate(t, templateRootMini, "internal/application/packages.go")
 		if !strings.Contains(packagesGo, "type Package interface") || !strings.Contains(packagesGo, "func Database() Package") {
-			t.Errorf("packages.go missing package definitions:\n%s", packagesGo)
+			t.Errorf("mini packages.go missing package definitions:\n%s", packagesGo)
 		}
 	})
 
@@ -341,11 +468,11 @@ func readFile(t *testing.T, name string) string {
 	return string(data)
 }
 
-func readTemplate(t *testing.T, rel string) string {
+func readTemplate(t *testing.T, root, rel string) string {
 	t.Helper()
-	data, err := templateFS.ReadFile(templateRoot + "/" + rel)
+	data, err := templateFS.ReadFile(root + "/" + rel)
 	if err != nil {
-		t.Fatalf("read embedded template %s: %v", rel, err)
+		t.Fatalf("read embedded template %s/%s: %v", root, rel, err)
 	}
 	return string(data)
 }

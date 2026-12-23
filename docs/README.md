@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：全部模块已实现（T01–T55 已完成），任务状态见 [`tasks.md`](tasks.md)
+> 当前阶段：T01–T55 已完成；T56–T59（utils 工具包）待开始，任务状态见 [`tasks.md`](tasks.md)
 > 唯一任务状态来源：[`docs/tasks.md`](tasks.md)
 
 ## 设计文档
@@ -26,6 +26,7 @@
 | [console.md](console.md) | 自定义命令行与框架自带命令 |
 | [app.md](app.md) | 单二进制应用骨架、Options/Packages 装配、示例结构 |
 | [scaffold.md](scaffold.md) | 新项目脚手架：`gsf new` 命令、内置模板与生成规则 |
+| [utils.md](utils.md) | 业务工具包：`str` 字符串、`collection` 切片与 map、`cast` 类型转换、`datetime` 时间 |
 
 ## 任务与验收
 

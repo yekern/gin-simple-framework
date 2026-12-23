@@ -1,8 +1,9 @@
-// Package application 是应用唯一的装配点：Options 列出注册项和要启用的 Packages，
-// New 读取配置、按 Packages 列表初始化外部子系统，Run 按子命令决定进程角色。
+// Package application 是应用唯一的装配点：Options 列出注册项和自定义扩展 Packages，
+// New 读取配置、按配置自动装配内置模块，Run 按子命令决定进程角色。
 //
 // 核心（config/logging/i18n/validation/web/console/schedule）不依赖任何外部服务；
-// Packages 为空时只启动核心，不读取也不连接 DB/Redis 等外部依赖。
+// Database/Redis/Queue 由对应配置前缀是否存在决定是否装配，Cache/Filesystem 始终装配默认
+// memory/local；Options.Packages 仅用于自定义扩展。
 package application
 
 import (
@@ -32,8 +33,8 @@ type Options struct {
 	Version string
 	// Env 为空时从 ".env" 和进程环境读取；测试可注入自己的 Env。
 	Env *config.Env
-	// Packages 按列表顺序初始化的外部子系统；为空 = 只启动核心，不需要任何外部服务。
-	// 推荐顺序：Database(), Redis(), Cache(), Queue(), Filesystem()；auth 不作为 Package 内置。
+	// Packages 是自定义扩展包：Configure 在内置模块配置读取之后、统一 env.Err() 之前执行，
+	// Init 在内置模块装配完成之后按列表顺序执行。内置模块不再通过 Packages 开关启用。
 	Packages []Package
 
 	// Messages 是 i18n 消息表：locale -> key -> 文本，如 {"zh-CN": lang.ZHCN, "en": lang.EN}。
@@ -46,11 +47,11 @@ type Options struct {
 	Routes func(r *routing.Engine, a *App) error
 	// Schedule 定义定时任务（由 schedule:run / schedule:work 执行）。
 	Schedule func(s *schedule.Schedule, a *App)
-	// QueueEvents 链式注册队列回调（需要启用 Queue）。
+	// QueueEvents 链式注册队列回调（需要配置 Queue：任意 QUEUE_* 键）。
 	QueueEvents func(q *queue.Queue) *queue.Queue
-	// Jobs 是队列作业类型列表（jobs.All()，需要启用 Queue）。
+	// Jobs 是队列作业类型列表（jobs.All()，需要配置 Queue）。
 	Jobs []any
-	// Seeders 是填充器列表（seeders.All()，需要启用 Database）。
+	// Seeders 是填充器列表（seeders.All()，需要配置 Database：任意 DB_* 键）。
 	Seeders []database.Seeder
 	// Commands 返回业务自定义命令（依赖从 App 取）。
 	Commands func(a *App) []console.Command
@@ -58,7 +59,7 @@ type Options struct {
 	Configure func(a *App) error
 }
 
-// App 是装配完成的应用。只有已启用的模块字段非 nil。
+// App 是装配完成的应用。Cache 与 Filesystem 始终非 nil；DB/Redis/Queue 仅在对应配置存在时非 nil。
 type App struct {
 	Env        *config.Env
 	Config     config.App
@@ -66,38 +67,75 @@ type App struct {
 	Translator *i18n.Translator
 	Validator  *validation.Validator
 
-	DB         *database.Manager   // Database 模块
-	Redis      *redis.Manager      // Redis 模块
-	Cache      *cache.Cache        // Cache 模块
-	Queue      *queue.Queue        // Queue 模块
-	Filesystem *filesystem.Manager // Filesystem 模块
+	DB         *database.Manager   // 配置了任意 DB_* 键时非 nil
+	Redis      *redis.Manager      // 配置了任意 REDIS_* 键，或 cache/queue 选择 redis 驱动时非 nil
+	Cache      *cache.Cache        // 始终装配（默认 memory）
+	Queue      *queue.Queue        // 配置了任意 QUEUE_* 键时非 nil
+	Filesystem *filesystem.Manager // 始终装配（默认 local）
 	Schedule   *schedule.Schedule  // 核心模块，始终可用
 
 	Engine  *routing.Engine
 	Server  *web.Server
 	Console *console.Application
 
-	// 内部：供 Package 读取的注册项，以及按初始化顺序登记的关闭函数。
-	jobs        []any
-	seeders     []database.Seeder
-	queueEvents func(*queue.Queue) *queue.Queue
-	closers     []func() error
+	// 内部：按初始化顺序登记的关闭函数。
+	closers []func() error
 }
 
-// New 装配应用。核心组件始终初始化；外部子系统由 opts.Packages 按列表顺序初始化，
-// 未启用的模块不读配置、不连接、不注册内置命令。
+// builtinConfigs 保存按配置读取的内置模块配置及启用判定。
+type builtinConfigs struct {
+	dbConfigured    bool
+	db              database.Config
+	redisNeeded     bool
+	redis           redis.Config
+	cache           cache.Config
+	queueConfigured bool
+	queue           queue.Config
+	filesystem      filesystem.Config
+}
+
+// readBuiltinConfigs 读取内置模块配置。未配置的 DB/Queue 不读取也不校验；
+// Cache/Filesystem 始终读取。Redis 在出现 REDIS_* 键，或 cache/queue 选择 redis 驱动时需要。
+func readBuiltinConfigs(env *config.Env) builtinConfigs {
+	cfg := builtinConfigs{
+		dbConfigured:    env.HasPrefix("DB_"),
+		queueConfigured: env.HasPrefix("QUEUE_"),
+		cache:           cache.ConfigFromEnv(env),
+		filesystem:      filesystem.ConfigFromEnv(env),
+	}
+	if cfg.dbConfigured {
+		cfg.db = database.ConfigFromEnv(env)
+	}
+	if cfg.queueConfigured {
+		cfg.queue = queue.ConfigFromEnv(env)
+	}
+	cfg.redisNeeded = env.HasPrefix("REDIS_") ||
+		cfg.cache.Driver == "redis" ||
+		(cfg.queueConfigured && cfg.queue.Driver == "redis")
+	if cfg.redisNeeded {
+		cfg.redis = redis.ConfigFromEnv(env)
+	}
+	return cfg
+}
+
+// New 装配应用。核心组件始终初始化；内置模块按配置自动装配：
+// 任意 DB_* 键装配 Database，任意 REDIS_* 键或 cache/queue 选择 redis 驱动时装配 Redis，
+// 任意 QUEUE_* 键装配 Queue；Cache 与 Filesystem 始终装配。Options.Packages 仅用于自定义扩展：
+// Configure 先于统一 env.Err()，Init 在内置模块之后按列表顺序执行。
 func New(ctx context.Context, opts Options) (*App, error) {
 	env := opts.Env
 	if env == nil {
 		env = config.NewEnv(".env")
 	}
 
-	// 1. 核心配置 + 各启用模块的配置，一次汇总 env.Err()
+	// 1. 核心配置 + 内置模块配置（按配置存在性决定是否读取），再执行自定义扩展 Configure，
+	// 统一汇总一次 env.Err()
 	appCfg := config.AppFromEnv(env)
 	logCfg := logging.ConfigFromEnv(env)
 	webCfg := web.ConfigFromEnv(env)
 	corsCfg := web.CORSConfigFromEnv(env)
 	schedCfg := schedule.ConfigFromEnv(env)
+	builtins := readBuiltinConfigs(env)
 
 	seen := make(map[string]bool, len(opts.Packages))
 	for _, m := range opts.Packages {
@@ -112,12 +150,6 @@ func New(ctx context.Context, opts Options) (*App, error) {
 			return nil, fmt.Errorf("Packages 中模块 %q 重复", name)
 		}
 		seen[name] = true
-	}
-	if len(opts.Seeders) > 0 && !seen["database"] {
-		return nil, errors.New("Options.Seeders 需要启用 Database() package")
-	}
-	if (len(opts.Jobs) > 0 || opts.QueueEvents != nil) && !seen["queue"] {
-		return nil, errors.New("Options.Jobs / QueueEvents 需要启用 Queue() package")
 	}
 	for _, m := range opts.Packages {
 		m.Configure(env)
@@ -134,13 +166,10 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	webCfg.Logger = logger
 
 	a := &App{
-		Env:         env,
-		Config:      appCfg,
-		Logger:      logger,
-		jobs:        opts.Jobs,
-		seeders:     opts.Seeders,
-		queueEvents: opts.QueueEvents,
-		closers:     []func() error{closeLog},
+		Env:     env,
+		Config:  appCfg,
+		Logger:  logger,
+		closers: []func() error{closeLog},
 	}
 	fail := func(err error) (*App, error) {
 		_ = errors.Join(closeAll(a.closers)...)
@@ -173,15 +202,72 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	webCfg.Validator = v
 	a.Translator, a.Validator = tr, v
 
-	// 4. 按列表顺序初始化外部模块；模块自己读取已 Configure 的配置并挂到 App，
-	// 打开的资源通过 a.OnClose 登记关闭（不把运行期状态保存在 Package 实例上）。
+	// 4. 注册项依赖按配置判定：Seeders 需要 DB 已配置，Jobs/QueueEvents 需要 Queue 已配置
+	if len(opts.Seeders) > 0 && !builtins.dbConfigured {
+		return fail(errors.New("Options.Seeders 需要配置 Database（任意 DB_* 环境变量）"))
+	}
+	if (len(opts.Jobs) > 0 || opts.QueueEvents != nil) && !builtins.queueConfigured {
+		return fail(errors.New("Options.Jobs / QueueEvents 需要配置 Queue（任意 QUEUE_* 环境变量）"))
+	}
+
+	// 5. 按固定顺序装配内置模块：Database → Redis → Cache → Queue → Filesystem，
+	// 失败路径逆序关闭已打开资源
+	if builtins.dbConfigured {
+		mgr, err := database.Open(ctx, builtins.db, logger)
+		if err != nil {
+			return fail(fmt.Errorf("数据库初始化失败: %w", err))
+		}
+		a.DB = mgr
+		a.OnClose(mgr.Close)
+	}
+	if builtins.redisNeeded {
+		mgr, err := redis.Open(ctx, builtins.redis, logger)
+		if err != nil {
+			return fail(fmt.Errorf("Redis 初始化失败: %w", err))
+		}
+		a.Redis = mgr
+		a.OnClose(mgr.Close)
+	}
+	cacheStore, err := cache.Open(builtins.cache, cache.Dependencies{
+		Env:    env,
+		Redis:  a.Redis,
+		DB:     a.DB,
+		Logger: logger,
+	})
+	if err != nil {
+		return fail(fmt.Errorf("缓存初始化失败: %w", err))
+	}
+	a.Cache = cacheStore
+	if builtins.queueConfigured {
+		q, err := queue.Open(builtins.queue, queue.Dependencies{
+			Env:    env,
+			Redis:  a.Redis,
+			DB:     a.DB,
+			Logger: logger,
+		}, opts.Jobs...)
+		if err != nil {
+			return fail(fmt.Errorf("队列初始化失败: %w", err))
+		}
+		if opts.QueueEvents != nil {
+			q = opts.QueueEvents(q)
+		}
+		a.Queue = q
+	}
+	fs, err := filesystem.Open(ctx, builtins.filesystem, env, logger)
+	if err != nil {
+		return fail(fmt.Errorf("文件系统初始化失败: %w", err))
+	}
+	a.Filesystem = fs
+	a.OnClose(fs.Close)
+
+	// 6. 自定义扩展包 Init：此时内置模块已装配，可访问 a.DB/a.Cache 等
 	for _, m := range opts.Packages {
 		if err := m.Init(ctx, a); err != nil {
 			return fail(fmt.Errorf("模块 %s 初始化失败: %w", m.Name(), err))
 		}
 	}
 
-	// 5. 定时任务：不依赖外部服务；有 Redis 才装 Locker，有 Queue 才能派发 Job
+	// 7. 定时任务：不依赖外部服务；有 Redis 才装 Locker，有 Queue 才能派发 Job
 	var locker schedule.Locker
 	if a.Redis != nil {
 		locker = schedule.NewRedisLocker(a.Redis.Default())
@@ -207,7 +293,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		return fail(fmt.Errorf("定时任务定义错误: %w", err))
 	}
 
-	// 6. Web：引擎 + 全局中间件 + 路由（不依赖外部服务）
+	// 8. Web：引擎 + 全局中间件 + 路由（不依赖外部服务）
 	r, err := routing.New(webCfg)
 	if err != nil {
 		return fail(fmt.Errorf("web 初始化失败: %w", err))
@@ -230,13 +316,25 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		}
 	}
 
-	// 7. Console：核心命令 + 各模块通过 CommandPackage 提供的命令 + 业务命令
+	// 9. Console：核心命令 + 条件内置命令 + 自定义 CommandPackage 命令 + 业务命令
 	c := console.New(appCfg.Name, opts.Version, logger)
 	cmds := []console.Command{
 		consolecommands.HTTPServe(a.Server),
 		consolecommands.RouteList(a.Engine),
 		consolecommands.ScheduleRun(s),
 		consolecommands.ScheduleWork(s),
+	}
+	if a.DB != nil {
+		db := a.DB.Default()
+		cmds = append(cmds,
+			consolecommands.DBMigrate(db),
+			consolecommands.DBRollback(db),
+			consolecommands.DBMigrateStatus(db),
+			consolecommands.DBSeed(db, opts.Seeders...),
+		)
+	}
+	if a.Queue != nil {
+		cmds = append(cmds, consolecommands.QueueWork(a.Queue))
 	}
 	for _, m := range opts.Packages {
 		if cm, ok := m.(CommandPackage); ok {

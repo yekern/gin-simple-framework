@@ -68,7 +68,7 @@ func assertErrorContains(t *testing.T, err error, parts ...string) {
 
 func TestConfigSingle(t *testing.T) {
 	t.Run("mysql defaults and required database", func(t *testing.T) {
-		env := databaseTestEnv(t, nil)
+		env := databaseTestEnv(t, map[string]string{"DB_DRIVER": "mysql"})
 		cfg := ConfigFromEnv(env)
 
 		if cfg.Default != "default" || cfg.Debug || cfg.Timezone != "Asia/Shanghai" {
@@ -293,6 +293,60 @@ func TestConfigSingle(t *testing.T) {
 			t.Fatalf("Timezone fallback = %q", cfg.Timezone)
 		}
 		assertErrorContains(t, env.Err(), "APP_TIMEZONE")
+	})
+}
+
+func TestConfigUnconfigured(t *testing.T) {
+	t.Run("no DB keys returns no connections without errors", func(t *testing.T) {
+		env := databaseTestEnv(t, nil)
+		cfg := ConfigFromEnv(env)
+		if err := env.Err(); err != nil {
+			t.Fatalf("env.Err = %v", err)
+		}
+		if cfg.Default != "" || len(cfg.Connections) != 0 {
+			t.Fatalf("cfg = %+v", cfg)
+		}
+	})
+
+	t.Run("APP settings alone do not enable database", func(t *testing.T) {
+		env := databaseTestEnv(t, map[string]string{
+			"APP_DEBUG":    "true",
+			"APP_TIMEZONE": "Not/AZone",
+		})
+		cfg := ConfigFromEnv(env)
+		if err := env.Err(); err != nil {
+			t.Fatalf("env.Err = %v", err)
+		}
+		if cfg.Default != "" || len(cfg.Connections) != 0 {
+			t.Fatalf("cfg = %+v", cfg)
+		}
+	})
+
+	t.Run("any DB key enables defaults and validation", func(t *testing.T) {
+		env := databaseTestEnv(t, map[string]string{"DB_DATABASE": "app"})
+		cfg := ConfigFromEnv(env)
+		if err := env.Err(); err != nil {
+			t.Fatalf("env.Err = %v", err)
+		}
+		if cfg.Default != "default" || len(cfg.Connections) != 1 {
+			t.Fatalf("cfg = %+v", cfg)
+		}
+		conn := cfg.Connections["default"]
+		if conn.Driver != "mysql" || conn.Host != "127.0.0.1" || conn.Port != 3306 || conn.User != "root" || conn.Database != "app" || conn.Charset != "utf8mb4" {
+			t.Fatalf("connection = %+v", conn)
+		}
+
+		env = databaseTestEnv(t, map[string]string{"DB_HOST": "db.local"})
+		ConfigFromEnv(env)
+		assertErrorContains(t, env.Err(), "DB_DATABASE", "is required")
+
+		env = databaseTestEnv(t, map[string]string{"DB_UNLISTED_KEY": "value"})
+		ConfigFromEnv(env)
+		assertErrorContains(t, env.Err(), "DB_DATABASE", "is required")
+
+		env = databaseTestEnv(t, map[string]string{"DB_DATABASE": ""})
+		ConfigFromEnv(env)
+		assertErrorContains(t, env.Err(), "DB_DATABASE", "is required")
 	})
 }
 

@@ -54,10 +54,14 @@ type ConnectionConfig struct {
 }
 
 // ConfigFromEnv reads DB_* settings and the global APP_* debug and timezone.
-// Without DB_CONNECTIONS it creates a single connection named "default".
-// With DB_CONNECTIONS, each named connection inherits unprefixed DB_* values
-// before applying its own DB_<NAME>_* overrides.
+// When no DB_* key is present it returns an empty Config without recording
+// errors. Without DB_CONNECTIONS it creates a single connection named
+// "default"; with DB_CONNECTIONS, each named connection inherits unprefixed
+// DB_* values before applying its own DB_<NAME>_* overrides.
 func ConfigFromEnv(env *config.Env) Config {
+	if !env.HasPrefix("DB_") {
+		return Config{}
+	}
 	app := config.AppFromEnv(env)
 	base := env.Group("DB_")
 

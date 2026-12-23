@@ -12,14 +12,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"gorm.io/gorm"
 
+	"github.com/yekern/gin-simple-framework/cache"
 	"github.com/yekern/gin-simple-framework/config"
 	"github.com/yekern/gin-simple-framework/console"
 	"github.com/yekern/gin-simple-framework/database"
+	"github.com/yekern/gin-simple-framework/filesystem"
 	"github.com/yekern/gin-simple-framework/queue"
 	"github.com/yekern/gin-simple-framework/routing"
 	"github.com/yekern/gin-simple-framework/schedule"
@@ -67,8 +70,9 @@ func newAppTestEnv(t *testing.T, values map[string]string) *config.Env {
 	})
 
 	base := map[string]string{
-		"LOG_CONSOLE": "false",
-		"LOG_FILE":    filepath.Join(t.TempDir(), "app.log"),
+		"LOG_CONSOLE":     "false",
+		"LOG_FILE":        filepath.Join(t.TempDir(), "app.log"),
+		"FILESYSTEM_ROOT": filepath.Join(t.TempDir(), "fs"),
 	}
 	for key, value := range values {
 		base[key] = value
@@ -228,8 +232,11 @@ func TestOptionsWiring(t *testing.T) {
 		app.Engine == nil || app.Server == nil || app.Console == nil {
 		t.Fatal("core fields must be initialized")
 	}
-	if app.DB != nil || app.Redis != nil || app.Cache != nil || app.Queue != nil || app.Filesystem != nil {
-		t.Fatal("disabled module fields must be nil")
+	if app.DB != nil || app.Redis != nil || app.Queue != nil {
+		t.Fatal("unconfigured DB/Redis/Queue must be nil")
+	}
+	if app.Cache == nil || app.Filesystem == nil {
+		t.Fatal("Cache and Filesystem must always be initialized")
 	}
 	if gotApp != app {
 		t.Fatal("callbacks did not receive the built App")
@@ -345,69 +352,232 @@ func TestOptionsWiring(t *testing.T) {
 	})
 }
 
-func TestOptionsRequiresPackage(t *testing.T) {
+func TestConfigDrivenAssembly(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("seeders require database", func(t *testing.T) {
+	helpOf := func(t *testing.T, app *App) string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		app.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
+		var helpOutput string
+		for _, command := range []string{"--help", "list"} {
+			out.Reset()
+			errOut.Reset()
+			if err := app.Console.Execute(ctx, []string{command}); err != nil {
+				t.Fatalf("%s: %v", command, err)
+			}
+			help := out.String()
+			if command == "--help" {
+				helpOutput = help
+			}
+			for _, name := range []string{"serve", "route:list", "schedule:run", "schedule:work"} {
+				if !strings.Contains(help, name) {
+					t.Fatalf("%s missing core command %q:\n%s", command, name, help)
+				}
+			}
+		}
+		return helpOutput
+	}
+
+	t.Run("no external config uses default cache and filesystem", func(t *testing.T) {
+		app, err := New(ctx, Options{Env: newAppTestEnv(t, nil)})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() {
+			if err := app.Close(); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+		}()
+		if app.DB != nil || app.Redis != nil || app.Queue != nil {
+			t.Fatalf("unconfigured modules must be nil: DB=%v Redis=%v Queue=%v", app.DB, app.Redis, app.Queue)
+		}
+		if app.Cache == nil || app.Filesystem == nil || app.Filesystem.Default() == nil {
+			t.Fatal("Cache and Filesystem must always be assembled")
+		}
+		help := helpOf(t, app)
+		for _, name := range []string{"db:migrate", "db:seed", "queue:work"} {
+			if strings.Contains(help, name) {
+				t.Fatalf("help unexpectedly lists %q:\n%s", name, help)
+			}
+		}
+	})
+
+	t.Run("DB config enables database and db commands", func(t *testing.T) {
+		env := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":   "sqlite",
+			"DB_DATABASE": filepath.Join(t.TempDir(), "app.sqlite"),
+		})
+		app, err := New(ctx, Options{Env: env})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() {
+			if err := app.Close(); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+		}()
+		if app.DB == nil || app.Cache == nil || app.Filesystem == nil {
+			t.Fatal("DB/Cache/Filesystem must be assembled")
+		}
+		if app.Redis != nil || app.Queue != nil {
+			t.Fatal("Redis/Queue must stay nil without their config")
+		}
+		help := helpOf(t, app)
+		for _, name := range []string{"db:migrate", "db:migrate:rollback", "db:migrate:status", "db:seed"} {
+			if !strings.Contains(help, name) {
+				t.Fatalf("help missing %q:\n%s", name, help)
+			}
+		}
+		if strings.Contains(help, "queue:work") {
+			t.Fatalf("help unexpectedly lists queue:work:\n%s", help)
+		}
+	})
+
+	t.Run("REDIS config enables redis only", func(t *testing.T) {
+		app, err := New(ctx, Options{Env: newAppTestEnv(t, map[string]string{"REDIS_HOST": "127.0.0.1"})})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = app.Close() }()
+		if app.Redis == nil {
+			t.Fatal("App.Redis is nil")
+		}
+		if app.DB != nil || app.Queue != nil {
+			t.Fatal("DB/Queue must stay nil")
+		}
+		if app.Cache == nil || app.Filesystem == nil {
+			t.Fatal("Cache/Filesystem must be assembled")
+		}
+	})
+
+	t.Run("cache redis driver auto enables redis", func(t *testing.T) {
+		app, err := New(ctx, Options{Env: newAppTestEnv(t, map[string]string{"CACHE_DRIVER": "redis"})})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = app.Close() }()
+		if app.Cache == nil || app.Redis == nil {
+			t.Fatal("cache redis driver must auto enable Redis")
+		}
+		if app.DB != nil || app.Queue != nil {
+			t.Fatal("DB/Queue must stay nil")
+		}
+	})
+
+	t.Run("queue redis driver auto enables redis", func(t *testing.T) {
+		app, err := New(ctx, Options{Env: newAppTestEnv(t, map[string]string{"QUEUE_DRIVER": "redis"})})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = app.Close() }()
+		if app.Queue == nil || app.Redis == nil {
+			t.Fatal("queue redis driver must auto enable Redis")
+		}
+		if app.DB != nil {
+			t.Fatal("DB must stay nil")
+		}
+		help := helpOf(t, app)
+		if !strings.Contains(help, "queue:work") {
+			t.Fatalf("help missing queue:work:\n%s", help)
+		}
+	})
+
+	t.Run("any QUEUE key defaults queue to redis and enables redis", func(t *testing.T) {
+		app, err := New(ctx, Options{Env: newAppTestEnv(t, map[string]string{"QUEUE_NAME": "emails"})})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = app.Close() }()
+		if app.Queue == nil || app.Redis == nil {
+			t.Fatal("any QUEUE_* key must enable Queue with default redis driver")
+		}
+	})
+
+	t.Run("queue database driver requires database config", func(t *testing.T) {
+		_, err := New(ctx, Options{Env: newAppTestEnv(t, map[string]string{"QUEUE_DRIVER": "database"})})
+		if err == nil || !strings.Contains(err.Error(), "requires a database manager") {
+			t.Fatalf("error = %v, want database manager requirement", err)
+		}
+	})
+
+	t.Run("cache database driver requires database config", func(t *testing.T) {
+		_, err := New(ctx, Options{Env: newAppTestEnv(t, map[string]string{"CACHE_DRIVER": "database"})})
+		if err == nil || !strings.Contains(err.Error(), "requires a database manager") {
+			t.Fatalf("error = %v, want database manager requirement", err)
+		}
+	})
+
+	t.Run("database queue assembly and commands", func(t *testing.T) {
+		var queueEvents int
+		env := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":    "sqlite",
+			"DB_DATABASE":  filepath.Join(t.TempDir(), "queue.sqlite"),
+			"QUEUE_DRIVER": "database",
+		})
+		app, err := New(ctx, Options{
+			Env:  env,
+			Jobs: []any{testJob{}},
+			QueueEvents: func(q *queue.Queue) *queue.Queue {
+				queueEvents++
+				return q
+			},
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() {
+			if err := app.Close(); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+		}()
+		if app.DB == nil || app.Queue == nil {
+			t.Fatal("DB/Queue must be assembled")
+		}
+		if app.Redis != nil {
+			t.Fatal("Redis must stay nil for database queue without REDIS_*")
+		}
+		if queueEvents != 1 {
+			t.Fatalf("QueueEvents called %d times, want 1", queueEvents)
+		}
+		help := helpOf(t, app)
+		for _, name := range []string{"db:migrate", "queue:work"} {
+			if !strings.Contains(help, name) {
+				t.Fatalf("help missing %q:\n%s", name, help)
+			}
+		}
+	})
+
+	t.Run("seeders require database config", func(t *testing.T) {
 		_, err := New(ctx, Options{
 			Env:     newAppTestEnv(t, nil),
 			Seeders: []database.Seeder{testSeeder{name: "demo"}},
 		})
 		if err == nil {
-			t.Fatal("expected error without database package")
+			t.Fatal("expected error without DB config")
 		}
 		if !strings.Contains(err.Error(), "Database") {
 			t.Fatalf("error = %v, want Database hint", err)
 		}
-	})
 
-	t.Run("seeders require database not just queue", func(t *testing.T) {
-		_, err := New(ctx, Options{
+		_, err = New(ctx, Options{
 			Env:      newAppTestEnv(t, nil),
-			Packages: []Package{&fakePackage{name: "queue"}},
+			Packages: []Package{&fakePackage{name: "database"}},
 			Seeders:  []database.Seeder{testSeeder{name: "demo"}},
 		})
 		if err == nil {
-			t.Fatal("expected error without database package")
+			t.Fatal("custom package named database must not enable built-in database")
 		}
 	})
 
-	t.Run("jobs require queue", func(t *testing.T) {
-		_, err := New(ctx, Options{
-			Env:    newAppTestEnv(t, nil),
-			Jobs:   []any{testJob{}},
-			Routes: nil,
-		})
-		if err == nil {
-			t.Fatal("expected error without queue package")
-		}
-		if !strings.Contains(err.Error(), "Queue") {
-			t.Fatalf("error = %v, want Queue hint", err)
-		}
-	})
-
-	t.Run("queue events require queue", func(t *testing.T) {
-		_, err := New(ctx, Options{
-			Env:         newAppTestEnv(t, nil),
-			QueueEvents: func(q *queue.Queue) *queue.Queue { return q },
-		})
-		if err == nil {
-			t.Fatal("expected error without queue package")
-		}
-		if !strings.Contains(err.Error(), "Queue") {
-			t.Fatalf("error = %v, want Queue hint", err)
-		}
-	})
-
-	t.Run("seeders allowed with database package", func(t *testing.T) {
+	t.Run("seeders allowed with database config", func(t *testing.T) {
 		env := newAppTestEnv(t, map[string]string{
 			"DB_DRIVER":   "sqlite",
 			"DB_DATABASE": filepath.Join(t.TempDir(), "seed.sqlite"),
 		})
 		app, err := New(ctx, Options{
-			Env:      env,
-			Packages: []Package{Database()},
-			Seeders:  []database.Seeder{testSeeder{name: "demo"}},
+			Env:     env,
+			Seeders: []database.Seeder{testSeeder{name: "demo"}},
 		})
 		if err != nil {
 			t.Fatalf("New: %v", err)
@@ -420,16 +590,41 @@ func TestOptionsRequiresPackage(t *testing.T) {
 		}
 	})
 
-	t.Run("jobs allowed with queue package", func(t *testing.T) {
+	t.Run("jobs require queue config", func(t *testing.T) {
+		_, err := New(ctx, Options{
+			Env:  newAppTestEnv(t, nil),
+			Jobs: []any{testJob{}},
+		})
+		if err == nil {
+			t.Fatal("expected error without queue config")
+		}
+		if !strings.Contains(err.Error(), "Queue") {
+			t.Fatalf("error = %v, want Queue hint", err)
+		}
+	})
+
+	t.Run("queue events require queue config", func(t *testing.T) {
+		_, err := New(ctx, Options{
+			Env:         newAppTestEnv(t, nil),
+			QueueEvents: func(q *queue.Queue) *queue.Queue { return q },
+		})
+		if err == nil {
+			t.Fatal("expected error without queue config")
+		}
+		if !strings.Contains(err.Error(), "Queue") {
+			t.Fatalf("error = %v, want Queue hint", err)
+		}
+	})
+
+	t.Run("jobs allowed with queue config", func(t *testing.T) {
 		env := newAppTestEnv(t, map[string]string{
 			"DB_DRIVER":    "sqlite",
 			"DB_DATABASE":  filepath.Join(t.TempDir(), "jobs.sqlite"),
 			"QUEUE_DRIVER": "database",
 		})
 		app, err := New(ctx, Options{
-			Env:      env,
-			Packages: []Package{Database(), Queue()},
-			Jobs:     []any{testJob{}},
+			Env:  env,
+			Jobs: []any{testJob{}},
 		})
 		if err != nil {
 			t.Fatalf("New: %v", err)
@@ -576,23 +771,24 @@ func TestPackages(t *testing.T) {
 		}
 	})
 
-	t.Run("module ordering dependencies fail at init", func(t *testing.T) {
-		cacheEnv := newAppTestEnv(t, map[string]string{"CACHE_DRIVER": "redis"})
-		_, err := New(ctx, Options{
-			Env:      cacheEnv,
-			Packages: []Package{Cache(), Redis()},
-		})
-		if err == nil || !strings.Contains(err.Error(), "requires a redis manager") {
-			t.Fatalf("cache before redis error = %v", err)
+	t.Run("custom packages initialize after built-in modules", func(t *testing.T) {
+		var builtinsReady bool
+		pkg := &fakePackage{
+			name: "extension",
+			onInit: func(_ context.Context, a *App) error {
+				builtinsReady = a.Cache != nil && a.Filesystem != nil && a.DB == nil && a.Redis == nil && a.Queue == nil
+				return nil
+			},
 		}
-
-		queueEnv := newAppTestEnv(t, map[string]string{"QUEUE_DRIVER": "database"})
-		_, err = New(ctx, Options{
-			Env:      queueEnv,
-			Packages: []Package{Queue()},
-		})
-		if err == nil || !strings.Contains(err.Error(), "requires a database manager") {
-			t.Fatalf("queue before database error = %v", err)
+		app, err := New(ctx, Options{Env: newAppTestEnv(t, nil), Packages: []Package{pkg}})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if err := app.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if !builtinsReady {
+			t.Fatal("built-in defaults were not assembled before custom Init")
 		}
 	})
 
@@ -612,17 +808,10 @@ func TestPackages(t *testing.T) {
 				testCommand{name: "mod:hello", desc: "module command", out: "module hi"},
 			},
 		}
-		unlistedCommands := &fakeCommandPackage{
-			fakePackage: &fakePackage{name: "unlisted"},
-			commands: []console.Command{
-				testCommand{name: "mod:leak", desc: "must not register"},
-			},
-		}
-		_ = unlistedCommands
 
 		app, err := New(ctx, Options{
 			Env:      env,
-			Packages: []Package{Database(), Cache(), Queue(), Filesystem(), listedCommands},
+			Packages: []Package{listedCommands},
 			Seeders: []database.Seeder{testSeeder{
 				name:  "demo",
 				onRun: func() { seederRan = true },
@@ -645,7 +834,7 @@ func TestPackages(t *testing.T) {
 			t.Fatal("enabled package fields must be non-nil")
 		}
 		if app.Redis != nil {
-			t.Fatal("Redis must stay nil when not listed")
+			t.Fatal("Redis must stay nil without REDIS_* config")
 		}
 		if queueEventCalls != 1 {
 			t.Fatalf("QueueEvents called %d times, want 1", queueEventCalls)
@@ -666,19 +855,12 @@ func TestPackages(t *testing.T) {
 				t.Fatalf("help missing %q:\n%s", name, help)
 			}
 		}
-		if strings.Contains(help, "mod:leak") {
-			t.Fatalf("unlisted package command was registered:\n%s", help)
-		}
-
 		out.Reset()
 		if err := app.Console.Execute(ctx, []string{"mod:hello"}); err != nil {
 			t.Fatalf("mod:hello: %v", err)
 		}
 		if !strings.Contains(out.String(), "module hi") {
 			t.Fatalf("mod:hello output = %q", out.String())
-		}
-		if err := app.Console.Execute(ctx, []string{"mod:leak"}); err == nil {
-			t.Fatal("unlisted command must not be executable")
 		}
 
 		out.Reset()
@@ -697,9 +879,8 @@ func TestPackages(t *testing.T) {
 			"QUEUE_DRIVER": "database",
 		})
 		_, err := New(ctx, Options{
-			Env:      env,
-			Packages: []Package{Database(), Queue()},
-			Jobs:     []any{struct{}{}},
+			Env:  env,
+			Jobs: []any{struct{}{}},
 		})
 		if err == nil {
 			t.Fatal("expected invalid job error")
@@ -709,17 +890,19 @@ func TestPackages(t *testing.T) {
 		}
 	})
 
-	t.Run("reuse package instance sequentially", func(t *testing.T) {
-		shared := Database()
+	t.Run("each New opens fresh built-in managers", func(t *testing.T) {
 		env1 := newAppTestEnv(t, map[string]string{
 			"DB_DRIVER":   "sqlite",
 			"DB_DATABASE": filepath.Join(t.TempDir(), "one.sqlite"),
 		})
-		app1, err := New(ctx, Options{Env: env1, Packages: []Package{shared}})
+		app1, err := New(ctx, Options{Env: env1})
 		if err != nil {
 			t.Fatalf("first New: %v", err)
 		}
 		db1 := app1.DB
+		if db1 == nil {
+			t.Fatal("first App.DB is nil")
+		}
 		if err := app1.Close(); err != nil {
 			t.Fatalf("first Close: %v", err)
 		}
@@ -728,7 +911,7 @@ func TestPackages(t *testing.T) {
 			"DB_DRIVER":   "sqlite",
 			"DB_DATABASE": filepath.Join(t.TempDir(), "two.sqlite"),
 		})
-		app2, err := New(ctx, Options{Env: env2, Packages: []Package{shared}})
+		app2, err := New(ctx, Options{Env: env2})
 		if err != nil {
 			t.Fatalf("second New: %v", err)
 		}
@@ -738,52 +921,203 @@ func TestPackages(t *testing.T) {
 			}
 		}()
 		if app2.DB == nil || app2.DB == db1 {
-			t.Fatal("reused package instance leaked runtime state between apps")
+			t.Fatal("built-in managers were shared between apps")
 		}
 		if err := app2.DB.Default().Exec("CREATE TABLE reuse_check (id integer)").Error; err != nil {
 			t.Fatalf("second app database unusable: %v", err)
 		}
 	})
 
-	t.Run("empty packages skip external config", func(t *testing.T) {
-		env := newAppTestEnv(t, map[string]string{
-			"DB_DRIVER":         "mysql",
-			"DB_PORT":           "not-a-number",
-			"REDIS_PORT":        "not-a-number",
-			"REDIS_MODE":        "bogus",
-			"CACHE_DRIVER":      "no-such-driver",
-			"QUEUE_DRIVER":      "no-such-driver",
-			"QUEUE_TIMEOUT":     "not-a-duration",
-			"FILESYSTEM_DRIVER": "no-such-driver",
+	t.Run("Packages only adds custom extensions", func(t *testing.T) {
+		var initialized bool
+		app, err := New(ctx, Options{
+			Env: newAppTestEnv(t, nil),
+			Packages: []Package{&fakePackage{
+				name: "extension",
+				onInit: func(context.Context, *App) error {
+					initialized = true
+					return nil
+				},
+			}},
 		})
-		app, err := New(ctx, Options{Env: env})
 		if err != nil {
-			t.Fatalf("New with empty Packages: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 		defer func() {
 			if err := app.Close(); err != nil {
 				t.Errorf("Close: %v", err)
 			}
 		}()
-		if app.DB != nil || app.Redis != nil || app.Cache != nil || app.Queue != nil || app.Filesystem != nil {
-			t.Fatal("external modules must stay nil with empty Packages")
+		if !initialized {
+			t.Fatal("custom package Init was not called")
 		}
+		if app.DB != nil || app.Redis != nil || app.Queue != nil {
+			t.Fatal("custom packages must not toggle built-in modules")
+		}
+		if app.Cache == nil || app.Filesystem == nil {
+			t.Fatal("Cache and Filesystem must always be assembled")
+		}
+	})
+}
 
-		var out, errOut bytes.Buffer
-		app.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
-		if err := app.Console.Execute(ctx, []string{"--help"}); err != nil {
-			t.Fatalf("help: %v", err)
+var testDriverCounter atomic.Uint64
+
+func uniqueTestDriverName(base string) string {
+	return base + "_" + strconv.FormatUint(testDriverCounter.Add(1), 10)
+}
+
+func TestCustomPackages(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("custom package lifecycle around built-in modules", func(t *testing.T) {
+		var events []string
+		pkg := &fakePackage{
+			name: "custom",
+			onConfigure: func(*config.Env) {
+				events = append(events, "configure")
+			},
+			onInit: func(_ context.Context, a *App) error {
+				events = append(events, "init")
+				if a.DB == nil || a.Cache == nil || a.Filesystem == nil {
+					return errors.New("built-in modules not assembled before custom Init")
+				}
+				if a.Redis != nil || a.Queue != nil {
+					return errors.New("unconfigured modules must be nil")
+				}
+				a.OnClose(func() error {
+					events = append(events, "close")
+					return nil
+				})
+				return nil
+			},
 		}
-		help := out.String()
-		for _, name := range []string{"serve", "route:list", "schedule:run", "schedule:work"} {
-			if !strings.Contains(help, name) {
-				t.Fatalf("help missing %q:\n%s", name, help)
-			}
+		env := newAppTestEnv(t, map[string]string{
+			"DB_DRIVER":   "sqlite",
+			"DB_DATABASE": filepath.Join(t.TempDir(), "custom.sqlite"),
+		})
+		app, err := New(ctx, Options{Env: env, Packages: []Package{pkg}})
+		if err != nil {
+			t.Fatalf("New: %v", err)
 		}
-		for _, name := range []string{"db:migrate", "queue:work"} {
-			if strings.Contains(help, name) {
-				t.Fatalf("help unexpectedly lists %q:\n%s", name, help)
-			}
+		if err := app.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if got, want := strings.Join(events, ","), "configure,init,close"; got != want {
+			t.Fatalf("events = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("configure runs before env error check and aggregates built-in errors", func(t *testing.T) {
+		var configured, initialized bool
+		pkg := &fakePackage{
+			name: "custom",
+			onConfigure: func(env *config.Env) {
+				configured = true
+				env.AddError("CUSTOM_BAD", "bad value")
+			},
+			onInit: func(context.Context, *App) error {
+				initialized = true
+				return nil
+			},
+		}
+		env := newAppTestEnv(t, map[string]string{"DB_DRIVER": "mysql"})
+		_, err := New(ctx, Options{Env: env, Packages: []Package{pkg}})
+		if err == nil {
+			t.Fatal("expected configuration error")
+		}
+		if !configured {
+			t.Fatal("Configure was not called before env.Err check")
+		}
+		if initialized {
+			t.Fatal("Init must not run when env.Err has errors")
+		}
+		if !strings.Contains(err.Error(), "CUSTOM_BAD") || !strings.Contains(err.Error(), "DB_DATABASE") {
+			t.Fatalf("error = %v, want aggregated CUSTOM_BAD and DB_DATABASE", err)
+		}
+	})
+
+	t.Run("drivers registered in Configure are selected", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			driverBase string
+			envKey     string
+			invokedErr string
+			register   func(string) error
+		}{
+			{
+				name:       "cache",
+				driverBase: "app_cfg_cache",
+				envKey:     "CACHE_DRIVER",
+				invokedErr: "configured cache driver invoked",
+				register: func(name string) error {
+					return cache.RegisterDriver(name, func(cache.DriverContext) (cache.Store, error) {
+						return nil, errors.New("configured cache driver invoked")
+					})
+				},
+			},
+			{
+				name:       "queue",
+				driverBase: "app_cfg_queue",
+				envKey:     "QUEUE_DRIVER",
+				invokedErr: "configured queue driver invoked",
+				register: func(name string) error {
+					return queue.RegisterDriver(name, func(queue.DriverContext) (queue.Driver, error) {
+						return nil, errors.New("configured queue driver invoked")
+					})
+				},
+			},
+			{
+				name:       "filesystem",
+				driverBase: "app_cfg_fs",
+				envKey:     "FILESYSTEM_DRIVER",
+				invokedErr: "configured filesystem driver invoked",
+				register: func(name string) error {
+					return filesystem.RegisterDriver(name, func(filesystem.DriverContext) (filesystem.Driver, error) {
+						return nil, errors.New("configured filesystem driver invoked")
+					})
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				driver := uniqueTestDriverName(tc.driverBase)
+				var registerErr error
+				pkg := &fakePackage{
+					name: "drivers",
+					onConfigure: func(*config.Env) {
+						registerErr = tc.register(driver)
+					},
+				}
+				_, err := New(ctx, Options{
+					Env:      newAppTestEnv(t, map[string]string{tc.envKey: driver}),
+					Packages: []Package{pkg},
+				})
+				if registerErr != nil {
+					t.Fatalf("RegisterDriver: %v", registerErr)
+				}
+				if err == nil || !strings.Contains(err.Error(), tc.invokedErr) {
+					t.Fatalf("error = %v, want %q", err, tc.invokedErr)
+				}
+			})
+		}
+	})
+
+	t.Run("driver registered in Init is too late", func(t *testing.T) {
+		name := uniqueTestDriverName("app_late_cache")
+		pkg := &fakePackage{
+			name: "late",
+			onInit: func(context.Context, *App) error {
+				return cache.RegisterDriver(name, func(cache.DriverContext) (cache.Store, error) {
+					return nil, errors.New("should not be used")
+				})
+			},
+		}
+		_, err := New(ctx, Options{
+			Env:      newAppTestEnv(t, map[string]string{"CACHE_DRIVER": name}),
+			Packages: []Package{pkg},
+		})
+		if err == nil || !strings.Contains(err.Error(), "not registered") {
+			t.Fatalf("error = %v, want not registered", err)
 		}
 	})
 }
@@ -841,8 +1175,8 @@ func TestClose(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		if len(app.closers) != 2 {
-			t.Fatalf("registered closers = %d, want logger + package", len(app.closers))
+		if len(app.closers) != 3 {
+			t.Fatalf("registered closers = %d, want logger + filesystem + package", len(app.closers))
 		}
 		if err := app.Close(); err != nil {
 			t.Fatalf("Close: %v", err)
@@ -933,10 +1267,7 @@ func TestLazyConnections(t *testing.T) {
 				"REDIS_PASSWORD": "redis-secret-password",
 			})
 			ctx := context.Background()
-			app, err := New(ctx, Options{
-				Env:      env,
-				Packages: []Package{Database(), Redis()},
-			})
+			app, err := New(ctx, Options{Env: env})
 			if err != nil {
 				t.Fatalf("New with unreachable services = %v, want lazy start", err)
 			}
@@ -1010,7 +1341,7 @@ func TestConfigErrors(t *testing.T) {
 			"DB_USER":     "app",
 			"DB_PASSWORD": password,
 		})
-		_, err := New(ctx, Options{Env: env, Packages: []Package{Database()}})
+		_, err := New(ctx, Options{Env: env})
 		if err == nil {
 			t.Fatal("expected DB_DATABASE error")
 		}
@@ -1028,9 +1359,66 @@ func TestConfigErrors(t *testing.T) {
 			"DB_DATABASE": "appdb",
 			"DB_PORT":     "not-a-port",
 		})
-		_, err := New(ctx, Options{Env: env, Packages: []Package{Database()}})
+		_, err := New(ctx, Options{Env: env})
 		if err == nil || !strings.Contains(err.Error(), "DB_PORT") {
 			t.Fatalf("error = %v, want DB_PORT", err)
+		}
+	})
+
+	t.Run("dependency and driver failures", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			values map[string]string
+			want   string
+		}{
+			{
+				name:   "cache database driver without database config",
+				values: map[string]string{"CACHE_DRIVER": "database"},
+				want:   "requires a database manager",
+			},
+			{
+				name:   "queue database driver without database config",
+				values: map[string]string{"QUEUE_DRIVER": "database"},
+				want:   "requires a database manager",
+			},
+			{
+				name:   "unknown cache driver",
+				values: map[string]string{"CACHE_DRIVER": "missing_driver"},
+				want:   "not registered",
+			},
+			{
+				name:   "unknown queue driver",
+				values: map[string]string{"QUEUE_DRIVER": "missing_driver"},
+				want:   "not registered",
+			},
+			{
+				name:   "invalid redis mode",
+				values: map[string]string{"REDIS_MODE": "bogus"},
+				want:   "MODE",
+			},
+			{
+				name:   "invalid queue timeout",
+				values: map[string]string{"QUEUE_TIMEOUT": "not-a-duration"},
+				want:   "QUEUE_TIMEOUT",
+			},
+			{
+				name:   "invalid filesystem path style",
+				values: map[string]string{"FILESYSTEM_PATH_STYLE": "maybe"},
+				want:   "FILESYSTEM_PATH_STYLE",
+			},
+			{
+				name:   "invalid database port",
+				values: map[string]string{"DB_DRIVER": "mysql", "DB_DATABASE": "app", "DB_PORT": "bad"},
+				want:   "DB_PORT",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := New(ctx, Options{Env: newAppTestEnv(t, tc.values)})
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("error = %v, want %q", err, tc.want)
+				}
+			})
 		}
 	})
 

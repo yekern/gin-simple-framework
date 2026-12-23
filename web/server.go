@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 )
 
 const (
+	defaultServerHost        = ""
+	defaultServerPort        = 8080
 	defaultServerAddr        = ":8080"
 	defaultReadHeaderTimeout = 10 * time.Second
 	defaultIdleTimeout       = 2 * time.Minute
@@ -29,12 +32,19 @@ type ServerConfig struct {
 	Logger            *slog.Logger
 }
 
-// ServerConfigFromEnv reads only the HTTP server fields (address and timeouts),
-// filling defaults for missing values. Invalid durations are recorded in
-// env.Err(). It does not read APP_DEBUG or HTTP_TRUSTED_PROXIES.
+// ServerConfigFromEnv reads only the HTTP server fields (host, port, timeouts),
+// filling defaults for missing values. HTTP_HOST and HTTP_PORT are joined into
+// ServerConfig.Addr with net.JoinHostPort. Invalid ports and durations are
+// recorded in env.Err(). It does not read APP_DEBUG or HTTP_TRUSTED_PROXIES.
 func ServerConfigFromEnv(env *config.Env) ServerConfig {
+	host := env.String("HTTP_HOST", defaultServerHost)
+	port := env.Int("HTTP_PORT", defaultServerPort)
+	if port < 0 || port > 65535 {
+		env.AddError("HTTP_PORT", "must be between 0 and 65535")
+		port = defaultServerPort
+	}
 	return ServerConfig{
-		Addr:              env.String("HTTP_ADDR", defaultServerAddr),
+		Addr:              net.JoinHostPort(host, strconv.Itoa(port)),
 		ReadHeaderTimeout: env.Duration("HTTP_READ_HEADER_TIMEOUT", defaultReadHeaderTimeout),
 		IdleTimeout:       env.Duration("HTTP_IDLE_TIMEOUT", defaultIdleTimeout),
 		ShutdownTimeout:   env.Duration("HTTP_SHUTDOWN_TIMEOUT", defaultShutdownTimeout),

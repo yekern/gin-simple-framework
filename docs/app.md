@@ -59,7 +59,7 @@ my-app/
 
 | 角色 / 用途 | 命令 | 说明 |
 |---|---|---|
-| HTTP 服务 | `./myapp` 或 `./myapp serve` | 无参数默认 `serve`；监听 `HTTP_ADDR`，收到 `SIGINT/SIGTERM` 后优雅停机；可水平扩容 |
+| HTTP 服务 | `./myapp` 或 `./myapp serve` | 无参数默认 `serve`；监听 `HTTP_HOST` + `HTTP_PORT`（默认 `:8080`），收到 `SIGINT/SIGTERM` 后优雅停机；可水平扩容 |
 | 队列 worker | `./myapp queue:work --queue=high,default` | 支持 `--once`、`--tries`、`--timeout`、`--backoff`、`--sleep`；可启动多个进程；HTTP 进程只 `Dispatch` 不消费 |
 | 定时任务（生产） | crontab：`* * * * * cd /srv/myapp && ./myapp schedule:run >> /dev/null 2>&1` | 每分钟一次进程；多实例依赖 `schedule` 的 Redis 抢锁 |
 | 定时任务（本地） | `./myapp schedule:work` | 按分钟循环，仅开发用 |
@@ -280,7 +280,7 @@ os.Exit(application.Run(ctx, os.Args[1:], application.Options{
 ```dotenv
 APP_NAME=simple-api
 APP_DEBUG=true
-HTTP_ADDR=:8080
+HTTP_PORT=8080
 ```
 
 `./app` 即可启动；此时 `./app --help` 只列 `serve`、`route:list`、`schedule:run`、`schedule:work`，没有 `db:*`/`queue:work` 命令，`App.DB`/`Redis`/`Cache`/`Queue`/`Filesystem` 均为 nil。日志默认仍写 `storage/logs` 并输出 console（没有外部依赖）。
@@ -366,7 +366,7 @@ JWT_SECRET=change-me-to-a-long-random-secret-at-least-32-bytes
 
 - 真实环境变量优先于 `.env`；`.env` 不提交，`.env.example` 提交且保持最小（只列必需/常改项，可选覆盖以注释指向文档）；
 - 必需项只有未设就无法启动的：如 MySQL/PostgreSQL 的 `DB_DATABASE`；`JWT_SECRET` 只在业务手动接入 auth 时由业务代码 `Require`（应用骨架不读）；其它键缺失都用默认值；
-- 覆盖项只在需要改变默认值时添加：如 `REDIS_CONNECTIONS`/DB 划分、`REDIS_PASSWORD`、`CORS_ALLOWED_ORIGINS`、`HTTP_ADDR`、`LOG_LEVEL`、驱动切换、多数据源/多磁盘/多 Redis 连接等；
+- 覆盖项只在需要改变默认值时添加：如 `REDIS_CONNECTIONS`/DB 划分、`REDIS_PASSWORD`、`CORS_ALLOWED_ORIGINS`、`HTTP_HOST`/`HTTP_PORT`、`LOG_LEVEL`、驱动切换、多数据源/多磁盘/多 Redis 连接等；
 - 调试开关只有全局 `APP_DEBUG`：web 的 gin 模式/错误回显、database 的 SQL 详细日志与参数值、redis 的命令调试日志都由它派生；`LOG_LEVEL` 是独立的日志最低级别（默认 `info`），不随 `APP_DEBUG` 改变；不再有 `HTTP_MODE`、`DB_LOG_SQL_VALUES`；
 - 只读取已启用模块的配置：未启用 Database/Redis 时不读 `DB_*`/`REDIS_*`，这些键留在 `.env` 里也不会报错；`JWT_*` 仅在业务代码手动接入 auth 时读取；已启用模块的必需项缺失会阻止启动；`CORS_*` 属核心 web 配置，非法值在 `env.Err()` 中体现；
 - 简单 API 只保留核心配置（`APP_*`、`LOG_*`、`HTTP_*`、`CORS_*`、`SCHEDULE_*`），甚至可以完全不写 `.env`（全部走默认值）；不需要的模块不要放到 `Packages`；

@@ -266,7 +266,7 @@ func CreateUser(c *web.Context) (any, error) {
 
 ```go
 type ServerConfig struct {
-    Addr              string        // 默认 ":8080"
+    Addr              string        // 由 HTTP_HOST + HTTP_PORT 拼接，默认 ":8080"
     ReadHeaderTimeout time.Duration // 默认 10s
     IdleTimeout       time.Duration // 默认 2m
     ShutdownTimeout   time.Duration // 默认 10s
@@ -285,7 +285,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error // 使用已�
 func (s *Server) Shutdown(ctx context.Context) error
 ```
 
-- `ConfigFromEnv` 读取：`Debug` 来自 `config.AppFromEnv(env).Debug`（`APP_DEBUG`，默认 false）；`TrustedProxies` 读 `HTTP_TRUSTED_PROXIES`；`Server` 段读 `HTTP_ADDR`（默认 `:8080`）、`HTTP_READ_HEADER_TIMEOUT`（10s）、`HTTP_IDLE_TIMEOUT`（2m）、`HTTP_SHUTDOWN_TIMEOUT`（10s）；缺省用默认值，非法值记录到 `env.Err()`。`cfg.Server` 可直接传给 `NewServer`；`ServerConfigFromEnv(env)` 只读 server 段（不读代理/调试）。
+- `ConfigFromEnv` 读取：`Debug` 来自 `config.AppFromEnv(env).Debug`（`APP_DEBUG`，默认 false）；`TrustedProxies` 读 `HTTP_TRUSTED_PROXIES`；`Server` 段读 `HTTP_HOST`（默认空，表示所有网卡）与 `HTTP_PORT`（默认 8080，范围 0–65535，用 `net.JoinHostPort` 拼成 `ServerConfig.Addr`，如 `:8080` 或 `127.0.0.1:9090`）、`HTTP_READ_HEADER_TIMEOUT`（10s）、`HTTP_IDLE_TIMEOUT`（2m）、`HTTP_SHUTDOWN_TIMEOUT`（10s）；缺省用默认值，非法端口或时长记录到 `env.Err()` 并回退默认。`cfg.Server` 可直接传给 `NewServer`；`ServerConfigFromEnv(env)` 只读 server 段（不读代理/调试）。
 - `Run(ctx)`：先 `net.Listen`（端口占用等错误直接返回）→ `Serve(ctx, ln)`；`Serve` 在开始监听前检查 handler 是否实现 `interface{ Build() error }`（如 `*routing.Engine`），返回错误则不监听、不调用 Serve；然后注册 `SIGINT/SIGTERM`（只有 `Run` 注册；`Serve` 仅响应 ctx）→ 服务；收到取消后停止接收新请求，最多等 `ShutdownTimeout` 让在途请求结束；超时则强制 `Close` 并返回错误；全部正常结束返回 nil；日志带 `component=http`。测试用 `Serve(ctx, ln)` 可安全用 `ctx` 取消并获取 `ln.Addr()`，不需要发进程信号。
 - `Shutdown(ctx)` 直接转发底层 `http.Server.Shutdown`；`Server.Server` 字段可访问标准库 `*http.Server`。
 - 不设置默认 `WriteTimeout`（上传/流式响应可能较长）；需要时通过 `ServerConfig` 或底层字段设置。
@@ -338,5 +338,5 @@ web/
 | 未知错误文案 | 由 `APP_DEBUG`（`Config.Debug`）决定：true 可带原文，false 通用消息；日志始终保留真实错误 |
 | 默认开关 | 只有 `APP_DEBUG`：默认 false → gin ReleaseMode；本地开发设 `APP_DEBUG=true` → gin DebugMode；不再有 `HTTP_MODE`/test 模式 |
 | 可信代理 | `HTTP_TRUSTED_PROXIES` 默认空（不信任代理），与 gin `SetTrustedProxies` 对应 |
-| HTTP 配置键 | `HTTP_ADDR`、`HTTP_READ_HEADER_TIMEOUT`、`HTTP_IDLE_TIMEOUT`、`HTTP_SHUTDOWN_TIMEOUT`、`HTTP_TRUSTED_PROXIES`（调试读全局 `APP_DEBUG`，无 `HTTP_MODE`） |
+| HTTP 配置键 | `HTTP_HOST`、`HTTP_PORT`、`HTTP_READ_HEADER_TIMEOUT`、`HTTP_IDLE_TIMEOUT`、`HTTP_SHUTDOWN_TIMEOUT`、`HTTP_TRUSTED_PROXIES`（监听地址由 `HTTP_HOST` + `HTTP_PORT` 拼接，不再使用 `HTTP_ADDR`；调试读全局 `APP_DEBUG`，无 `HTTP_MODE`） |
 | CORS | 第三方 `github.com/gin-contrib/cors` 实现，`web.CORS(CORSConfig)` 薄封装并返回 `(gin.HandlerFunc, error)`；配置键 `CORS_ALLOWED_ORIGINS`（默认空=关闭）、`CORS_ALLOWED_METHODS`、`CORS_ALLOWED_HEADERS`、`CORS_EXPOSED_HEADERS`、`CORS_ALLOW_CREDENTIALS`、`CORS_MAX_AGE`、`CORS_ALLOW_WILDCARD`；`Validate`/`CORS` 校验冲突；不自定义实现 CORS 协议 |

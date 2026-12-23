@@ -452,7 +452,7 @@ func TestSimpleAPIHelp(t *testing.T) {
 	env := newTestEnv(t, map[string]string{
 		"APP_NAME":  "simple-api",
 		"APP_DEBUG": "false",
-		"HTTP_ADDR": ":0",
+		"HTTP_PORT": "0",
 	})
 	app, err := application.New(ctx, application.Options{
 		Version: "1.0.0",

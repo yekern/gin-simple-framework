@@ -187,7 +187,7 @@ func main() {
 	auth.GET("/profile", GetProfile).Name("user.profile")
 	auth.POST("/login", Login).Without("auth").Name("user.login") // 同组内跳过 auth，其余中间件保留
 
-	// HTTP 服务器配置也从 env 读（如 HTTP_ADDR 默认 ":8080"、HTTP_SHUTDOWN_TIMEOUT 默认 10s）
+	// HTTP 服务器配置也从 env 读（HTTP_HOST 默认空 + HTTP_PORT 默认 8080 拼接成 ":8080"、HTTP_SHUTDOWN_TIMEOUT 默认 10s）
 	// web.NewServer 是 http.Handler；Server.Run 监听前会自动调用 r.Build() 校验路由
 	srv := web.NewServer(r, cfg.Server)
 	if err := srv.Run(context.Background()); err != nil {

@@ -25,7 +25,8 @@ var serverEnvKeys = []string{
 	"APP_TIMEZONE",
 	"APP_LOCALE",
 	"APP_FALLBACK_LOCALE",
-	"HTTP_ADDR",
+	"HTTP_HOST",
+	"HTTP_PORT",
 	"HTTP_READ_HEADER_TIMEOUT",
 	"HTTP_IDLE_TIMEOUT",
 	"HTTP_SHUTDOWN_TIMEOUT",
@@ -123,7 +124,8 @@ func TestServer(t *testing.T) {
 	t.Run("ConfigFromEnv reads APP_DEBUG, proxies and server settings", func(t *testing.T) {
 		env := serverTestEnv(t, map[string]string{
 			"APP_DEBUG":                "true",
-			"HTTP_ADDR":                "127.0.0.1:9090",
+			"HTTP_HOST":                "127.0.0.1",
+			"HTTP_PORT":                "9090",
 			"HTTP_READ_HEADER_TIMEOUT": "5s",
 			"HTTP_IDLE_TIMEOUT":        "30s",
 			"HTTP_SHUTDOWN_TIMEOUT":    "15s",
@@ -156,7 +158,8 @@ func TestServer(t *testing.T) {
 	t.Run("ServerConfigFromEnv ignores APP_DEBUG and proxies", func(t *testing.T) {
 		env := serverTestEnv(t, map[string]string{
 			"APP_DEBUG":            "not-a-bool",
-			"HTTP_ADDR":            "127.0.0.1:9001",
+			"HTTP_HOST":            "127.0.0.1",
+			"HTTP_PORT":            "9001",
 			"HTTP_TRUSTED_PROXIES": "10.0.0.1",
 		})
 		cfg := ServerConfigFromEnv(env)
@@ -174,7 +177,8 @@ func TestServer(t *testing.T) {
 	t.Run("ConfigFromEnv records invalid values with fallbacks", func(t *testing.T) {
 		env := serverTestEnv(t, map[string]string{
 			"APP_DEBUG":                "maybe",
-			"HTTP_ADDR":                "127.0.0.1:9002",
+			"HTTP_HOST":                "127.0.0.1",
+			"HTTP_PORT":                "9002",
 			"HTTP_READ_HEADER_TIMEOUT": "soon",
 			"HTTP_IDLE_TIMEOUT":        "bad",
 			"HTTP_SHUTDOWN_TIMEOUT":    "nope",
@@ -196,6 +200,28 @@ func TestServer(t *testing.T) {
 		for _, key := range []string{"APP_DEBUG", "HTTP_READ_HEADER_TIMEOUT", "HTTP_IDLE_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT"} {
 			if !strings.Contains(err.Error(), key) {
 				t.Fatalf("env.Err %q missing key %s", err, key)
+			}
+		}
+	})
+
+	t.Run("host and port assembly", func(t *testing.T) {
+		env := serverTestEnv(t, map[string]string{"HTTP_HOST": "::1", "HTTP_PORT": "9090"})
+		cfg := ServerConfigFromEnv(env)
+		if err := env.Err(); err != nil {
+			t.Fatalf("env.Err = %v", err)
+		}
+		if cfg.Addr != "[::1]:9090" {
+			t.Fatalf("Addr = %q, want [::1]:9090", cfg.Addr)
+		}
+		for _, port := range []string{"-1", "70000", "abc"} {
+			bad := serverTestEnv(t, map[string]string{"HTTP_PORT": port})
+			got := ServerConfigFromEnv(bad)
+			if got.Addr != ":8080" {
+				t.Errorf("HTTP_PORT=%s Addr = %q, want :8080 fallback", port, got.Addr)
+			}
+			err := bad.Err()
+			if err == nil || !strings.Contains(err.Error(), "HTTP_PORT") {
+				t.Errorf("HTTP_PORT=%s env.Err = %v, want HTTP_PORT error", port, err)
 			}
 		}
 	})

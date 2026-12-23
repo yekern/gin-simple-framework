@@ -368,7 +368,12 @@ func TestDefaultCommands(t *testing.T) {
 
 	defaultValues := cloneValues(values)
 	addr := freeAddr(t)
-	defaultValues["HTTP_ADDR"] = addr
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatalf("split addr %q: %v", addr, err)
+	}
+	defaultValues["HTTP_HOST"] = host
+	defaultValues["HTTP_PORT"] = port
 	defaultCmd := startBinary(t, bin, tmp, binaryEnv(defaultValues))
 	resp := waitForHTTP(t, "http://"+addr+"/api/v1/me")
 	envelope := decodeEnvelope(t, resp)
@@ -423,7 +428,12 @@ func TestShutdown(t *testing.T) {
 	values := baseBinaryValues(t, mr, tmp)
 	logFile := values["LOG_FILE"]
 	addr := freeAddr(t)
-	values["HTTP_ADDR"] = addr
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatalf("split addr %q: %v", addr, err)
+	}
+	values["HTTP_HOST"] = host
+	values["HTTP_PORT"] = port
 	env := binaryEnv(values)
 
 	if stdout, stderr, code := runBinary(t, bin, tmp, env, "db:migrate"); code != 0 {

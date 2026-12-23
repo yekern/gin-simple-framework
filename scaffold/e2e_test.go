@@ -82,7 +82,11 @@ func TestGeneratedProject(t *testing.T) {
 		}
 
 		addr := freeAddr(t)
-		serveEnv := projectEnv(map[string]string{"HTTP_ADDR": addr})
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			t.Fatalf("split addr %q: %v", addr, err)
+		}
+		serveEnv := projectEnv(map[string]string{"HTTP_HOST": host, "HTTP_PORT": port})
 		proc := startBinary(t, bin, dir, serveEnv, "serve")
 		resp := waitForHTTP(t, "http://"+addr+"/ping", proc)
 		body, err := io.ReadAll(resp.Body)

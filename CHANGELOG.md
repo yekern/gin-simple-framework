@@ -2,6 +2,17 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.3.0 - 2026-12-23
+
+### 变更
+
+- **HTTP 监听配置拆分**：`web.ServerConfigFromEnv` 不再读取 `HTTP_ADDR`，改为读取 `HTTP_HOST`（默认空，表示所有网卡）与 `HTTP_PORT`（默认 `8080`，范围 `0–65535`，支持 `0` 由系统分配端口），并通过 `net.JoinHostPort` 拼接 `ServerConfig.Addr`（默认 `":8080"`，IPv6 自动加方括号）。非法端口记录到 `env.Err()` 并回退默认端口。
+- 示例 `.env.example` 与 `docs/web.md`、`docs/config.md`、`docs/app.md` 同步改为 `HTTP_HOST`/`HTTP_PORT`。
+
+### 升级须知
+
+- 原先配置 `HTTP_ADDR=127.0.0.1:9090` 改为 `HTTP_HOST=127.0.0.1` + `HTTP_PORT=9090`；只写端口时 `HTTP_PORT=8080` 即可，无需再手写冒号。代码中直接构造 `web.ServerConfig{Addr: ...}` 的用法不变。
+
 ## 1.2.0 - 2026-12-23
 
 ### 新增

@@ -13,7 +13,7 @@
 ```go
 env := config.NewEnv(".env") // 不传默认读 ".env"；文件不存在不算错误
 
-// 组件先读自己的配置（key 在各自文档定义，如 HTTP_ADDR、DB_*）
+// 组件先读自己的配置（key 在各自文档定义，如 HTTP_PORT、DB_*）
 webCfg := web.ConfigFromEnv(env)
 
 // 全局 APP_* 配置：所有子系统共用（不建全局单例）
@@ -26,7 +26,7 @@ cacheEnv := env.Group("CACHE_")
 cacheTTL := cacheEnv.Duration("TTL", 10*time.Minute) // 读 CACHE_TTL
 
 // 业务自己的配置
-addr := env.String("HTTP_ADDR", ":8080")
+port := env.Int("HTTP_PORT", 8080)
 timeout := env.Duration("HTTP_SHUTDOWN_TIMEOUT", 10*time.Second)
 limit := env.Int("RATE_LIMIT", 100)
 debug := env.Bool("APP_DEBUG", false)
@@ -51,7 +51,7 @@ API_KEY=change-me
 
 # 可选覆盖示例（不写即用默认值）：
 # APP_TIMEZONE=Asia/Shanghai / APP_LOCALE=zh-CN / APP_FALLBACK_LOCALE=en
-# HTTP_ADDR=:8080 / HTTP_SHUTDOWN_TIMEOUT=10s
+# HTTP_PORT=8080 / HTTP_SHUTDOWN_TIMEOUT=10s
 # RATE_LIMIT=100 / APP_TAGS=web,api / CACHE_TTL=10m
 ```
 
@@ -110,20 +110,20 @@ redisMgr, err := redis.Open(ctx, redisCfg, logger)
 
 ```go
 type Config struct {
-    Addr       string
+    Port       int
     Shutdown   time.Duration
 }
 
 func ConfigFromEnv(env *config.Env) Config {
     e := env.Group("HTTP_")
     return Config{
-        Addr:     e.String("ADDR", ":8080"),
+        Port:     e.Int("PORT", 8080),
         Shutdown: e.Duration("SHUTDOWN_TIMEOUT", 10*time.Second),
     }
 }
 ```
 
-`Group("HTTP_")` 里 `e.String("ADDR", ...)` 读取 `HTTP_ADDR`；`Group` 与原 `Env` 共享 `.env` 数据和错误汇总，分组里读到的错误仍出现在根 `env.Err()` 中，错误消息里的键名是完整 key（如 `HTTP_ADDR`）；空 prefix 返回原视图；分组本身不改值、不复制 map。前缀按原样拼接（约定以 `_` 结尾，如 `HTTP_`、`DB_`）。
+`Group("HTTP_")` 里 `e.Int("PORT", ...)` 读取 `HTTP_PORT`；`Group` 与原 `Env` 共享 `.env` 数据和错误汇总，分组里读到的错误仍出现在根 `env.Err()` 中，错误消息里的键名是完整 key（如 `HTTP_PORT`）；空 prefix 返回原视图；分组本身不改值、不复制 map。前缀按原样拼接（约定以 `_` 结尾，如 `HTTP_`、`DB_`）。
 
 - **全局应用配置（`APP_*`）** 放在 `config.App` 里：`APP_NAME`（默认 `app`）、`APP_ENV`（默认 `production`）、`APP_DEBUG`（默认 `false`）、`APP_TIMEZONE`（默认 `Asia/Shanghai`，`PRC` 归一为 `Asia/Shanghai`）、`APP_LOCALE`（默认 `zh-CN`）、`APP_FALLBACK_LOCALE`（默认 `en`）。`config.AppFromEnv(env)` 是唯一读取/默认值/归一入口；各子系统的 `ConfigFromEnv` 读取自己需要的全局字段（logging/database 的 `Timezone` 读 `APP_TIMEZONE`；schedule 的 `Timezone`/`Environment` 读 `APP_TIMEZONE`/`APP_ENV`；cache 的默认前缀读 `APP_NAME`；console 读 `APP_NAME`；web/database/redis 的 `Debug` 读 `APP_DEBUG`）；**i18n/validation 没有 `ConfigFromEnv`**，由 main 把 `AppFromEnv(env).Locale/FallbackLocale` 传给 `i18n.New`，validation 通过 `WithTranslator`/`WithDefaultLocale` 接收，不建全局配置单例，也不把 APP_* 放进业务子系统自己的前缀下。
 - 子系统配置仍按各自前缀（`HTTP_*`、`CORS_*`、`DB_*`、`REDIS_*`、`CACHE_*`、`QUEUE_*`、`SCHEDULE_*`、`FILESYSTEM_*`、`JWT_*`、`LOG_*`）分组；`APP_*` 是全局命名空间，其他模块不再重复定义时区/环境/调试别名；原裸 `TIMEZONE` 已改名为 `APP_TIMEZONE`，不再读取旧键。
@@ -206,7 +206,7 @@ config/
 | 类型读取与默认值 | String/Bool/Int/Int64/Float64/Duration 正确解析；未设置返回 fallback；空串按已设置处理 | `go test ./config -run TestEnvTypes` |
 | 错误聚合 | 多个非法值与 `Require` 缺失一次出现在 `Err()`；消息只含键名不含值；重复调用不重复累积 | `go test ./config -run TestEnvErrors` |
 | `.env` 文件 | 文件不存在忽略；格式错误报文件与行号；注释/引号/export 正常；List 拆分去空 | `go test ./config -run TestEnvFile` |
-| Group 分组 | `env.Group("HTTP_").String("ADDR", ...)` 读 `HTTP_ADDR`；未设置回退默认；非法值在根 `env.Err()` 中体现且键名为完整 key；空 prefix 等价根 Env；分组不修改根 Env | `go test ./config -run TestGroup` |
+| Group 分组 | `env.Group("HTTP_").Int("PORT", ...)` 读 `HTTP_PORT`；未设置回退默认；非法值在根 `env.Err()` 中体现且键名为完整 key；空 prefix 等价根 Env；分组不修改根 Env | `go test ./config -run TestGroup` |
 | 全局 App 配置 | `AppFromEnv` 读 `APP_NAME`/`APP_ENV`/`APP_DEBUG`/`APP_TIMEZONE`/`APP_LOCALE`/`APP_FALLBACK_LOCALE` 与默认值；`APP_TIMEZONE=PRC` 归一为 `Asia/Shanghai`、空回退默认；`APP_ENV`/`APP_LOCALE`/`APP_FALLBACK_LOCALE` 为空回退默认；各子系统 `ConfigFromEnv` 用同一值和默认 | `go test ./config -run TestApp` |
 | 调试开关 | `APP_DEBUG` 为唯一调试开关：web/database/redis 的 `Config.Debug` 取自 `config.AppFromEnv(env).Debug`；`LOG_LEVEL` 独立控制日志最低级别（默认 `info`），不随 `APP_DEBUG` 改变；不再读取 `HTTP_MODE`、`DB_LOG_SQL_VALUES` | 各组件 `TestConfigDebug` / 代码审查 |
 | 最小化配置 | 各示例的 `.env.example` 只包含启动必需/本部署差异项，其余键注释或省略并指向模块文档；模块文档的配置表列出完整键与默认值；未启用模块的 env key 被忽略；空环境变量下各 `ConfigFromEnv` 仅对真正的 `Require` 项报错 | 审查示例 `.env.example` + 各组件配置默认值测试（`logging`/`cache`/`queue`/`schedule`/`filesystem`/`auth` 的 `TestConfig`，`web` 的 `TestServer`/`TestCORS`，`database`/`redis` 的 `TestConfigSingle`，`config` 的 `TestApp`） |
@@ -218,7 +218,7 @@ config/
 |---|---|
 | `.env` 解析 | `github.com/joho/godotenv`（`Read` 读取为 map，不改进程环境）；真实环境变量优先；`.env` 缺失忽略 |
 | 多文件 | `NewEnv(".env", ".env.local")` 后传覆盖先传 |
-| key 前缀 | 全局用 `APP_*`（`APP_NAME`/`APP_ENV`/`APP_DEBUG`/`APP_TIMEZONE`/`APP_LOCALE`/`APP_FALLBACK_LOCALE`）；子系统用组件前缀（如 `HTTP_ADDR`、`DB_*`、`QUEUE_*`）；不再使用裸 `TIMEZONE` |
+| key 前缀 | 全局用 `APP_*`（`APP_NAME`/`APP_ENV`/`APP_DEBUG`/`APP_TIMEZONE`/`APP_LOCALE`/`APP_FALLBACK_LOCALE`）；子系统用组件前缀（如 `HTTP_PORT`、`DB_*`、`QUEUE_*`）；不再使用裸 `TIMEZONE` |
 | 全局应用配置 | `config.App{Name, Env, Debug, Timezone, Locale, FallbackLocale}` + `AppFromEnv(env)`；默认 `APP_NAME=app`、`APP_ENV=production`、`APP_DEBUG=false`、`APP_TIMEZONE=Asia/Shanghai`（`PRC` 归一）、`APP_LOCALE=zh-CN`、`APP_FALLBACK_LOCALE=en`；无全局单例 |
 | 调试开关 | 只有 `APP_DEBUG` 一个调试开关；各组件 `Debug` 字段由它派生；不再有 `HTTP_MODE`、`DB_LOG_SQL_VALUES` 等独立调试 key；`LOG_LEVEL` 是独立的最低日志级别（默认 `info`），与 `APP_DEBUG` 无关 |
 | `.env` 最小化 | `.env`/`.env.example` 只写必需项和覆盖项；其余全部用默认值；完整 key 与默认值仅在各模块文档配置表中维护；`.env.example` 用注释指向文档 |

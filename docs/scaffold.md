@@ -3,7 +3,7 @@
 > 状态：已确认｜日期：2026-12-23
 > 已实现基线：T53–T55（最小模板 + console CLI）
 > 已确认改版：默认完整版 + `--mini`（Q-11～Q-15 已确认；T68–T70 排在 T65–T67 与 T71–T72 之后）
-> 另行评审中：cobra CLI 改版（T65–T67，见 [make.md](make.md) 的 Q-07～Q-10）
+> CLI 改版已实现：cobra CLI（T65–T67，见 [make.md](make.md) 的 Q-07～Q-10）
 > 实现：`cmd/gsf/`（CLI）与 `scaffold/`（生成器 + `_template/{app,mini}` 内嵌模板）；样板 `examples/scaffold/` 已在 T54 删除
 > 关联文档：[app.md](app.md)、[console.md](console.md)
 > 确认方式：基线按默认决策确认（Q-01～Q-06）；模板模式改版按默认值确认 Q-11～Q-15（A 方案、`--mini` 唯一开关、排在 cobra CLI 与认证 SQLite 改版之后）
@@ -34,7 +34,7 @@
 - 模板用 `//go:embed` 编进 CLI 二进制；生成项目不依赖本机框架源码目录，除 `go mod tidy` 拉依赖外无需网络。
 - 生成时统一改写模块路径与应用名；目标目录非空拒绝覆盖。
 - 生成项目写入的框架版本与 CLI 版本一致（从 build info 取）；本地 `(devel)`/`+dirty` 构建不写版本，交给 `go mod tidy` 解析。
-- `gsf` CLI 约定：用法错误退出码 2、普通错误退出码 1；CLI 入口改版（console → cobra，仅 `cmd/gsf`）见 [make.md](make.md)（评审中，待确认）。
+- `gsf` CLI 约定：用法错误退出码 2、普通错误退出码 1；CLI 入口已改版为 cobra（仅 `cmd/gsf`，T65–T66），命令与错误契约见 [make.md](make.md)；`--mini` 开关待 T68–T69 接入。
 
 ## 3. 目标 / 非目标
 
@@ -133,18 +133,18 @@ func Generate(ctx context.Context, opts Options) (*Result, error)
 - 不做 Go 模块路径合法性校验（由 `go mod tidy`/`go build` 报错）；
 - 每次调用只读模板 `embed.FS`，可并发调用不同目录。
 
-### 6.3 CLI `cmd/gsf`（CLI 改版目标，评审中）
+### 6.3 CLI `cmd/gsf`（已实现）
 
-> 当前实现仍是 `console.Application` + `gsf new` / `gsf make:*`；T66 完成后替换为以下 cobra 结构，命令细节与待确认项见 [make.md](make.md)。
+> 当前实现为 cobra 结构（T65–T66），命令细节见 [make.md](make.md) 的 CLI 设计；`--mini` 开关随模板模式改版（T68–T69）接入。
 
-- `cmd/gsf/main.go`：`signal.NotifyContext(SIGINT, SIGTERM)` → cobra root `ExecuteContext(ctx)`；设置 `Version`（输出 `gsf <version>`）与 `SilenceUsage`/`SilenceErrors`，由入口统一输出错误并映射退出码（用法 2 / 运行 1）；
-- `cmd/gsf/new.go`：`new` 子命令，恰好 1 个位置参数；`--module`（string）、`--no-tidy`（bool）、`--mini`（bool，默认 false），pflag 允许 flag 写在位置参数前后；
-  - 调用 `scaffold.Generate`，`Mini: c.mini`；成功输出 `created %s (%d files)`；默认完整版 `next: cd %s && cp .env.example .env && go run ./cmd/app`，`--mini` `next: cd %s && go run ./cmd/app`；
+- `cmd/gsf/main.go`：`signal.NotifyContext(SIGINT, SIGTERM)` → cobra root `ExecuteContextC(ctx)`；设置 `Version`（输出 `gsf <version>`）与 `SilenceUsage`/`SilenceErrors`，由入口统一输出错误并映射退出码（用法 2 / 运行 1）；
+- `cmd/gsf/new.go`：`new` 子命令，恰好 1 个位置参数；`--module`（string）、`--no-tidy`（bool），pflag 允许 flag 写在位置参数前后（`--mini` 由 T69 加入）；
+  - 调用 `scaffold.Generate`；成功输出 `created %s (%d files)`；当前最小模板的 `next: cd %s && go run ./cmd/app`（完整版默认与 `cp .env.example .env` 提示由 T68–T69 接入）；
   - 框架版本：`debug.ReadBuildInfo()` 的 `Main.Version`；为空、`(devel)` 或含 `+dirty` 时传空字符串；`--version` 用同一版本（`dev` 缺省）；
 - `cmd/gsf/make.go` / `cmd/gsf/make_migration.go`：`make` 父命令与 11 个生成器子命令，调用 `scaffold.Make`；`migration` 的 `--create`/`--table` 互斥；参数/flag 校验与错误分类见 [make.md](make.md) 的 CLI 设计；
 - `cmd/gsf/errors.go`：`usageError` 与运行错误分类；`cmd/gsf/project.go`：向上查找 `go.mod`。
 
-### 6.4 文件布局（CLI 改版后，计划）
+### 6.4 文件布局（CLI 改版后）
 
 ```text
 cmd/gsf/
@@ -160,8 +160,8 @@ scaffold/
 ├── scaffold.go
 ├── scaffold_test.go
 ├── e2e_test.go
-├── _template/app/...       # 完整版（默认）
-└── _template/mini/...      # --mini（当前最小骨架）
+├── _template/app/...       # 当前最小骨架；完整版默认与 _template/mini 迁移由 T68 完成
+└── _template/mini/...      # --mini（T68 迁入）
 ```
 
 生成器与模板已在 T53 迁入 `scaffold/scaffold.go` 与 `scaffold/_template/app`；样板 `main.go` 在 T54 提升为 `cmd/gsf/`，样板目录 `examples/scaffold/` 已删除。`make` 生成器的 `scaffold/make*.go` 拆分见 [make.md](make.md)。

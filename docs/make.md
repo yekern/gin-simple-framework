@@ -1,11 +1,11 @@
 # make 设计（`gsf make` 代码生成）
 
-> 状态：已确认｜日期：2026-12-23
+> 状态：已实现｜日期：2026-12-23
 > 变更范围：`gsf` CLI 迁至 cobra 并改为 `gsf make <kind>` 子命令；拆分 `cmd/gsf` 与 `scaffold/make.go`；生成器 API 与生成文件内容不变
 > 用法示例：`examples/make/`（生成文件样板不变，含 `admin/role` 子包链）
 > 实现位置：`cmd/gsf/`（CLI）、`scaffold/`（生成器 + 内嵌模板）
 > 关联文档：[scaffold.md](scaffold.md)、[console.md](console.md)、[app.md](app.md)、[database.md](database.md)、[queue.md](queue.md)、[schedule.md](schedule.md)
-> 确认方式：T60–T64 按默认决策确认（Q-01～Q-06）并已实现；本次 CLI 改版按默认决策确认（Q-07～Q-10）
+> 确认方式：T60–T64 按默认决策确认（Q-01～Q-06）并已实现；本次 CLI 改版按默认决策确认（Q-07～Q-10）并已实现（T65–T67）
 
 ## 一句话
 
@@ -347,7 +347,7 @@ examples/make/
 - 不把 cobra 用于框架 `console` 或业务应用；不改生成器模板与生成文件格式。
 - 不保留 `gsf make:*`、`gsf list`、`-version` 兼容别名。
 
-## 验收（计划）
+## 验收
 
 | 场景 | 预期 | 验证 |
 |---|---|---|
@@ -355,7 +355,7 @@ examples/make/
 | CLI 命令树 | `gsf --help` 列出 `new`/`make`；`gsf make` 与 `gsf make --help` 列出 11 个子命令并退出 0；`gsf make model User`、`gsf make handler admin/user`、`gsf make migration create_users`、`gsf make migration add_featured_flag --table posts` 均生成正确文件；`gsf completion bash` 成功；`gsf make:model`、`gsf list` 按未知命令退出 2；`-version` 退出 2；`--version` 精确输出 `gsf <version>` | `go test -count=1 -v ./cmd/gsf` |
 | CLI 参数与错误 | 缺/多位置参数、未知子命令、未知 flag、`--create` 与 `--table` 冲突退出 2 且 stderr 含 `error: ` 与**出错命令**的 usage（冲突含中文提示；子命令缺参打印子命令 usage 而非根命令）；找不到 `go.mod`、前置缺失、目标已存在退出 1 且只含 `error: ` 无 usage；成功输出 `created ...` + 可选 `next:`；前置缺失提示 `gsf make model Order`；`gsf new` 成功输出、退出码与 `error:` 前缀保持，帮助与 usage 文本改为 cobra 格式；每次测试构造新的 root command tree | `go test -count=1 -v ./cmd/gsf -run '^(TestMake|TestNew|TestVersion)'`；`go test -count=1 -v ./scaffold -run '^TestMake'` |
 | 示例与构建 | `examples/make/` 样板不变且字节一致；`gsf` 可构建；`examples/make` 可构建 | `go test -count=1 -v ./scaffold -run '^TestMakeExamples$'`；`go build -o /dev/null ./cmd/gsf`；`go build -o /dev/null ./examples/make/...` |
-| 静态与文档 | `go vet ./scaffold ./cmd/gsf`、`gofmt` 无输出；文档相对链接可达；文档状态/任务状态与代码一致；`docs/make.md` 全文无未确认状态残留；CHANGELOG 在实现完成时记录 1.6.0 之后的下一个实际版本（含破坏性命令改名与依赖说明） | `go vet ./scaffold ./cmd/gsf`；`test -z "$(gofmt -l .)"`；`! grep -nE '评[审]中|待[确]认' docs/make.md`；§6 文档链接检查 |
+| 静态与文档 | `go vet ./scaffold ./cmd/gsf`、`gofmt` 无输出；文档相对链接可达；文档状态/任务状态与代码一致；`docs/make.md` 全文无未确认状态残留；CHANGELOG 记录 1.7.0（含破坏性命令改名、移除命令与 cobra 依赖说明） | `go vet ./scaffold ./cmd/gsf`；`test -z "$(gofmt -l .)"`；`! grep -nE '评[审]中|待[确]认' docs/make.md`；§6 文档链接检查 |
 
 ## 决策记录
 
@@ -372,7 +372,7 @@ examples/make/
 | Q-05 | 文件 `str.Snake`，类型 `str.Camel`+后缀，表名取 GORM `NamingStrategy.TableName`；command 有分隔符时沿用、无分隔符时 kebab；task 名 snake；子包路径段为小写包名，生成文件 `package` 取子包最后一段，跨子包引用使用显式 import 别名 |
 | Q-06 | 迁移文件名/ID `<YYYYMMDD>_<snake>`（本地日期，`Now` 可注入）；`create_*` 建表、`*_to/from/in_*` 改表、`--create`/`--table` 显式指定、推导不出为空迁移；`--create` 与 `--table` 互斥；子包迁移写 `migrations/<subpath>/` |
 
-### 本次已确认（Q-07～Q-10）
+### 本次已确认（Q-07～Q-10，已实现）
 
 | ID | 决策 |
 |---|---|

@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：T01–T64、T65–T66、T71–T72 已完成；下一步执行 T67（示例校验与文档收尾）→ T68–T70（默认完整版 + `--mini` 模板）；`docs/make.md` 的 cobra CLI 改版已确认并实现（T65–T66），`docs/scaffold.md` 的默认完整版 + `--mini` 需按新状态复核，任务状态见 [`tasks.md`](tasks.md)
+> 当前阶段：T01–T67、T71–T72 已完成；下一步先重新评估并执行 T68–T70（默认完整版 + `--mini` 模板）；`docs/make.md` 的 cobra CLI 改版已实现（T65–T67），`docs/scaffold.md` 的默认完整版 + `--mini` 需按新状态复核，任务状态见 [`tasks.md`](tasks.md)
 > 唯一任务状态来源：[`docs/tasks.md`](tasks.md)
 
 ## 设计文档
@@ -26,7 +26,7 @@
 | [console.md](console.md) | 自定义命令行与框架自带命令 |
 | [app.md](app.md) | 单二进制应用骨架、Options/Packages 装配、示例结构（示例默认 SQLite/memory/database queue，无 Redis） |
 | [scaffold.md](scaffold.md) | 新项目脚手架：`gsf new` 命令、内置模板与生成规则（默认完整版 + `--mini` 已确认，待按最新状态重新评估） |
-| [make.md](make.md) | `gsf make` 代码生成（cobra CLI，T65–T66 已实现，T67 文档收尾待开始）：handler/service/repo/model/migration/job/task/command/seeder/factory/middleware |
+| [make.md](make.md) | `gsf make` 代码生成（cobra CLI，已实现）：handler/service/repo/model/migration/job/task/command/seeder/factory/middleware |
 | [utils.md](utils.md) | 业务工具包：`str` 字符串、`collection` 切片与 map、`cast` 类型转换、`datetime` 时间 |
 
 ## 配置参考

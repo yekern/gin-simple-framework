@@ -2,6 +2,30 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.7.0 - 2026-12-23
+
+### 破坏性变更
+
+- **`gsf` CLI 迁至 cobra 并改为子命令树（仅 `cmd/gsf`）**：代码生成命令由扁平的 `gsf make:*` 改为 `gsf make <kind> <Name>`（`<kind>` 为 model/migration/repo/service/handler/job/task/command/factory/seeder/middleware）。
+- 移除旧命令 `gsf make:model` 等 `make:*`、`gsf list` 与单横线 `-version`，不保留别名；使用 `gsf --help`/`gsf help`/`gsf completion <shell>`（cobra 内置）与 `--version`（输出 `gsf <version>`）。
+- 错误契约保持：用法错误退出码 2（stderr 输出 `error: <消息>` 与出错命令的 usage）；运行错误退出码 1（仅 `error: <消息>`，不打印 usage）；帮助/版本退出码 0。缺/多位置参数、未知命令/子命令、未知 flag 与 `--create`/`--table` 冲突均为用法错误；前置文件缺失提示改为 `gsf make <kind> <Name>`。
+- `gsf make migration` 的 `--create`/`--table` 由 cobra/pflag 解析，可写在位置参数前后；两者同时给出返回中文提示 `--create 与 --table 不能同时使用`（退出码 2）。
+
+### 变更
+
+- `scaffold/make.go` 按职责拆分为 `make_target.go`、`make_migration.go`、`make_template.go`、`make_guide.go`、`make_file.go`；`scaffold.Make` 公共 API、错误行为与生成文件内容不变，`examples/make/` 样板字节不变。
+- `cmd/gsf` 拆分为 `main.go`、`errors.go`、`project.go`、`new.go`、`make.go`、`make_migration.go`；`go.mod` 增加 `github.com/spf13/cobra v1.10.2`（`pflag`/`mousetrap` 间接依赖），框架 `console`、生成的应用与 `scaffold` 不依赖 cobra。
+- `go get` 新增直接依赖 `github.com/spf13/cobra`；`gsf new` 输出与错误前缀保持不变。
+
+### 文档
+
+- `docs/make.md` 状态改为 `已实现`，Q-07～Q-10 确认并回填实现；`docs/scaffold.md` 的 cobra CLI 说明更新为实际实现；`docs/README.md`、`docs/app.md`、`docs/tasks.md` 同步 T65–T67 状态。
+
+### 验证
+
+- `go test -count=1 -v ./cmd/gsf`、`go test -count=1 -v ./scaffold -run '^TestMake'`、`go test -count=1 -v ./scaffold -run '^(TestMakeExamples|TestMakeGeneratedProject)$'`、`go test -count=1 -v ./cmd/gsf ./scaffold` 通过。
+- `go build -o /dev/null ./cmd/gsf`、`go build -o /dev/null ./examples/make/...`、`go vet ./scaffold ./cmd/gsf`、`gofmt -l .` 通过；`docs/make.md` 无未确认状态残留，文档相对链接检查通过。
+
 ## 1.6.0 - 2026-12-23
 
 ### 新增

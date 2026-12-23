@@ -733,6 +733,68 @@ func TestApp(t *testing.T) {
 	})
 }
 
+func TestEnvHas(t *testing.T) {
+	const (
+		kReal    = "GOFRAMEWORK_T01_HAS_REAL"
+		kEmpty   = "GOFRAMEWORK_T01_HAS_EMPTY"
+		kFile    = "GOFRAMEWORK_T01_HAS_FILE"
+		kMissing = "GOFRAMEWORK_T01_HAS_MISSING"
+		kPrefix  = "GOFRAMEWORK_T01_HAS_PREFIXED_ONE"
+		kOther   = "GOFRAMEWORK_T01_OTHER"
+	)
+	unsetEnv(t, kReal, kEmpty, kFile, kMissing, kPrefix, kOther)
+	t.Setenv(kReal, "real")
+	t.Setenv(kEmpty, "")
+	t.Setenv(kPrefix, "")
+
+	dir := t.TempDir()
+	envFile := writeTestFile(t, dir, "test.env",
+		kFile+"=from-file\n"+
+			"GOFRAMEWORK_T01_HAS_FILE_PREFIXED=from-file\n")
+	env := NewEnv(envFile)
+
+	if !env.Has(kReal) {
+		t.Fatal("Has(real env key) = false")
+	}
+	if !env.Has(kEmpty) {
+		t.Fatal("Has(explicit empty env key) = false")
+	}
+	if !env.Has(kFile) {
+		t.Fatal("Has(file key) = false")
+	}
+	if env.Has(kMissing) {
+		t.Fatal("Has(missing key) = true")
+	}
+	if !env.HasPrefix("GOFRAMEWORK_T01_HAS_") {
+		t.Fatal("HasPrefix = false, want true")
+	}
+	if !env.HasPrefix("GOFRAMEWORK_T01_HAS_FILE_") {
+		t.Fatal("HasPrefix(file-only key) = false")
+	}
+	if env.HasPrefix("GOFRAMEWORK_T01_HAS_MISSING") {
+		t.Fatal("HasPrefix(missing) = true")
+	}
+	if !env.Group("GOFRAMEWORK_T01_HAS_").Has("REAL") {
+		t.Fatal("Group.Has = false")
+	}
+	if !env.Group("GOFRAMEWORK_T01_HAS_").HasPrefix("FILE_") {
+		t.Fatal("Group.HasPrefix = false")
+	}
+	if err := env.Err(); err != nil {
+		t.Fatalf("Has/HasPrefix modified env.Err: %v", err)
+	}
+
+	t.Setenv("GOFRAMEWORK_T01_HAS_INVALID", "not-an-int")
+	invalid := missingEnv(t)
+	invalid.Int("GOFRAMEWORK_T01_HAS_INVALID", 0)
+	if err := invalid.Err(); err == nil {
+		t.Fatal("Int should record the invalid value")
+	}
+	if !invalid.Has("GOFRAMEWORK_T01_HAS_INVALID") {
+		t.Fatal("Has should inspect presence without parsing")
+	}
+}
+
 func TestGroup(t *testing.T) {
 	const (
 		prefix      = "GOFRAMEWORK_T01_GRP_"

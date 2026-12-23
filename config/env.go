@@ -102,6 +102,30 @@ func NewEnv(files ...string) *Env {
 	}
 }
 
+// Has reports whether key exists in the merged environment (real environment
+// variables and .env files). An explicitly set empty value counts as present.
+func (e *Env) Has(key string) bool {
+	_, ok := e.lookup(e.prefix + key)
+	return ok
+}
+
+// HasPrefix reports whether any key in the merged environment starts with
+// prefix. On a Group view the view's prefix is prepended to prefix.
+func (e *Env) HasPrefix(prefix string) bool {
+	fullPrefix := e.prefix + prefix
+	for key := range e.environ {
+		if strings.HasPrefix(key, fullPrefix) {
+			return true
+		}
+	}
+	for key := range e.files {
+		if strings.HasPrefix(key, fullPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // String returns the value for key, or fallback when key is not set. An
 // explicitly set empty value is returned as "".
 func (e *Env) String(key, fallback string) string {

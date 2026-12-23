@@ -93,9 +93,9 @@ func TestConfig(t *testing.T) {
 		want := Config{
 			Driver:          "memory",
 			Prefix:          "app",
-			RedisConnection: "default",
+			RedisConnection: "",
 			FilePath:        "storage/cache",
-			DBConnection:    "default",
+			DBConnection:    "",
 			DBTable:         "cache_entries",
 		}
 		if cfg != want {

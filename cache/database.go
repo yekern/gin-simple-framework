@@ -36,9 +36,6 @@ func init() {
 			return nil, errors.New("cache: database driver requires a database manager")
 		}
 		name := dc.Config.DBConnection
-		if name == "" {
-			name = defaultDBConnection
-		}
 		db, err := dc.DB.DB(name)
 		if err != nil {
 			return nil, fmt.Errorf("cache: database connection %q: %w", name, err)

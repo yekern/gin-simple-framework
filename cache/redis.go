@@ -34,9 +34,6 @@ func init() {
 			return nil, errors.New("cache: redis driver requires a redis manager")
 		}
 		name := dc.Config.RedisConnection
-		if name == "" {
-			name = "default"
-		}
 		client, err := dc.Redis.Client(name)
 		if err != nil {
 			return nil, fmt.Errorf("cache: redis connection %q: %w", name, err)

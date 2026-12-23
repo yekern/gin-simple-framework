@@ -104,9 +104,9 @@ c := cache.New(mem, "cache", logger) // prefix "cache" 归一为 "cache:"
 type Config struct {
     Driver          string // memory | redis | file | database，对应 CACHE_DRIVER；默认 memory
     Prefix          string // 对应 CACHE_PREFIX；未设置时取 APP_NAME（也为空则 "app"）；显式空串表示不加前缀
-    RedisConnection string // 对应 CACHE_REDIS_CONNECTION；driver=redis 时取哪个 Redis 命名连接；默认 "default"
+    RedisConnection string // 对应 CACHE_REDIS_CONNECTION；driver=redis 时取哪个 Redis 命名连接；未设置或空串时使用 redis.Manager 默认连接
     FilePath        string // 对应 CACHE_FILE_PATH；driver=file 时的缓存目录；默认 storage/cache
-    DBConnection    string // 对应 CACHE_DB_CONNECTION；driver=database 时取哪个 database 命名连接；默认 "default"
+    DBConnection    string // 对应 CACHE_DB_CONNECTION；driver=database 时取哪个 database 命名连接；未设置或空串时使用 database.Manager 默认连接
     DBTable         string // 对应 CACHE_DB_TABLE；driver=database 时的表名；默认 cache_entries
 }
 
@@ -117,9 +117,9 @@ func ConfigFromEnv(env *config.Env) Config
 |---|---|---|
 | `CACHE_DRIVER` | `memory` | 驱动名（大小写不敏感，`ConfigFromEnv` 归一为小写）：内置 `memory` / `redis` / `file` / `database`，或通过 `RegisterDriver` 注册的自定义驱动名 |
 | `CACHE_PREFIX` | 未设置时取 `APP_NAME`（也为空则 `app`） | Cache 自己的 key 前缀；默认复用应用名，多个应用共用同一个 Redis DB 时自然隔离；显式设置可覆盖（设为空串表示不加前缀，此时 `ClearPrefix` 拒绝执行） |
-| `CACHE_REDIS_CONNECTION` | `default` | 仅 `driver=redis` 使用；从 `redis.Manager.Client(name)` 取连接（例如 `cache` 用的是 DB 1 的命名连接） |
+| `CACHE_REDIS_CONNECTION` | 未设置或空串时取 `redis.Manager` 默认连接 | 仅 `driver=redis` 使用；从 `redis.Manager.Client(name)` 取连接，显式非空名称按名称解析（例如 `cache` 用的是 DB 1 的命名连接） |
 | `CACHE_FILE_PATH` | `storage/cache` | 仅 `driver=file` 使用；文件缓存根目录，不存在时自动创建 |
-| `CACHE_DB_CONNECTION` | `default` | 仅 `driver=database` 使用；从 `database.Manager.DB(name)` 取连接；默认 `default` |
+| `CACHE_DB_CONNECTION` | 未设置或空串时取 `database.Manager` 默认连接 | 仅 `driver=database` 使用；从 `database.Manager.DB(name)` 取连接，显式非空名称按名称解析 |
 | `CACHE_DB_TABLE` | `cache_entries` | 仅 `driver=database` 使用；缓存表名（只允许字母/数字/下划线且以字母或下划线开头），非法名称在 `Open` 报错 |
 
 说明：
@@ -318,7 +318,7 @@ cache.Put(ctx, c, "user:1", User{...}, time.Minute)
 
 定位：复用应用已有的 SQL 数据库（MySQL / PostgreSQL / SQLite）持久化缓存，不需要 Redis 或本地文件目录；适合已有数据库、无 Redis、需要多实例共享缓存的场景。每次缓存操作都访问数据库，吞吐低于 memory/redis，不适合极高频热数据。
 
-- 配置与依赖：`CACHE_DRIVER=database`；从 `Dependencies.DB`（`database.Manager`）按 `CACHE_DB_CONNECTION`（默认 `default`）取 `*gorm.DB`；Manager 为 nil 或连接不存在时 `Open` 返回错误；连接的创建/关闭由应用负责，Store 不关闭连接。
+- 配置与依赖：`CACHE_DRIVER=database`；从 `Dependencies.DB`（`database.Manager`）按 `CACHE_DB_CONNECTION`（未设置或空串时取管理器默认连接）取 `*gorm.DB`；Manager 为 nil 或连接不存在时 `Open` 返回错误；连接的创建/关闭由应用负责，Store 不关闭连接。
 - 只当 SQL 执行器用（`*gorm.DB` 的 `Exec`/`Query`），不定义 gorm model、不反射表结构；SQL 按方言（mysql / postgres / sqlite）生成并引用标识符（MySQL 反引号，PostgreSQL/SQLite 双引号）；不支持的方言返回错误（与 `queue.DatabaseDriver` 一致）。
 - 表名 `CACHE_DB_TABLE`（默认 `cache_entries`），只允许 `[A-Za-z_][A-Za-z0-9_]*`，否则 `Open` 报错（防 SQL 注入/非法标识符）。表结构：
 
@@ -387,7 +387,7 @@ cache/
 
 | 场景 | 预期 | 测试 |
 |---|---|---|
-| 配置与驱动选择 | `ConfigFromEnv` 读取 `CACHE_DRIVER`/`CACHE_PREFIX`/`CACHE_REDIS_CONNECTION`/`CACHE_FILE_PATH`/`CACHE_DB_CONNECTION`/`CACHE_DB_TABLE` 与默认值（file 默认 `storage/cache`，db connection 默认 `default`，db table 默认 `cache_entries`）；未设 `CACHE_PREFIX` 时取 `APP_NAME`、两者都空回退 `app`；memory/file 无需 redisMgr/DB；redis 按名称取连接，缺失/未知连接返回错误；database 缺 DB/未知连接/非法表名返回错误；非法 driver 报错；file 目录创建失败报错 | `go test ./cache -run TestConfig` |
+| 配置与驱动选择 | `ConfigFromEnv` 读取 `CACHE_DRIVER`/`CACHE_PREFIX`/`CACHE_REDIS_CONNECTION`/`CACHE_FILE_PATH`/`CACHE_DB_CONNECTION`/`CACHE_DB_TABLE` 与默认值（file 默认 `storage/cache`，db table 默认 `cache_entries`；redis/db connection 未设置或空串时使用管理器默认连接）；未设 `CACHE_PREFIX` 时取 `APP_NAME`、两者都空回退 `app`；memory/file 无需 redisMgr/DB；redis 按名称取连接，缺失/未知连接返回错误；database 缺 DB/未知连接/非法表名返回错误；非法 driver 报错；file 目录创建失败报错 | `go test ./cache -run '^(TestConfig\|TestMultiConnectionDefaults)$'` |
 | 驱动注册与扩展 | 内置 memory/redis/file/database 已注册；自定义驱动 `RegisterDriver("mongo", factory)` 后 `CACHE_DRIVER=mongo` 能选中并调用工厂；工厂收到 DriverContext（Dependencies 的 Env/Redis/DB/Logger + Config）；未注册驱动返回错误；空名/非法字符/重复注册/覆盖内置名返回错误；并发注册安全 | `go test ./cache -run TestDriverRegistry` |
 | 前缀 | `Prefix="cache"`/`"cache:"` 归一为 `cache:`；`user:1` → `cache:user:1`；`ConfigFromEnv` 未设 `CACHE_PREFIX` 时取 `APP_NAME`（为空回退 `app`）；显式空串不加前缀；ClearPrefix 空前缀返回 `ErrEmptyPrefix` 且不删除 | `go test ./cache -run TestPrefix` |
 | 泛型读写 | `Put`/`Get[T]` 往返正确；未命中 `ok=false`；不可序列化值不写入；坏 JSON 返回错误；ttl 过期用短 TTL(≤50ms) 或 `miniredis.FastForward` 验证，不等待长 TTL；`PutForever`/`RememberForever` 等价于 TTL=0，写入后不过期 | `go test ./cache -run TestGeneric` |
@@ -405,7 +405,7 @@ cache/
 | 项 | 默认 |
 |---|---|
 | 测试时钟 | 不引入公开时钟接口；TTL 测试用短 TTL(≤50ms) 或 `miniredis.FastForward` |
-| 配置 | `CACHE_DRIVER=memory`（memory/redis/file/database）、`CACHE_PREFIX` 未设时取 `APP_NAME`（为空则 `app`；显式空串不加前缀）、`CACHE_REDIS_CONNECTION=default`、`CACHE_FILE_PATH=storage/cache`、`CACHE_DB_CONNECTION=default`、`CACHE_DB_TABLE=cache_entries` |
+| 配置 | `CACHE_DRIVER=memory`（memory/redis/file/database）、`CACHE_PREFIX` 未设时取 `APP_NAME`（为空则 `app`；显式空串不加前缀）、`CACHE_REDIS_CONNECTION` 未设置或空串时取 `redis.Manager` 默认连接、`CACHE_FILE_PATH=storage/cache`、`CACHE_DB_CONNECTION` 未设置或空串时取 `database.Manager` 默认连接、`CACHE_DB_TABLE=cache_entries` |
 | 驱动构造 | 驱动注册表 `cache.RegisterDriver(name, factory)`；`cache.Open(cfg, cache.Dependencies{Env, Redis, DB, Logger})` 按 `CACHE_DRIVER` 查注册表并调用工厂（与 queue 一致）；内置 memory/redis/file/database 同注册表登记；`cache.New(store, prefix, logger)` 显式注入自定义适配器 |
 | Store 接口 | `Get/Put/Delete/Pull/Increment/ClearPrefix` 六个方法；自定义 Store 通过 `RegisterDriver` 扩展，不改 cache 包 |
 | 内置 Store | `MemoryStore`（进程内、惰性过期、无 Close）；`RedisStore`（复用 `*redis.Client`，Lua 原子 Pull/Increment，Scan 清前缀）；`FileStore`（单机目录持久化、SHA-256 文件名、临时文件+rename 原子写、全局文件锁 `gofrs/flock` 串行写、惰性过期、无后台清理）；`DatabaseStore`（复用 `database.Manager` 命名连接，单表 `cache_entries`，`key_hash` 主键 + `cache_key` 原始值，payload ≤ 65535 字节，Unix 毫秒 `expires_at` + `token` 乐观并发（Pull/Increment 冲突重试），方言 upsert，大小写敏感 ClearPrefix（LIKE 候选 + Go 精确过滤 + 分批删），惰性过期、无后台清理，需先迁移） |

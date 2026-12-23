@@ -11,6 +11,16 @@
 - 目标目录不存在或为空才写入，文件/非空目录报错不覆盖；`gsf` 作为 `console.Application` 提供 `--help`/`--version`，用法错误退出码 2。
 - 模板 `internal/application/{app,packages}.go` 与 `examples/app` 同源，由 `scaffold/e2e_test.go` 字节级一致性断言与生成项目编译/运行 E2E（`./app --help`、`serve` 响应 `GET /ping`、SIGTERM 优雅退出）覆盖。
 
+### 修复
+
+- `gsf new .` 在空目录下默认取当前目录名作为模块路径与 `APP_NAME`，不再生成 `module .` / `APP_NAME=.`。
+- CLI `new` 的下一步提示改为 `next: cd <dir> && go run ./cmd/app`；`--version` 与写入 `go.mod` 的框架版本同源（`(devel)`/`+dirty` 缺省 `dev`）。
+
+### 文档
+
+- `docs/scaffold.md`、`docs/tasks.md` 状态更新为 `已实现`，`docs/README.md` 当前阶段更新为全部模块已实现（T01–T55 已完成）。
+- `docs/tasks.md` §2 示例构建任务枚举补齐 T53，与任务表保持一致。
+
 ### 升级须知
 
 - 新增工具无需迁移既有项目；原 `examples/scaffold/` 样板已删除，由 `cmd/gsf` 与 `scaffold/` 替代。

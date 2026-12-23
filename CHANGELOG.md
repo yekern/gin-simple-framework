@@ -17,6 +17,11 @@
 
 - `docs/utils.md` 状态更新为 `已实现`，验收表头去掉「计划」；`docs/tasks.md` T56–T59 全部标记 `已完成`；`docs/README.md` 当前阶段更新为全部完成。
 
+### 验证
+
+- 四个包测试通过：`TestSlices`/`TestGrouping`/`TestMaps`/`TestInputs`、`TestToString`/`TestNumbers`/`TestBoolDuration`/`TestToSlices`/`TestErrors`、`TestFormat`/`TestParse`/`TestBoundaries`、`TestCase`/`TestLimit`/`TestWords`/`TestIsBlank`/`TestMask`/`TestRandom`/`TestSlug`；`go build -o /dev/null ./examples/utils` 通过。
+- T52 §6 最终验收命令全部通过（`go test -count=1 ./...`、race 子集、`CGO_ENABLED=0` 测试、Linux 构建、`go vet ./...`、`gofmt`、CHANGELOG/文档状态与链接检查）。
+
 ### 升级须知
 
 - 四个包均为纯函数、无包级可变状态，可直接引入；不引入第三方依赖，不需要迁移既有项目。

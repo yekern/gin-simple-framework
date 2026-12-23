@@ -380,70 +380,24 @@ func TestManagerFailures(t *testing.T) {
 		}
 	})
 
-	t.Run("ping failure closes opened connections and hides secrets", func(t *testing.T) {
+	t.Run("multi connection failure closes opened connections", func(t *testing.T) {
 		env := databaseTestEnv(t, map[string]string{
 			"DB_CONNECTIONS":    "a_ok,z_bad",
 			"DB_A_OK_DRIVER":    "sqlite",
 			"DB_A_OK_DATABASE":  ":memory:",
-			"DB_Z_BAD_DRIVER":   "mysql",
-			"DB_Z_BAD_HOST":     "127.0.0.1",
-			"DB_Z_BAD_PORT":     "1",
-			"DB_Z_BAD_USER":     "root",
-			"DB_Z_BAD_PASSWORD": "TopSecretPw9",
-			"DB_Z_BAD_DATABASE": "appdb",
-			"DB_Z_BAD_CHARSET":  "utf8mb4",
+			"DB_Z_BAD_DRIVER":   "sqlite",
+			"DB_Z_BAD_DATABASE": t.TempDir(),
 		})
 		cfg := ConfigFromEnv(env)
 		if err := env.Err(); err != nil {
 			t.Fatalf("env.Err = %v", err)
 		}
-
-		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-		defer cancel()
-		mgr, err := Open(ctx, cfg, nil)
+		mgr, err := Open(t.Context(), cfg, nil)
 		if mgr != nil {
 			t.Fatal("manager should be nil on failure")
 		}
-		if err == nil {
-			t.Fatal("expected connection failure")
-		}
-		assertErrorContains(t, err, "z_bad", "ping failed")
-		for _, secret := range []string{"TopSecretPw9", "charset=", "@tcp("} {
-			if strings.Contains(err.Error(), secret) {
-				t.Fatalf("error leaked %q: %v", secret, err)
-			}
-		}
-	})
-
-	t.Run("postgres ping failure closes opened connections and hides secrets", func(t *testing.T) {
-		env := databaseTestEnv(t, map[string]string{
-			"DB_CONNECTIONS":    "a_ok,z_bad",
-			"DB_A_OK_DRIVER":    "sqlite",
-			"DB_A_OK_DATABASE":  ":memory:",
-			"DB_Z_BAD_DRIVER":   "postgres",
-			"DB_Z_BAD_HOST":     "127.0.0.1",
-			"DB_Z_BAD_PORT":     "1",
-			"DB_Z_BAD_USER":     "postgres",
-			"DB_Z_BAD_PASSWORD": "TopSecretPw9",
-			"DB_Z_BAD_DATABASE": "appdb",
-			"DB_Z_BAD_SSLMODE":  "disable",
-		})
-		cfg := ConfigFromEnv(env)
-		if err := env.Err(); err != nil {
-			t.Fatalf("env.Err = %v", err)
-		}
-
-		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-		defer cancel()
-		mgr, err := Open(ctx, cfg, nil)
-		if mgr != nil {
-			t.Fatal("manager should be nil on failure")
-		}
-		assertErrorContains(t, err, "z_bad", "ping failed")
-		for _, secret := range []string{"TopSecretPw9", "postgres://", "sslmode="} {
-			if strings.Contains(err.Error(), secret) {
-				t.Fatalf("error leaked %q: %v", secret, err)
-			}
+		if err == nil || !strings.Contains(err.Error(), "z_bad") {
+			t.Fatalf("Open error = %v, want z_bad failure", err)
 		}
 	})
 
@@ -476,6 +430,61 @@ func TestManagerFailures(t *testing.T) {
 		_, err := Open(t.Context(), cfg, nil)
 		assertErrorContains(t, err, "default")
 	})
+}
+
+func TestOpenDoesNotConnect(t *testing.T) {
+	for _, driver := range []string{"mysql", "postgres"} {
+		t.Run(driver+" opens lazily and fails on first query", func(t *testing.T) {
+			cfg := Config{
+				Default:  "remote",
+				Timezone: "Asia/Shanghai",
+				Connections: map[string]ConnectionConfig{
+					"sqlite_ok": {
+						Driver:          "sqlite",
+						Database:        ":memory:",
+						MaxOpenConns:    25,
+						MaxIdleConns:    5,
+						ConnMaxLifetime: 30 * time.Minute,
+						SlowThreshold:   200 * time.Millisecond,
+					},
+					"remote": {
+						Driver:          driver,
+						Host:            "127.0.0.1",
+						Port:            1,
+						User:            "app",
+						Password:        "TopSecretPw9",
+						Database:        "appdb",
+						SSLMode:         "disable",
+						MaxOpenConns:    25,
+						MaxIdleConns:    5,
+						ConnMaxLifetime: 30 * time.Minute,
+						SlowThreshold:   200 * time.Millisecond,
+					},
+				},
+			}
+
+			mgr, err := Open(t.Context(), cfg, nil)
+			if err != nil {
+				t.Fatalf("Open %s = %v, want lazy manager", driver, err)
+			}
+			if mgr.DefaultName() != "remote" {
+				t.Fatalf("DefaultName = %q", mgr.DefaultName())
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			remote, err := mgr.DB("remote")
+			if err != nil {
+				t.Fatalf("DB(remote) = %v", err)
+			}
+			var one int
+			if err := remote.WithContext(ctx).Raw("SELECT 1").Scan(&one).Error; err == nil {
+				t.Fatalf("first %s query succeeded without a server", driver)
+			}
+			if err := mgr.Close(); err != nil {
+				t.Fatalf("Close = %v", err)
+			}
+		})
+	}
 }
 
 func TestOpenValidation(t *testing.T) {

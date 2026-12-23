@@ -1,6 +1,6 @@
 # redis 设计（go-redis 薄封装 + 连接管理器）
 
-> 状态：已实现｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-23
 > 用法示例：`examples/redis/main.go`、`examples/redis/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/redis`
 
@@ -26,7 +26,7 @@ defer closeLog()
 slog.SetDefault(logger)
 
 ctx := context.Background()
-redisMgr, err := redis.Open(ctx, redisCfg, logger) // 校验 + 创建并 Ping 全部连接 + 日志 Hook
+redisMgr, err := redis.Open(ctx, redisCfg, logger) // 校验 + 创建全部连接 + 日志 Hook；不 Ping，首次命令才连接
 if err != nil {
     return err
 }
@@ -128,8 +128,8 @@ func (c *Client) Close() error
   - `cluster`：`goredis.NewClusterClient(&goredis.ClusterOptions{Addrs, ...})`
   - 均设置 `Username`/`Password`/`DB`（cluster 不传 DB）/`PoolSize`/`DialTimeout`/`ReadTimeout`/`WriteTimeout`。
 - 每个连接注册日志 Hook（见下），并使用 `logger.With("component", "redis", "connection", name)`；`logger == nil` 用 `slog.Default()`。
-- 每个连接 `Ping(ctx)`；任何一个失败 → 关闭已创建的连接并返回错误（错误带连接名，不含密码）。
-- 全部成功返回 `*Manager`。
+- **不调用每个连接的 `Ping(ctx)`**：go-redis client 在首次实际命令时建立连接，不可达/认证失败在首次命令返回错误；`Client.Ping(ctx)` 保留供调用方显式健康检查。
+- 全部配置合法并创建成功返回 `*Manager`。
 
 `Client.Key` 前缀规则：`Prefix` 去首尾空白和末尾 `:`；前缀非空时 `Key("user:1")` → `<prefix>:user:1`（不会重复加前缀）；前缀为空时原样返回。所有封装命令和 `GetJSON`/`SetJSON` 用 `Key`；`Raw()` 命令不加前缀。
 
@@ -440,7 +440,7 @@ redis/
 - 不封装全部 go-redis 命令；覆盖常用字符串/Hash/Set/ZSet/List/Scan/JSON + `Lock`/`Eval`/`Script`，其余（Pub/Sub、Pipeline、事务、Stream、Geo、HyperLogLog 等）走 `Raw()`。
 - 不把业务/模块专用 Lua 脚本放进 redis 包（cache/queue/限流器的脚本在各自模块里用 `Eval`/`Script` 实现）。
 - 不包装 `KEYS`；遍历用 `Scan`。cluster 下不自动处理跨槽多 key 操作。
-- 不做自动重试/熔断；重连交给 go-redis；`Open` 只 Ping 一次。
+- 不做自动重试/熔断；重连交给 go-redis；`Open` 不 Ping，首次命令连接并暴露错误。
 - 不把密码、value、完整命令参数写进错误或日志。
 - 不做 key 自动清理/扫描；批量清理留给 cache 模块或业务。
 - cluster 下不自动处理跨槽多 key 操作（由 go-redis/服务端报错）。
@@ -452,7 +452,8 @@ redis/
 | 配置读取（单连接） | 不设 `REDIS_CONNECTIONS`：读取 `REDIS_*` 与默认值；按 `REDIS_MODE` 使用对应项（standalone HOST/PORT；sentinel/cluster ADDRS/MasterName）；连接名固定为 `default` | `go test ./redis -run TestConfigSingle` |
 | 配置读取（多连接继承） | `REDIS_CONNECTIONS=cache,queue` + 公共 `REDIS_HOST/PORT/PASSWORD` + `REDIS_CACHE_DB=1`/`REDIS_QUEUE_DB=2`：cache 继承公共主机密码、DB=1；queue 继承公共主机密码、DB=2；`REDIS_<NAME>_*` 显式值（含空串）覆盖基配置，未设置继承基配置；默认连接为列表第一个（cache）；空名/重复名/非法名报错 | `go test ./redis -run TestConfigMulti` |
 | 模式校验 | 非法 Mode、standalone 空 Host/端口越界、sentinel/cluster 空 ADDRS 或非法 host:port、sentinel 空 MasterName、cluster DB!=0、负数 DB/PoolSize/超时 → 错误（含连接名/键，不含密码） | `go test ./redis -run TestConfigValidation` |
-| 连接与管理器 | miniredis 下 standalone `Open` Ping 成功；`Default()`/`Client("")`/`Client("read")`、`Names()`、`DefaultName()`；未知名称错误；任一连接失败关闭已创建连接并报错；`Close()` 幂等、多错误合并 | `go test ./redis -run TestManager` |
+| 连接与管理器 | miniredis 下 standalone `Open` 不建立连接；`Default()`/`Client("")`/`Client("read")`、`Names()`、`DefaultName()`；未知名称错误；`Close()` 幂等、多错误合并 | `go test ./redis -run TestManager` |
+| Open 惰性连接 | 服务不可达（如关闭的本地端口）时 `redis.Open` 成功返回 `*Manager`；`Open` 不建立连接（miniredis 连接数为 0）；首次命令返回连接错误（不含密码）；显式 `Client.Ping` 返回连接错误 | `go test ./redis -run '^TestOpenDoesNotConnect$'` |
 | Sentinel / Cluster | 选项构造正确（Addr/MasterName/Username/Password/DB/Pool/超时）；真实 sentinel/cluster 集成测试环境变量开启，默认跳过 | `go test ./redis -run TestModes` |
 | 前缀 | `Prefix="app"`/`"app:"` 归一为 `app:`；`Key("user:1")` = `app:user:1`；空前缀原样；`Raw()` 不加前缀；每个命名连接用自己的前缀 | `go test ./redis -run TestPrefix` |
 | 字符串命令 | Set/Get/SetNX/GetDel/MGet/MSet/Delete/Exists/Expire/Persist/TTL/IncrBy/IncrByFloat 正确；MGet 按序且缺失为 nil；未命中 `errors.Is(err, ErrNotFound)`；TTL 不存在返回 (-2,nil)、无过期返回 (-1,nil)；ttl<=0 不过期 | `go test ./redis -run TestStrings` |
@@ -471,7 +472,7 @@ redis/
 |---|---|
 | 客户端库 | `github.com/redis/go-redis/v9`（内部 `goredis.UniversalClient`） |
 | 模式 | standalone（HOST/PORT）、sentinel（ADDRS + MASTER_NAME）、cluster（ADDRS，DB=0） |
-| 多连接 | `REDIS_CONNECTIONS=a,b` 声明要初始化的命名 client 列表（非集群概念；列表长度 = client 实例数）；公共 `REDIS_*` 基配置 + `REDIS_<NAME>_*` 覆盖；同服务不同 DB 就是两个命名连接各覆盖 `DB`；`Open` 返回 `*Manager`，`Default`/`Client(name)` 取连接；`Open` 打开并 Ping 全部，失败关闭已建连接 |
+| 多连接 | `REDIS_CONNECTIONS=a,b` 声明要初始化的命名 client 列表（非集群概念；列表长度 = client 实例数）；公共 `REDIS_*` 基配置 + `REDIS_<NAME>_*` 覆盖；同服务不同 DB 就是两个命名连接各覆盖 `DB`；`Open` 返回 `*Manager`，`Default`/`Client(name)` 取连接；`Open` 校验配置并创建全部 client，不 Ping；首次命令连接失败返回错误，配置错误关闭已建资源 |
 | 单连接 key | 统一连接参数名；standalone `REDIS_MODE/HOST/PORT`，sentinel/cluster 用 `ADDRS`/`MASTER_NAME`；其余 `USERNAME/PASSWORD/DB/PREFIX/POOL_SIZE/时间超时/SLOW_THRESHOLD` |
 | 连接选择给 cache/queue | 驱动接收 `*redis.Client`；main 用 `redisMgr.Client("cache")`/`Client("queue")` 注入；命名连接未写的配置自动合并默认 Redis 配置（最小情况只配 `REDIS_CONNECTIONS` + 各自 `DB`）；cluster 靠不同 PREFIX 或不同集群区分（DB 仅 0） |
 | key 前缀 | 自动加在封装命令和 JSON 助手上；`Raw()` 不加；`Prefix` 末尾冒号归一 |

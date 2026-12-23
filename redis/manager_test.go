@@ -45,6 +45,9 @@ func TestManager(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Open = %v", err)
 		}
+		if got := mr.CurrentConnectionCount(); got != 0 {
+			t.Fatalf("Open established %d connection(s), want 0", got)
+		}
 		if mgr.DefaultName() != "default" {
 			t.Fatalf("DefaultName = %q", mgr.DefaultName())
 		}
@@ -123,61 +126,6 @@ func TestManager(t *testing.T) {
 		}
 	})
 
-	t.Run("failed ping closes opened connections and hides password", func(t *testing.T) {
-		mr := miniredis.RunT(t)
-		host, port := splitRedisAddr(t, mr.Addr())
-
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("listen: %v", err)
-		}
-		closedAddr := ln.Addr().String()
-		_ = ln.Close()
-		badHost, badPort := splitRedisAddr(t, closedAddr)
-
-		const secret = "hunter2-secret-password"
-		cfg := Config{
-			Default: "a_good",
-			Connections: map[string]ConnectionConfig{
-				"a_good": {
-					Mode:          "standalone",
-					Host:          host,
-					Port:          port,
-					PoolSize:      10,
-					DialTimeout:   time.Second,
-					ReadTimeout:   time.Second,
-					WriteTimeout:  time.Second,
-					SlowThreshold: 50 * time.Millisecond,
-				},
-				"z_bad": {
-					Mode:          "standalone",
-					Host:          badHost,
-					Port:          badPort,
-					Password:      secret,
-					PoolSize:      10,
-					DialTimeout:   200 * time.Millisecond,
-					ReadTimeout:   200 * time.Millisecond,
-					WriteTimeout:  200 * time.Millisecond,
-					SlowThreshold: 50 * time.Millisecond,
-				},
-			},
-		}
-		if _, err := Open(t.Context(), cfg, nil); err == nil {
-			t.Fatal("expected ping failure")
-		} else {
-			assertErrorContains(t, err, "z_bad", "ping failed")
-			assertNoSecret(t, err.Error(), secret)
-		}
-
-		deadline := time.Now().Add(2 * time.Second)
-		for mr.CurrentConnectionCount() != 0 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
-		if got := mr.CurrentConnectionCount(); got != 0 {
-			t.Fatalf("opened connection not closed after failure: CurrentConnectionCount = %d", got)
-		}
-	})
-
 	t.Run("close joins multiple errors and stays idempotent", func(t *testing.T) {
 		mr := miniredis.RunT(t)
 		errA := errors.New("close a failed")
@@ -204,6 +152,76 @@ func TestManager(t *testing.T) {
 			t.Fatalf("second Close = %v", err)
 		}
 	})
+}
+
+func TestOpenDoesNotConnect(t *testing.T) {
+	mr := miniredis.RunT(t)
+	host, port := splitRedisAddr(t, mr.Addr())
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	closedAddr := ln.Addr().String()
+	_ = ln.Close()
+	badHost, badPort := splitRedisAddr(t, closedAddr)
+
+	const secret = "hunter2-secret-password"
+	cfg := Config{
+		Default: "a_good",
+		Connections: map[string]ConnectionConfig{
+			"a_good": {
+				Mode:          "standalone",
+				Host:          host,
+				Port:          port,
+				PoolSize:      10,
+				DialTimeout:   time.Second,
+				ReadTimeout:   time.Second,
+				WriteTimeout:  time.Second,
+				SlowThreshold: 50 * time.Millisecond,
+			},
+			"z_bad": {
+				Mode:          "standalone",
+				Host:          badHost,
+				Port:          badPort,
+				Password:      secret,
+				PoolSize:      10,
+				DialTimeout:   200 * time.Millisecond,
+				ReadTimeout:   200 * time.Millisecond,
+				WriteTimeout:  200 * time.Millisecond,
+				SlowThreshold: 50 * time.Millisecond,
+			},
+		},
+	}
+
+	mgr, err := Open(t.Context(), cfg, nil)
+	if err != nil {
+		t.Fatalf("Open = %v, want lazy manager", err)
+	}
+	defer func() {
+		if err := mgr.Close(); err != nil {
+			t.Fatalf("Close = %v", err)
+		}
+	}()
+	if got := mr.CurrentConnectionCount(); got != 0 {
+		t.Fatalf("Open established %d connection(s), want 0", got)
+	}
+
+	if err := mgr.Default().Ping(t.Context()); err != nil {
+		t.Fatalf("good connection Ping = %v", err)
+	}
+	bad, err := mgr.Client("z_bad")
+	if err != nil {
+		t.Fatalf("Client(z_bad) = %v", err)
+	}
+	if err := bad.Ping(t.Context()); err == nil {
+		t.Fatal("bad connection Ping succeeded")
+	} else {
+		assertNoSecret(t, err.Error(), secret)
+	}
+	if _, err := bad.Get(t.Context(), "k"); err == nil {
+		t.Fatal("bad connection Get succeeded")
+	}
 }
 
 type failingRaw struct {

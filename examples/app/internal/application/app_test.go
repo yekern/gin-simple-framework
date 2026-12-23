@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -898,6 +901,78 @@ func TestClose(t *testing.T) {
 			t.Fatalf("events = %q, want %q", got, want)
 		}
 	})
+}
+
+func TestLazyConnections(t *testing.T) {
+	for _, driver := range []string{"mysql", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listen: %v", err)
+			}
+			closedAddr := ln.Addr().String()
+			_ = ln.Close()
+			host, portText, err := net.SplitHostPort(closedAddr)
+			if err != nil {
+				t.Fatalf("split closed addr: %v", err)
+			}
+			port, err := strconv.Atoi(portText)
+			if err != nil {
+				t.Fatalf("parse closed port: %v", err)
+			}
+
+			env := newAppTestEnv(t, map[string]string{
+				"DB_DRIVER":      driver,
+				"DB_HOST":        host,
+				"DB_PORT":        strconv.Itoa(port),
+				"DB_USER":        "app",
+				"DB_PASSWORD":    "lazy-secret-password",
+				"DB_DATABASE":    "appdb",
+				"REDIS_HOST":     host,
+				"REDIS_PORT":     strconv.Itoa(port),
+				"REDIS_PASSWORD": "redis-secret-password",
+			})
+			ctx := context.Background()
+			app, err := New(ctx, Options{
+				Env:      env,
+				Packages: []Package{Database(), Redis()},
+			})
+			if err != nil {
+				t.Fatalf("New with unreachable services = %v, want lazy start", err)
+			}
+			defer func() {
+				if err := app.Close(); err != nil {
+					t.Fatalf("Close = %v", err)
+				}
+			}()
+			if app.DB == nil || app.Redis == nil {
+				t.Fatalf("enabled modules are nil: DB=%v Redis=%v", app.DB, app.Redis)
+			}
+
+			var out, errOut bytes.Buffer
+			app.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
+			for _, command := range []string{"--help", "list"} {
+				out.Reset()
+				errOut.Reset()
+				if err := app.Console.Execute(ctx, []string{command}); err != nil {
+					t.Fatalf("%s = %v", command, err)
+				}
+				if !strings.Contains(out.String(), "db:migrate") {
+					t.Fatalf("%s missing db package commands:\n%s", command, out.String())
+				}
+			}
+
+			queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			var one int
+			if err := app.DB.Default().WithContext(queryCtx).Raw("SELECT 1").Scan(&one).Error; err == nil {
+				t.Fatal("first DB query succeeded without a server")
+			}
+			if err := app.Redis.Default().Ping(queryCtx); err == nil {
+				t.Fatal("first Redis command succeeded without a server")
+			}
+		})
+	}
 }
 
 func TestConfigErrors(t *testing.T) {

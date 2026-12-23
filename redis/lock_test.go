@@ -293,12 +293,14 @@ func (h *commandCaptureHook) reset() {
 func TestScript(t *testing.T) {
 	t.Run("evalsha falls back to eval then reuses cache", func(t *testing.T) {
 		client, mr, _ := openQuietTestClient(t, "app")
+		ctx := t.Context()
+		if err := client.Ping(ctx); err != nil {
+			t.Fatalf("Ping = %v", err)
+		}
 		capture := &commandCaptureHook{}
 		client.Raw().AddHook(capture)
-		ctx := t.Context()
 
 		script := NewScript(`return redis.call("SET", KEYS[1], ARGV[1])`)
-		capture.reset()
 		result, err := client.RunScript(ctx, script, []string{"k"}, "v1")
 		if err != nil || result != "OK" {
 			t.Fatalf("first RunScript = %#v, %v", result, err)
@@ -309,7 +311,6 @@ func TestScript(t *testing.T) {
 		if got, want := capture.snapshot(), []string{"evalsha", "eval"}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("first command sequence = %v, want %v", got, want)
 		}
-
 		capture.reset()
 		result, err = client.RunScript(ctx, script, []string{"k"}, "v2")
 		if err != nil || result != "OK" {

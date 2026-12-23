@@ -37,10 +37,10 @@ func main() {
 	appLog := logger.With("component", "app")
 	ctx := context.Background()
 
-	// Open 返回连接管理器：校验配置、创建连接、注册日志 Hook 并 Ping 全部连接
+	// Open 返回连接管理器：校验配置、创建连接、注册日志 Hook；不 Ping，首次命令才建连
 	redisMgr, err := redis.Open(ctx, redisCfg, logger)
 	if err != nil {
-		appLog.Error("Redis 连接失败", "err", err)
+		appLog.Error("Redis 初始化失败", "err", err)
 		return
 	}
 	defer redisMgr.Close()

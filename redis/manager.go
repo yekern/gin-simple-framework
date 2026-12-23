@@ -61,9 +61,11 @@ type plannedConnection struct {
 	cfg  ConnectionConfig
 }
 
-// Open validates cfg, then creates and pings every configured connection in
-// ascending name order. On failure it closes any connections already created.
-func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Manager, error) {
+// Open validates cfg, then creates every configured client in ascending name
+// order without connecting. go-redis connects on the first command. On
+// configuration/client construction failure it closes any clients already
+// created.
+func Open(_ context.Context, cfg Config, logger *slog.Logger) (*Manager, error) {
 	planned, defaultName, err := validateConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -94,12 +96,6 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Manager, error
 		if err != nil {
 			closeOpened()
 			return nil, err
-		}
-		if err := client.Ping(ctx); err != nil {
-			_ = client.Close()
-			closeOpened()
-			message := redactError(err, p.cfg.Password)
-			return nil, fmt.Errorf("redis: connection %q: ping failed: %w", p.name, message)
 		}
 		mgr.clients[p.name] = client
 	}
@@ -374,29 +370,3 @@ func validateAddrs(addrs []string) error {
 	}
 	return nil
 }
-
-func redactError(err error, secrets ...string) error {
-	if err == nil {
-		return nil
-	}
-	message := err.Error()
-	changed := false
-	for _, secret := range secrets {
-		if secret != "" && strings.Contains(message, secret) {
-			message = strings.ReplaceAll(message, secret, "[redacted]")
-			changed = true
-		}
-	}
-	if !changed {
-		return err
-	}
-	return redactedError{message: message, cause: err}
-}
-
-type redactedError struct {
-	message string
-	cause   error
-}
-
-func (e redactedError) Error() string { return e.message }
-func (e redactedError) Unwrap() error { return e.cause }

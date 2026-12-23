@@ -2,6 +2,19 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.10.0 - 2026-12-23
+
+### 变更
+
+- **数据库与 Redis 改为惰性连接**：`database.Open` 对 mysql/postgres 不再调用 `PingContext`，`redis.Open` 不再调用 `Ping`；启动只校验配置并构造句柄/client，连接不可达、鉴权失败与网络错误在首次查询/命令返回。SQLite 例外：`glebarez/sqlite` 的 `Dialector.Initialize` 在 `gorm.Open` 时执行 `select sqlite_version()`，仍在 `Open` 阶段初始化并可能暴露文件/连接错误。
+- 配置校验保持启动期失败（非法驱动/字段/连接名/模式、`Cache(database)` 缺 `Database()`、`Cache(redis)`/`Queue(redis)` 缺 `Redis()` 等）；`Packages` 语义不变，仍决定模块是否装配、配置是否读取、`App` 字段是否为 nil 与内置命令是否注册。
+- `examples/app` 启用 `Database(mysql)`/`Redis` 且服务指向关闭端口时 `New` 与 `--help` 成功，首次实际查询/命令返回连接错误；`docs/database.md`、`docs/redis.md`、`docs/app.md` 验收与默认值同步。
+
+### 验证
+
+- `go test -count=1 -v ./database -run '^(TestManager|TestManagerFailures|TestOpenDoesNotConnect|TestOpenValidation|TestOpenSQLite)$'`；`go test -count=1 -v ./redis -run '^(TestManager|TestOpenDoesNotConnect|TestStrings|TestJSON|TestLock|TestScript)$'`；`go test -race -count=1 ./database -run '^TestOpenDoesNotConnect$'`；`go test -race -count=1 ./redis -run '^TestOpenDoesNotConnect$'`。
+- `go test -count=1 -v ./examples/app/internal/application -run '^(TestLazyConnections|TestPackages|TestConfigErrors)$'`；`go test -count=1 ./database ./redis ./examples/app/...`；`go vet ./database ./redis ./examples/app/... ./examples/redis`；`gofmt` 与文档链接检查通过。
+
 ## 1.9.0 - 2026-12-23
 
 ### 新增

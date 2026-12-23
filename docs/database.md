@@ -1,6 +1,6 @@
 # database 设计（gorm + 迁移 + 工厂 + 填充）
 
-> 状态：已实现｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-23
 > 用法示例：`examples/database/main.go`、`examples/database/migrations/`
 > Schema 详细设计：[schema.md](schema.md)
 > 包路径：`github.com/yekern/gin-simple-framework/database`
@@ -25,7 +25,7 @@ if err != nil {
 }
 defer closeLog()
 
-// Open 返回连接管理器，会打开并 Ping 配置里的全部连接
+// Open 只校验配置并构造连接管理器；mysql/postgres 不建立连接、不 Ping，首次查询/操作时才连接并暴露错误；SQLite 仍由驱动在 Open 初始化
 dbm, err := database.Open(ctx, dbCfg, logger)
 if err != nil {
     return err
@@ -186,15 +186,15 @@ APP_TIMEZONE=Asia/Shanghai
   - `db.Dialector.Name()` 仍返回 `"sqlite"`，Schema 方言识别和 SQL 生成不变；
   - 代价：二进制体积更大、SQLite 性能低于 CGO 版本（开发和中小流量足够）；生产若有极端 SQLite 性能需求可自行替换 Dialector，`database` 包不内置双驱动；
   - `database` 及 `schema`/`queue`/`auth`/示例的 SQLite 测试统一走纯 Go 驱动，不需要本机安装 C 编译器。
-- **`Open` 打开并 Ping 全部配置连接**（按连接名升序依次处理）；任何一个失败 → 关闭已经打开的连接并返回错误（错误带连接名与原因，**不含密码/DSN**）。全部成功返回 `*Manager`。
+- **`Open` 只校验配置并构造全部连接句柄**（按连接名升序依次处理）：mysql/postgres 不建立网络连接、不调用 `PingContext`；SQLite 例外——`glebarez/sqlite` 的 `Dialector.Initialize` 在 `gorm.Open` 时执行 `select sqlite_version()`，因此 `Open` 仍会打开/创建库文件并可能暴露文件/连接错误；配置/驱动构造失败时关闭已创建的句柄并返回错误（错误带连接名与原因，**不含密码/DSN**），成功返回 `*Manager`。
 - 校验：至少一个连接；`Default` 非空且存在于连接表；每个连接 `Driver` 只能是 `mysql`/`postgres`/`sqlite`；mysql/postgres 的端口 1..65535、`Host`/`User`/`Database` 非空；SQLite `Database` 非空；池参数/阈值不能为负；时区必须可加载。
-- 每个连接执行连接池设置（`SetMaxOpenConns` / `SetMaxIdleConns` / `SetConnMaxLifetime`）与 `sql.DB.PingContext(ctx)`；失败关闭连接并返回错误。
+- 每个连接执行连接池设置（`SetMaxOpenConns` / `SetMaxIdleConns` / `SetConnMaxLifetime`）；**mysql/postgres 不调用 `sql.DB.PingContext(ctx)`**，首次查询/事务/执行操作时由数据库驱动建立连接，不可达、鉴权失败、网络错误在该次操作返回；SQLite 仍由驱动初始化查询建立文件/连接。
 - 每个连接 `gorm.Config.NowFunc` 用配置时区（`time.Now().In(loc)`），使 gorm 自动维护的 `CreatedAt`/`UpdatedAt` 使用该时区时间。
 - **会话时区**按全局 `APP_TIMEZONE`（`config.AppFromEnv(env).Timezone`）为**每条物理连接**设置（不能用一次 `db.Exec` 代替，连接池中其它连接不会生效）：
   - MySQL：通过自定义 connector/连接初始化 hook 在每个新连接上执行 `SET time_zone`（当前偏移，如 `+08:00`），并可同时在 DSN 配置 `Loc` 用于客户端时间解析；
   - PostgreSQL：在 DSN/连接参数传 `timezone=<IANA>`（或连接初始化 hook 每条连接执行 `SET TIME ZONE '<IANA>'`）；
   - SQLite：跳过（按写入值保存）。
-  - 时区加载或初始化失败返回错误并关闭已打开连接。
+  - 时区配置在 `Open` 校验加载，失败返回错误并关闭已创建句柄（mysql/postgres 此时不涉及物理连接）；每条物理连接的会话时区初始化 hook（MySQL `BeforeConnect` / Postgres DSN `timezone`）在该连接首次建立时执行，初始化失败由那次查询/操作返回错误。
 - 日志适配器按连接安装：`logger.With("component", "gorm", "connection", name)`；`logger == nil` 时用 `slog.Default()`。
 - `Manager.DB(name)` 未知连接名返回错误；`Default()` 与 `DB("")` 返回默认连接；`Close()` 幂等、关闭全部连接并 `errors.Join` 返回错误；关闭后再次取用连接由 gorm/`sql.DB` 返回错误。
 
@@ -461,7 +461,7 @@ database/
 ## 边界与不做
 
 - 不做 Repository/DAO/Model 基类/查询构建器包装；业务直接拿 `*gorm.DB`（`db.WithContext(ctx)`、事务、Preload、Scope 都用原生）。
-- 不做读写分离、分库分表、自动重试/熔断、连接预热循环；`Open` 只 Ping 一次。
+- 不做读写分离、分库分表、自动重试/熔断、连接预热循环；mysql/postgres 的 `Open` 不做连接/Ping，连接失败延迟到首次使用；SQLite 仍由驱动在 `Open` 执行初始化查询；首次连接错误由驱动/gorm 原样返回，不经过 `Open` 的 `connectionError` 脱敏包装（如需查询期统一脱敏另行设计）。
 - 迁移不做并发锁、不做自动事务回滚、不做 schema 差异比对、不自动生成迁移文件；失败时已成功的保留。
 - Schema 构建器的类型/操作边界见 `schema.md`（当前不做外键/复合主键/CHECK/ENUM 等，用 `s.Exec` 原生 SQL）。
 - Factory 不做关联自动构造、不做自动持久化批量分片；数据量大的填充由 seeder 自己控制。
@@ -475,10 +475,11 @@ database/
 | 配置读取（单连接） | 不设 `DB_CONNECTIONS`：统一读取 `DB_HOST`/`DB_PORT`/`DB_USER`/`DB_PASSWORD`/`DB_DATABASE`；按 `DB_DRIVER` 取默认端口/用户、只读对应专用 key；连接名固定为 `default`；mysql/postgres 缺 `DB_DATABASE` 进 `env.Err()`；sqlite 默认 `storage/database.sqlite` 且不要求 host/port/user | `go test ./database -run TestConfigSingle` |
 | 配置读取（多连接） | `DB_CONNECTIONS=main,read`：解析每个连接的 `DB_MAIN_*`/`DB_READ_*`（含各自池/慢 SQL 设置）；默认连接为列表第一个（main）；命名连接继承不带前缀的基配置（DRIVER/HOST/PORT/USER/PASSWORD/DATABASE/CHARSET/SSLMODE/池/慢 SQL），只覆盖显式设置项；未列出的 `DB_<NAME>_*` 不读取；sqlite 多连接继承/覆盖 `DATABASE` 规则正确；大小写/空名/重复名处理正确 | `go test ./database -run TestConfigMulti` |
 | DSN 构造 | 每个连接的 MySQL DSN 含 host/port/user/password/db/charset/parseTime/loc 且 user/password 正确转义；Postgres URL 转义 user/password 与 sslmode；SQLite 使用 `Database` 路径；错误与日志不含密码/DSN | `go test ./database -run TestDSN` |
-| Manager 行为 | `Open` 打开并 Ping 全部连接；`Default()`、`DB("")`、`DB("read")` 返回对应连接；未知名称返回错误；`Names()` 升序；`DefaultName()` 正确；`Close()` 关闭全部且幂等、多错误合并 | `go test ./database -run TestManager` |
-| 多连接失败处理 | 任一连接创建/Ping 失败时返回错误（含连接名、不含密码），并关闭已打开的其他连接；非法默认连接名、空连接表、非法连接名校验报错 | `go test ./database -run TestManagerFailures` |
+| Manager 行为 | `Open` 构造全部连接句柄（mysql/postgres 不连接；SQLite 由驱动初始化）；`Default()`、`DB("")`、`DB("read")` 返回对应连接；未知名称返回错误；`Names()` 升序；`DefaultName()` 正确；`Close()` 关闭全部且幂等、多错误合并 | `go test ./database -run TestManager` |
+| Open 惰性连接（mysql/postgres） | 服务不可达（如关闭的本地端口）时 `database.Open` 成功；首次查询/操作返回驱动连接错误（未经 `Open` 脱敏包装）；`Close` 幂等 | `go test ./database -run '^TestOpenDoesNotConnect$'` |
+| 多连接失败处理 | 任一连接配置/句柄构造失败时返回错误（含连接名、不含密码），并关闭已打开的其他连接；SQLite 驱动初始化失败返回错误；非法默认连接名、空连接表、非法连接名校验报错 | `go test ./database -run TestManagerFailures` |
 | Open 校验 | 非法驱动、端口越界、mysql/postgres 空 Host/User/Database、SQLite 空 Database、负数池大小、非法时区返回错误，错误不含密码/DSN | `go test ./database -run TestOpenValidation` |
-| Open（sqlite 临时库） | 自动创建父目录与库文件；Ping 成功、连接池参数生效、`Close` 后可用；`:memory:` 强制 MaxOpenConns=1/MaxIdleConns=1，并发查询能看到已建表；多连接 sqlite 可用；使用 `github.com/glebarez/sqlite` / `modernc.org/sqlite` | `go test ./database -run TestOpenSQLite` |
+| Open（sqlite 临时库） | 自动创建父目录与库文件；SQLite 驱动初始化成功（仍执行 `select sqlite_version()`）、连接池参数生效、`Close` 后可用；`:memory:` 强制 MaxOpenConns=1/MaxIdleConns=1，并发查询能看到已建表；多连接 sqlite 可用；使用 `github.com/glebarez/sqlite` / `modernc.org/sqlite` | `go test ./database -run TestOpenSQLite` |
 | SQLite 纯 Go / 无 CGO | `CGO_ENABLED=0 go test ./database ./queue ./auth` 通过（schema 测试在 `./database -run TestSchema`）；`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...` 成功；go.mod 不含 `mattn/go-sqlite3` / `gorm.io/driver/sqlite` | `CGO_ENABLED=0 go test ...`、`CGO_ENABLED=0 GOOS=linux go build ./...` |
 | 时区 | `APP_TIMEZONE=PRC` 归一为 `Asia/Shanghai`；`NowFunc` 使用全局 APP 时区；MySQL/PostgreSQL 会话时区通过每条连接初始化生效（集成测试，环境变量开启，默认跳过）；配置时区非法时启动失败 | `go test ./database -run TestTimezone` |
 | gorm 日志 | 查询错误（非 NotFound）与慢 SQL 进入传入 slog；含 `component=gorm`、`connection`、`sql`、`duration`、`rows`；NotFound 不记 error；`APP_DEBUG=false` 时正常 SQL 不记录且不含参数值；`APP_DEBUG=true` 时所有 SQL 以 debug 级记录并含参数值（测试需用 Level=debug 的 logger / `LOG_LEVEL=debug`）；多个连接日志带各自连接名 | `go test ./database -run TestLogger` |
@@ -500,7 +501,7 @@ Schema 的 SQL 生成、校验、方言兼容测试见 `schema.md` 的验收表�
 |---|---|
 | ORM | gorm（`gorm.io/gorm`）；驱动：`mysql`（`gorm.io/driver/mysql`）、`postgres`（`gorm.io/driver/postgres`）、`sqlite`（`github.com/glebarez/sqlite` + `modernc.org/sqlite`，纯 Go，无 CGO） |
 | 配置来源 | 单连接用统一 key：`DB_DRIVER`、`DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`DB_DATABASE`（专用 `DB_CHARSET`/`DB_SSLMODE`）；多连接用 `DB_CONNECTIONS` + `DB_<NAME>_*` 同后缀；SQLite 用 `DATABASE` 作路径；不写 DSN |
-| 多数据源 | `Open` 返回 `*Manager`，按 `DB_CONNECTIONS` 打开并 Ping 全部连接；`Default()` / `DB(name)` 取指定连接；`Names()` / `DefaultName()` / `Close()`；默认连接为列表第一个（单连接固定 `default`），没有 `DB_CONNECTION` 环境变量 |
+| 多数据源 | `Open` 返回 `*Manager`，按 `DB_CONNECTIONS` 校验配置并构造全部连接句柄（mysql/postgres 不建立网络连接，SQLite 仍由驱动在 `Open` 初始化）；`Default()` / `DB(name)` 取指定连接；`Names()` / `DefaultName()` / `Close()`；默认连接为列表第一个（单连接固定 `default`），没有 `DB_CONNECTION` 环境变量 |
 | DSN 生成 | 由 `Open` 内部按驱动生成（mysql.Config / net/url / sqlite 路径），配置结构体和错误中不暴露 DSN/密码 |
 | 返回对象 | 每个连接是 `*gorm.DB`（不封 Repository）；迁移/工厂/填充接收指定的 `*gorm.DB` |
 | 日志适配 | 适配 `*slog.Logger`，`component=gorm`、`connection=<连接名>`；`APP_DEBUG=false` 时只记错误与慢 SQL（200ms）且不展开参数值；`APP_DEBUG=true`（`Config.Debug`）时逐条记录 SQL（debug）并展开参数值；不再有 `DB_LOG_SQL_VALUES` |

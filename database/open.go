@@ -47,8 +47,10 @@ type plannedConnection struct {
 	cfg    ConnectionConfig
 }
 
-// Open validates cfg, then opens and pings every configured connection in
-// ascending name order. On failure it closes any connections already opened.
+// Open validates cfg, then constructs every configured connection in ascending
+// name order. mysql and postgres connections are lazy and do not connect until
+// the first query; SQLite still initializes through its driver during Open. On
+// failure it closes any connections already opened.
 func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Manager, error) {
 	planned, loc, err := validateConfig(cfg)
 	if err != nil {
@@ -85,7 +87,7 @@ func Open(ctx context.Context, cfg Config, logger *slog.Logger) (*Manager, error
 				return nil, fmt.Errorf("database: connection %q: %w", p.name, err)
 			}
 		}
-		db, sqlDB, err := openConnection(ctx, p, dsn, loc, cfg.Debug, logger)
+		db, sqlDB, err := openConnection(p, dsn, loc, cfg.Debug, logger)
 		if err != nil {
 			closeOpened()
 			return nil, err
@@ -361,14 +363,14 @@ func newDialector(driver, dsn string) gorm.Dialector {
 	}
 }
 
-func openConnection(ctx context.Context, p plannedConnection, dsn string, loc *time.Location, debug bool, logger *slog.Logger) (*gorm.DB, *sql.DB, error) {
+func openConnection(p plannedConnection, dsn string, loc *time.Location, debug bool, logger *slog.Logger) (*gorm.DB, *sql.DB, error) {
 	gormCfg := &gorm.Config{
 		DisableAutomaticPing: true,
 		Logger:               newGormLogger(logger, p.name, debug, p.cfg.SlowThreshold),
 		NowFunc:              func() time.Time { return time.Now().In(loc) },
 	}
 	if p.driver == "mysql" {
-		return openMySQLConnection(ctx, p, dsn, loc, debug, gormCfg)
+		return openMySQLConnection(p, dsn, loc, debug, gormCfg)
 	}
 
 	db, err := gorm.Open(wrapDialector(newDialector(p.driver, dsn), debug), gormCfg)
@@ -380,14 +382,10 @@ func openConnection(ctx context.Context, p plannedConnection, dsn string, loc *t
 		return nil, nil, connectionError(p, dsn, "open", err)
 	}
 	applyPoolSettings(sqlDB, p)
-	if err := sqlDB.PingContext(ctx); err != nil {
-		_ = sqlDB.Close()
-		return nil, nil, connectionError(p, dsn, "ping", err)
-	}
 	return db, sqlDB, nil
 }
 
-func openMySQLConnection(ctx context.Context, p plannedConnection, dsn string, loc *time.Location, debug bool, gormCfg *gorm.Config) (*gorm.DB, *sql.DB, error) {
+func openMySQLConnection(p plannedConnection, dsn string, loc *time.Location, debug bool, gormCfg *gorm.Config) (*gorm.DB, *sql.DB, error) {
 	connCfg := mysqlConnectionConfig(p.cfg, loc)
 	err := connCfg.Apply(gomysql.BeforeConnect(func(_ context.Context, cfg *gomysql.Config) error {
 		if cfg.Params == nil {
@@ -405,13 +403,9 @@ func openMySQLConnection(ctx context.Context, p plannedConnection, dsn string, l
 	}
 	sqlDB := sql.OpenDB(connector)
 	applyPoolSettings(sqlDB, p)
-	if err := sqlDB.PingContext(ctx); err != nil {
-		_ = sqlDB.Close()
-		return nil, nil, connectionError(p, dsn, "ping", err)
-	}
 
-	// Skip gorm's eager SELECT VERSION(): the pool is already configured and
-	// pinged with ctx, and the connection initializer has set the session zone.
+	// Skip gorm's eager SELECT VERSION(): mysql/postgres connections stay lazy
+	// and the connection initializer sets the session zone on first connect.
 	dialector := mysql.New(mysql.Config{
 		Conn:                      sqlDB,
 		DSNConfig:                 connCfg,

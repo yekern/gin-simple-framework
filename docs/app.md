@@ -434,7 +434,7 @@ JWT_SECRET=change-me-to-a-long-random-secret-at-least-32-bytes
 5. `queue:work`：`QueueWork` 调 `Worker.Run(ctx)`，ctx 取消后处理完当前任务退出；
 6. `schedule:run` / `schedule:work`：`ScheduleRun`/`ScheduleWork` 执行当前分钟到期任务，ctx 取消退出；
 7. 命令退出码统一由 `console.Run` 映射；库和业务代码不 `os.Exit`，只有 `main` 退出；
-8. 日志 `component`：`http`、`gorm`、`redis`、`cache`、`queue`、`schedule`、`console`、`app`；全部写同一个 logger 输出。
+8. 日志 `component`：`http`、`gorm`、`redis`、`cache`、`queue`、`schedule`、`filesystem`、`console`；全部写同一个 logger 输出（`auth` 不内置日志；console 只把 logger 放入 context，不记录错误/不 recover panic）。
 
 ## 测试方式
 

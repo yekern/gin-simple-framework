@@ -6,7 +6,7 @@
 
 ## 一句话
 
-直接用标准库 `*slog.Logger`，不自创 Logger 接口。`logging` 包只做两件事：按配置生成 logger（console + 文件：按日切割或单一日志模式），以及把请求/任务级 logger 放进 `context`；gin / gorm / redis / queue / scheduler / auth / console 都拿同一个 `*slog.Logger`，通过 `component` 字段区分来源。
+直接用标准库 `*slog.Logger`，不自创 Logger 接口。`logging` 包只做两件事：按配置生成 logger（console + 文件：按日切割或单一日志模式），以及把请求/任务级 logger 放进 `context`；gin / gorm / redis / cache / queue / schedule / filesystem / console 都拿同一个 `*slog.Logger`，通过 `component` 字段区分来源；`auth` 不内置日志，错误由返回值暴露。
 
 ## 怎么用
 
@@ -112,21 +112,23 @@ func From(ctx context.Context) *slog.Logger // 没有时回退 slog.Default()
 
 - 只在需要请求/任务级字段时使用：中间件/worker 每个请求 `With("request_id", ...)` 一次再 `Into`；业务里 `From(ctx)` 直接取。
 - `Into(ctx, logger)` 把 logger 放进 context；`From(ctx)` 取出；没有时返回 `slog.Default()`；logger 为 nil 时用 `slog.Default()`。
-- 约定字段：HTTP 中间件放 `request_id`，queue 放 `job_id`/`job_name`，scheduler 放 `task_name`；这些字段由调用方 `logger.With(...)` 添加，logging 包不预置全局字段。
+- 约定字段：HTTP 中间件放 `request_id`，queue 放 `job`/`id`/`attempt`/`queue`，schedule 放 `task`；这些字段由调用方 `logger.With(...)` 添加，logging 包不预置全局字段。
 
 ### 各组件统一接入
 
-`logging` 包不 import 各组件；组件各自用 `*slog.Logger` 实现自己的适配器，日志都写进同一个 `New` 出来的 logger：
+`logging` 包不 import 各组件；有日志的组件各自用 `*slog.Logger` 实现适配器或直接记录，日志都写进同一个 `New` 出来的 logger；`auth` 不内置日志，`console` 只把带字段的 logger 放进 context：
 
 | 组件 | 日志位置 | 约定字段 | 适配器所在 |
 |---|---|---|---|
-| gin/web | `AccessLog`、`Recovery` 中间件 | `component=http`、`request_id`、`method`、`path`、`status`、`duration`、`client_ip` | `web` 包 |
-| gorm | gorm 的 `logger.Interface` 实现 | `component=gorm`、`sql`、`rows`、`duration`、`table` | `database` 包 |
-| go-redis | go-redis `Hook` | `component=redis`、`command`、`key`、`duration` | `redis` 包 |
-| queue | worker / driver 日志 | `component=queue`、`job_name`、`job_id`、`attempt`、`queue` | `queue` 包 |
-| scheduler | 任务开始/结束/跳过/panic | `component=scheduler`、`task_name`、`duration`、`status` | `scheduler` 包 |
-| auth | 登录/认证失败/登出 | `component=auth`、`guard`、`user_id`；不记录 token/密码 | `auth` 包 |
-| console | 命令错误/panic；命令结果写 stdout | `component=console`、`command` | `console` 包 |
+| gin/web | `AccessLog`、`Recovery` 中间件 | `component=http`、`request_id`、`method`、`path`、`status`、`duration`、`client_ip`（panic 另带 `panic`、`stack`） | `web` 包 |
+| gorm | gorm 的 `logger.Interface` 实现 | `component=gorm`、`connection`、`sql`、`rows`、`duration`、`err`（错误时） | `database` 包 |
+| go-redis | go-redis `Hook` | `component=redis`、`connection`、`command`、`key`（如有）、`duration`、`err`（错误时） | `redis` 包 |
+| cache | `Cache` 错误日志 | `component=cache`、`op`、`key`、`err` | `cache` 包 |
+| queue | worker / driver 日志 | `component=queue`、`job`、`id`、`attempt`、`queue`（回调 panic 另带 `phase`、`event`） | `queue` 包 |
+| schedule | 任务开始/结束/跳过/panic | `component=schedule`、`task`、`duration`、`reason`（跳过）、`phase`/`err`（钩子） | `schedule` 包 |
+| filesystem | `Disk` 操作错误 | `component=filesystem`、`disk`、`op`、`path`、`err` | `filesystem` 包 |
+| auth | 无内置日志 | —（错误由返回值暴露；不记录 token/密码） | — |
+| console | 仅将带字段的 logger 放入 context（`logging.Into`）；不记录错误、不 recover panic；错误与用法写 stderr，命令结果由命令写 stdout | `component=console`、`command` | `console` 包 |
 
 - SQL/Redis 的详细调试日志（SQL 逐条记录与参数值、Redis 逐条命令）由全局 `APP_DEBUG` 统一控制（见 [config.md](config.md)「调试开关」）；是否输出受 `LOG_LEVEL` 过滤（默认 `info` 看不到 debug 级日志）；慢阈值属于 `database`/`redis` 各自配置；默认不记录 SQL 参数值。
 - 敏感信息（密码、token、密钥、DSN 密码、请求/响应 body、文件内容）由组件适配器和调用方避免传入；`logging` 不做自动脱敏。

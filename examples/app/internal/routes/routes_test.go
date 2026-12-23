@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yekern/gin-simple-framework/app"
 	"github.com/yekern/gin-simple-framework/config"
-	"github.com/yekern/gin-simple-framework/examples/app/internal/application"
 )
 
 const testAuthSecret = "test-jwt-secret-must-be-at-least-32-bytes"
@@ -87,7 +87,7 @@ func TestAuthOptional(t *testing.T) {
 	}
 
 	t.Run("routes fail at startup without database cache queue", func(t *testing.T) {
-		_, err := application.New(ctx, application.Options{
+		_, err := app.New(ctx, app.Options{
 			Env:    routesTestEnv(t, nil),
 			Routes: Register,
 		})
@@ -101,7 +101,7 @@ func TestAuthOptional(t *testing.T) {
 
 	t.Run("missing jwt secret fails routes startup", func(t *testing.T) {
 		env := fullEnv(t, nil)
-		_, err := application.New(ctx, application.Options{
+		_, err := app.New(ctx, app.Options{
 			Env:    env,
 			Routes: Register,
 		})
@@ -115,7 +115,7 @@ func TestAuthOptional(t *testing.T) {
 
 	t.Run("short jwt secret fails routes startup", func(t *testing.T) {
 		env := fullEnv(t, map[string]string{"JWT_SECRET": "too-short"})
-		_, err := application.New(ctx, application.Options{
+		_, err := app.New(ctx, app.Options{
 			Env:    env,
 			Routes: Register,
 		})
@@ -128,39 +128,39 @@ func TestAuthOptional(t *testing.T) {
 		}
 	})
 
-	t.Run("application does not require jwt without routes", func(t *testing.T) {
+	t.Run("app does not require jwt without routes", func(t *testing.T) {
 		env := fullEnv(t, nil)
-		app, err := application.New(ctx, application.Options{Env: env})
+		a, err := app.New(ctx, app.Options{Env: env})
 		if err != nil {
-			t.Fatalf("application.New without routes: %v", err)
+			t.Fatalf("app.New without routes: %v", err)
 		}
-		if err := app.Close(); err != nil {
+		if err := a.Close(); err != nil {
 			t.Fatalf("Close: %v", err)
 		}
 	})
 
 	t.Run("valid secret registers login and protected me routes", func(t *testing.T) {
 		env := fullEnv(t, map[string]string{"JWT_SECRET": testAuthSecret})
-		app, err := application.New(ctx, application.Options{
+		a, err := app.New(ctx, app.Options{
 			Env:    env,
 			Routes: Register,
 		})
 		if err != nil {
-			t.Fatalf("application.New: %v", err)
+			t.Fatalf("app.New: %v", err)
 		}
 		defer func() {
-			if err := app.Close(); err != nil {
+			if err := a.Close(); err != nil {
 				t.Errorf("Close: %v", err)
 			}
 		}()
 
-		if err := app.Engine.Build(); err != nil {
+		if err := a.Engine.Build(); err != nil {
 			t.Fatalf("Engine.Build: %v", err)
 		}
 		type routeKey struct{ method, path string }
 		found := make(map[routeKey]bool)
 		meHasAuth := false
-		for _, route := range app.Engine.Routes() {
+		for _, route := range a.Engine.Routes() {
 			for _, method := range route.Methods {
 				found[routeKey{method: method, path: route.Path}] = true
 			}
@@ -183,7 +183,7 @@ func TestAuthOptional(t *testing.T) {
 			}
 		}
 		if !meHasAuth {
-			t.Fatalf("/api/v1/me route does not use named auth middleware: %+v", app.Engine.Routes())
+			t.Fatalf("/api/v1/me route does not use named auth middleware: %+v", a.Engine.Routes())
 		}
 	})
 }

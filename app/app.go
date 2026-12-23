@@ -1,10 +1,10 @@
-// Package application 是应用唯一的装配点：Options 列出注册项和自定义扩展 Packages，
+// Package app 是应用唯一的装配点：Options 列出注册项和自定义扩展 Packages，
 // New 读取配置、按配置自动装配内置模块，Run 按子命令决定进程角色。
 //
 // 核心（config/logging/i18n/validation/web/console/schedule）不依赖任何外部服务；
 // Database/Redis/Queue 由对应配置前缀是否存在决定是否装配，Cache/Filesystem 始终装配默认
 // memory/local；Options.Packages 仅用于自定义扩展。
-package application
+package app
 
 import (
 	"context"

@@ -15,11 +15,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	appfw "github.com/yekern/gin-simple-framework/app"
 	"github.com/yekern/gin-simple-framework/auth"
 	"github.com/yekern/gin-simple-framework/config"
 	"github.com/yekern/gin-simple-framework/console"
 	appcommands "github.com/yekern/gin-simple-framework/examples/app/commands"
-	"github.com/yekern/gin-simple-framework/examples/app/internal/application"
 	"github.com/yekern/gin-simple-framework/examples/app/internal/model"
 	"github.com/yekern/gin-simple-framework/examples/app/internal/routes"
 	"github.com/yekern/gin-simple-framework/examples/app/jobs"
@@ -88,8 +88,8 @@ func newTestEnv(t *testing.T, values map[string]string) *config.Env {
 	return config.NewEnv(filepath.Join(t.TempDir(), ".env"))
 }
 
-func fullOptions(env *config.Env, queueEvents func(*queue.Queue) *queue.Queue) application.Options {
-	return application.Options{
+func fullOptions(env *config.Env, queueEvents func(*queue.Queue) *queue.Queue) appfw.Options {
+	return appfw.Options{
 		Version:     "1.0.0",
 		Env:         env,
 		Messages:    lang.Messages(),
@@ -97,7 +97,7 @@ func fullOptions(env *config.Env, queueEvents func(*queue.Queue) *queue.Queue) a
 		Jobs:        jobs.All(),
 		Seeders:     seeders.All(),
 		QueueEvents: queueEvents,
-		Commands: func(a *application.App) []console.Command {
+		Commands: func(a *appfw.App) []console.Command {
 			if a.DB == nil {
 				return nil
 			}
@@ -106,7 +106,7 @@ func fullOptions(env *config.Env, queueEvents func(*queue.Queue) *queue.Queue) a
 	}
 }
 
-func runCommand(t *testing.T, app *application.App, args ...string) (string, error) {
+func runCommand(t *testing.T, app *appfw.App, args ...string) (string, error) {
 	t.Helper()
 	var out, errOut bytes.Buffer
 	app.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
@@ -114,7 +114,7 @@ func runCommand(t *testing.T, app *application.App, args ...string) (string, err
 	return out.String(), err
 }
 
-func mustRunCommand(t *testing.T, app *application.App, args ...string) string {
+func mustRunCommand(t *testing.T, app *appfw.App, args ...string) string {
 	t.Helper()
 	out, err := runCommand(t, app, args...)
 	if err != nil {
@@ -182,13 +182,13 @@ func TestHTTPFlow(t *testing.T) {
 	})
 
 	var successCalls, failureCalls atomic.Int32
-	app, err := application.New(ctx, fullOptions(env, func(q *queue.Queue) *queue.Queue {
+	app, err := appfw.New(ctx, fullOptions(env, func(q *queue.Queue) *queue.Queue {
 		return q.
 			OnSuccess(func(context.Context, queue.JobSucceeded) { successCalls.Add(1) }).
 			OnFailure(func(context.Context, queue.JobFailed) { failureCalls.Add(1) })
 	}))
 	if err != nil {
-		t.Fatalf("application.New: %v", err)
+		t.Fatalf("app.New: %v", err)
 	}
 	defer func() {
 		if err := app.Close(); err != nil {
@@ -329,7 +329,7 @@ func TestHTTPFlow(t *testing.T) {
 	}
 }
 
-func newDBOnlyApp(t *testing.T) *application.App {
+func newDBOnlyApp(t *testing.T) *appfw.App {
 	t.Helper()
 	env := newTestEnv(t, map[string]string{
 		"APP_NAME":    "my-app",
@@ -338,17 +338,17 @@ func newDBOnlyApp(t *testing.T) *application.App {
 		"DB_DRIVER":   "sqlite",
 		"DB_DATABASE": filepath.Join(t.TempDir(), "database.sqlite"),
 	})
-	app, err := application.New(context.Background(), application.Options{
+	app, err := appfw.New(context.Background(), appfw.Options{
 		Version:  "1.0.0",
 		Env:      env,
 		Messages: lang.Messages(),
 		Seeders:  seeders.All(),
-		Commands: func(a *application.App) []console.Command {
+		Commands: func(a *appfw.App) []console.Command {
 			return appcommands.All(a.DB.Default())
 		},
 	})
 	if err != nil {
-		t.Fatalf("application.New: %v", err)
+		t.Fatalf("app.New: %v", err)
 	}
 	t.Cleanup(func() {
 		if err := app.Close(); err != nil {
@@ -358,7 +358,7 @@ func newDBOnlyApp(t *testing.T) *application.App {
 	return app
 }
 
-func countRows(t *testing.T, app *application.App, query string, args ...any) int64 {
+func countRows(t *testing.T, app *appfw.App, query string, args ...any) int64 {
 	t.Helper()
 	var n int64
 	if err := app.DB.Default().Raw(query, args...).Scan(&n).Error; err != nil {
@@ -436,10 +436,10 @@ func TestSimpleAPIHelp(t *testing.T) {
 		"APP_DEBUG": "false",
 		"HTTP_PORT": "0",
 	})
-	app, err := application.New(ctx, application.Options{
+	app, err := appfw.New(ctx, appfw.Options{
 		Version: "1.0.0",
 		Env:     env,
-		Routes: func(r *routing.Engine, a *application.App) error {
+		Routes: func(r *routing.Engine, a *appfw.App) error {
 			if a.DB != nil || a.Redis != nil || a.Queue != nil {
 				return errors.New("unconfigured DB/Redis/Queue must stay nil")
 			}
@@ -453,7 +453,7 @@ func TestSimpleAPIHelp(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("application.New: %v", err)
+		t.Fatalf("app.New: %v", err)
 	}
 	defer func() {
 		if err := app.Close(); err != nil {
@@ -551,9 +551,9 @@ func TestMinimalConfig(t *testing.T) {
 	t.Chdir(tmp)
 
 	env := config.NewEnv(".env")
-	app, err := application.New(context.Background(), fullOptions(env, nil))
+	app, err := appfw.New(context.Background(), fullOptions(env, nil))
 	if err != nil {
-		t.Fatalf("application.New with minimal .env: %v", err)
+		t.Fatalf("app.New with minimal .env: %v", err)
 	}
 	defer func() {
 		if err := app.Close(); err != nil {

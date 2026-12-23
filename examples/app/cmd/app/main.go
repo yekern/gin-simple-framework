@@ -14,9 +14,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/yekern/gin-simple-framework/app"
 	"github.com/yekern/gin-simple-framework/console"
 	"github.com/yekern/gin-simple-framework/examples/app/commands"
-	"github.com/yekern/gin-simple-framework/examples/app/internal/application"
 	"github.com/yekern/gin-simple-framework/examples/app/internal/routes"
 	"github.com/yekern/gin-simple-framework/examples/app/jobs"
 	"github.com/yekern/gin-simple-framework/examples/app/lang"
@@ -33,9 +33,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// main 只填 Options；装配流程全部在 internal/application。
+	// main 只填 Options；装配流程全部在框架 app 包。
 	// Run 内部 defer 关闭资源后再返回，所以这里 os.Exit 不会跳过清理。
-	os.Exit(application.Run(ctx, os.Args[1:], application.Options{
+	os.Exit(app.Run(ctx, os.Args[1:], app.Options{
 		Version:  version,
 		Messages: lang.Messages(),
 		// 内置模块按配置自动装配：DB_* 键存在时装配 Database，QUEUE_* 键存在时装配 Queue，
@@ -48,7 +48,7 @@ func main() {
 		Seeders:     seeders.All(),
 		QueueEvents: registerQueueEvents,
 		Schedule:    registerSchedule,
-		Commands: func(a *application.App) []console.Command {
+		Commands: func(a *app.App) []console.Command {
 			if a.DB == nil {
 				return nil // 未配置 DB_* 时没有依赖 DB 的业务命令
 			}
@@ -67,7 +67,7 @@ func registerQueueEvents(q *queue.Queue) *queue.Queue {
 }
 
 // registerSchedule 定义定时任务（可选）。
-func registerSchedule(s *schedule.Schedule, _ *application.App) {
+func registerSchedule(s *schedule.Schedule, _ *app.App) {
 	s.Call("heartbeat", func(ctx context.Context) error {
 		logging.From(ctx).Info("心跳")
 		return nil

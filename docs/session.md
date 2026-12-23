@@ -1,7 +1,7 @@
 # session 设计（服务端会话 + Flash）
 
-> 状态：已确认｜日期：2026-12-23
-> 用法示例：`examples/session/main.go`、`examples/session/.env.example`（目标用法，包实现后可编译）
+> 状态：已实现｜日期：2026-12-23
+> 用法示例：`examples/session/main.go`、`examples/session/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/session`
 > 模块装配：不进入 `app` 装配（无 `App.Session`，也不因 `SESSION_*` 自动装配）；由业务代码手动 `session.Open` 并挂载 `Manager.Middleware()`；`SESSION_*` 仅在 `session.ConfigFromEnv` 中读取。
 > 关联文档：[cookie.md](cookie.md)、[web.md](web.md)、[database.md](database.md)、[redis.md](redis.md)、[csrf.md](csrf.md)
@@ -247,7 +247,7 @@ session/
 | MemoryStore | Load/Save/Delete 正常；TTL 惰性过期；数据隔离；并发读写 `-race` | `go test -count=1 -v ./session -run '^TestStoreMemory$'`；`go test -race -count=1 ./session -run '^TestStoreMemory$'` |
 | DatabaseStore | SQLite 临时库 + `CreateTable`：CRUD、过期行 Load 返回 false、Save 覆盖并刷新 expires_at、`PurgeExpired` 只删过期行、`DropTable`；表名校验/非法方言报错；MySQL/PostgreSQL 集成测试按环境变量跳过 | `go test -count=1 -v ./session -run '^TestStoreDatabase$'`；`go test -count=1 -v ./session -run '^TestDatabaseIntegration$'`（未设环境变量时 skip） |
 | RedisStore | miniredis：Load/Save/Delete、TTL 设置与过期、`redis.ErrNotFound` 视为 found=false、连接前缀叠加；集群集成按环境变量跳过 | `go test -count=1 -v ./session -run '^TestStoreRedis$'`；`go test -count=1 -v ./session -run '^TestRedisCluster$'`（未设环境变量时 skip） |
-| 示例构建 | `examples/session/main.go` 可编译（包实现后） | `go build -o /dev/null ./examples/session` |
+| 示例构建 | `examples/session/main.go` 可编译 | `go build -o /dev/null ./examples/session` |
 
 ## 默认决策（已确认）
 

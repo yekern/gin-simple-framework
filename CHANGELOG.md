@@ -2,6 +2,23 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.15.0 - 2026-12-23
+
+### 新增
+
+- **独立 `session` 包**：新增 `github.com/yekern/gin-simple-framework/session`，提供可选的服务端会话（Cookie 只保存随机不透明 Session ID，数据存 Memory/Database/Redis Store）；不进入 `app` 装配，由业务代码手动 `session.Open` 并挂载 `Manager.Middleware()`。
+- `session.Config`/`ConfigFromEnv` 读取 6 个 `SESSION_*` 键（`SESSION_DRIVER` 默认 `database`、`SESSION_LIFETIME=2h`、`SESSION_COOKIE=session`、`SESSION_DB_CONNECTION`、`SESSION_DB_TABLE=sessions`、`SESSION_REDIS_CONNECTION`）；非法值记入 `env.Err()` 并回退默认，驱动名归一为小写；`Open`/`New` 校验时长、Cookie/表名、`cookie.Jar`、driver 对应 Manager/连接，并支持显式 Store 注入。
+- `Manager.Middleware()` 请求生命周期：校验/加载会话、无效或不存在 ID 重新生成、handler 前写 Session Cookie（继承 Jar 属性且 `HttpOnly=true`）、已有会话刷新 TTL、未触碰新会话不落库、加载失败 `c.Fail` 中止、保存失败记录 `component=session` 日志；`session.From(c)` 读取当前会话。
+- `Session` 数据 API `Put/Get/Has/Exists/All/Forget/Flush` 与泛型 `Value/ValueOr/Pull`（JSON 存取、不可编码返回错误、`All` 深拷贝）；Flash 生命周期 `Flash`/`Now`/`Reflash`/`Keep`/`Forget` 与保存时 aging；ID 轮换 `Regenerate`/`Invalidate`/`Destroy`（旧 ID 删除、Cookie 立即生效）。
+- `Store` 接口与三种内置实现：并发安全惰性过期的 `MemoryStore`；`DatabaseStore`（`sessions` 表 `id`/`payload`/`expires_at` 与索引、SQLite/MySQL/PostgreSQL 方言 upsert、`PurgeExpired`、`CreateTable`/`DropTable`）；`RedisStore`（复用 `*redis.Client`，key `<连接前缀>session:<id>`，TTL 由 Redis 管理）。
+- 新示例 `examples/session`（memory 驱动、登录后 ID 轮换、Flash 提示、登出销毁）与 `.env.example`。
+
+### 验证
+
+- `go test -count=1 -v ./session -run '^(TestConfig|TestNew|TestData|TestStoreMemory|TestMiddleware|TestFlash|TestRegenerate|TestStoreDatabase|TestStoreRedis)$'`；`go test -race -count=1 ./session -run '^TestStoreMemory$'`；`go test -count=1 -v ./session -run '^TestDatabaseIntegration$'`（未设环境变量时跳过）；`go test -count=1 -v ./session -run '^TestRedisCluster$'`（未设环境变量时跳过）。
+- `go build -o /dev/null ./examples/session`；`go vet ./session ./examples/session`；`test -z "$(gofmt -l session examples/session)"`；`go test -count=1 ./session`。
+- 文档同步：`docs/session.md` 状态改为 `已实现`，`docs/README.md`、`docs/configuration.md`（新增 `SESSION_*` 汇总）、`docs/tasks.md`、`docs/archive/tasks-completed.md` 更新（阶段 21 session 完成并归档）。
+
 ## 1.14.0 - 2026-12-23
 
 ### 新增

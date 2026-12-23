@@ -1,5 +1,4 @@
-// session 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 session 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// session 包用法示例：服务端会话、Flash 消息、登录后 ID 轮换与登出销毁。
 package main
 
 import (

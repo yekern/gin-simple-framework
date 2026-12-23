@@ -16,7 +16,7 @@
   - `duration`：Go duration 字符串，如 `500ms`、`10s`、`2m`、`1h`、`168h`（**没有 `d` 单位**）
   - `list`：逗号分隔，自动去空白与空项
 - `APP_DEBUG` 是唯一调试开关（gin 模式/错误详情、gorm SQL/参数值、redis 命令 debug）；`LOG_LEVEL` 是独立的最低日志级别，不随 `APP_DEBUG` 改变。
-- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`JWT_*` 与 `COOKIE_*` 仅在业务代码手动接入 `auth`/`cookie` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
+- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`JWT_*`、`COOKIE_*` 与 `SESSION_*` 仅在业务代码手动接入 `auth`/`cookie`/`session` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
 - 多连接/多磁盘（DB/Redis/Filesystem）：不设 `*_CONNECTIONS`/`FILESYSTEM_DISKS` 时为单个 `default`；设置后列表第一项为默认，每个命名实例继承公共 `*_*` 再应用 `*_<NAME>_*` 覆盖。
 - 旧键 `HTTP_ADDR` 已在 1.3.0 拆分为 `HTTP_HOST` + `HTTP_PORT`，不再读取。
 
@@ -130,6 +130,14 @@ COOKIE_DOMAIN=
 COOKIE_SECURE=false
 COOKIE_HTTP_ONLY=true
 COOKIE_SAMESITE=lax
+
+# ===== Session（仅业务手动接入 session 时读取；不进入 app 装配） =====
+SESSION_DRIVER=database
+SESSION_LIFETIME=2h
+SESSION_COOKIE=session
+SESSION_DB_CONNECTION=
+SESSION_DB_TABLE=sessions
+SESSION_REDIS_CONNECTION=
 
 # ===== 文件系统 =====
 FILESYSTEM_DRIVER=local
@@ -344,7 +352,22 @@ FILESYSTEM_PATH_STYLE=false
 
 > `cookie.New` 校验密钥长度、SameSite 合法性及 `SameSite=None` 必须 `Secure=true`；错误信息不包含密钥值。
 
-### 3.12 文件系统 `FILESYSTEM_*`
+### 3.12 Session `SESSION_*`（可选）
+
+权威细节见 [session.md](session.md)。仅在业务代码手动调用 `session.ConfigFromEnv` 并 `session.Open` 时读取；`session` 不进入 `app` 装配。Session Cookie 的属性继承传入的 `cookie.Jar`（`COOKIE_PATH`/`COOKIE_DOMAIN`/`COOKIE_SECURE`/`COOKIE_SAMESITE`），`HttpOnly` 始终强制为 `true`。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `SESSION_DRIVER` | string | `database` | `database` / `memory` / `redis`（大小写不敏感，归一为小写）；非法值记入 `env.Err()` 并回退 `database` |
+| `SESSION_LIFETIME` | duration | `2h` | 会话空闲有效期，必须 >0；同时用作 Store TTL 与 Session Cookie 的 `MaxAge`/`Expires`；非法或非正值记入 `env.Err()` 并回退 `2h` |
+| `SESSION_COOKIE` | string | `session` | Session ID Cookie 名；只允许 `[A-Za-z0-9_-]+`；非法值记入 `env.Err()` 并回退 `session` |
+| `SESSION_DB_CONNECTION` | string | 空（取 `database.Manager` 默认连接） | 仅 `driver=database`：使用的数据库命名连接 |
+| `SESSION_DB_TABLE` | string | `sessions` | 仅 `driver=database`：会话表名；只允许字母/数字/下划线且以字母或下划线开头；非法值记入 `env.Err()` 并回退 `sessions` |
+| `SESSION_REDIS_CONNECTION` | string | 空（取 `redis.Manager` 默认连接） | 仅 `driver=redis`：使用的 Redis 命名连接 |
+
+> `database` 驱动需先调用 `session.CreateTable`（挂到迁移）；Redis 键为 `<Redis 连接前缀>session:<id>`，TTL 由 Redis 自动过期；手动构造 `Config` 时 `Lifetime <= 0`、非法 Cookie/表名或未知驱动由 `session.New`/`Open` 返回错误。
+
+### 3.13 文件系统 `FILESYSTEM_*`
 
 权威细节见 [filesystem.md](filesystem.md)。
 
@@ -364,11 +387,11 @@ FILESYSTEM_PATH_STYLE=false
 
 > 多磁盘：`FILESYSTEM_DISKS=public,s3` 后使用 `FILESYSTEM_<NAME>_<KEY>` 覆盖（如 `FILESYSTEM_S3_BUCKET`），其余继承公共 `FILESYSTEM_*`。
 
-### 3.13 命令行与脚手架
+### 3.14 命令行与脚手架
 
 `console` 与 `cmd/gsf` 没有独立的 `CONSOLE_*` 环境变量：控制台名称来自 `APP_NAME` 或代码传入的 `console.New` 参数；内置命令复用对应模块配置（`serve` 用 `HTTP_*`，`db:*` 用 `DB_*`，`queue:work` 用 `QUEUE_*`，`schedule:*` 用 `SCHEDULE_*`）。`gsf new` 的 `--module`/`--no-tidy` 是命令行参数，不是环境变量。
 
-### 3.14 测试专用环境变量
+### 3.15 测试专用环境变量
 
 以下变量只被测试读取，应用运行时不读取：`TEST_MYSQL_DSN`、`TEST_POSTGRES_DSN`、`TEST_REDIS_SENTINEL_ADDRS`、`TEST_REDIS_SENTINEL_MASTER`、`TEST_REDIS_CLUSTER_ADDRS`、`TEST_S3_ENDPOINT`、`TEST_S3_REGION`、`TEST_S3_BUCKET`、`TEST_S3_ACCESS_KEY_ID`、`TEST_S3_SECRET_ACCESS_KEY`、`TEST_S3_PATH_STYLE`。未设置时对应集成测试 `Skip`。
 
@@ -387,6 +410,7 @@ FILESYSTEM_PATH_STYLE=false
 | 定时任务 | [schedule.md](schedule.md) |
 | 认证 | [auth.md](auth.md) |
 | Cookie | [cookie.md](cookie.md) |
+| Session | [session.md](session.md) |
 | 文件系统 | [filesystem.md](filesystem.md) |
 | 命令行 | [console.md](console.md) |
 | 应用装配 | [app.md](app.md) |

@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T105）
+# 已完成任务归档（T01–T111）
 
 > 状态：已废弃｜日期：2026-12-23
-> 说明：阶段 0–20 全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–21 全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–20，T01–T105）
+（原 `docs/tasks.md` §3；阶段 0–21，T01–T111）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -32,9 +32,11 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 审查整改：T87 app server logger → T88 cache 多连接默认 → T89 queue 多连接默认 → T90 redis 前缀语义 → T91 cache Increment 错误重试 → T92 queue DB Reserve 竞态
           → T93 web 负时长校验 → T94 routing nil handler → T95 cache Remember → T96 日志契约文档 → T97 S3 endpoint 路径 → T98 cache ClearPrefix glob → T99 scaffold 本地构建文档
 Cookie：   T103 配置/Jar/普通 Cookie → T104 签名/加密与错误 → T105 示例/文档/CHANGELOG
+Session：  T106 配置/数据/MemoryStore → T107 中间件生命周期 → T108 Flash/ID 轮换
+          → T109 DatabaseStore → T110 RedisStore → T111 示例/文档/CHANGELOG
 ```
 
-## 历史任务清单（阶段 0–20）
+## 历史任务清单（阶段 0–21）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -269,11 +271,25 @@ Cookie：   T103 配置/Jar/普通 Cookie → T104 签名/加密与错误 → T1
 | T104 | 签名与加密 Cookie：密钥派生（SHA-256 域分离）、HMAC-SHA256 签名、AES-256-GCM 随机 nonce + AAD 绑定 Cookie 名、`v1` 版本编解码、服务端过期校验、`COOKIE_PREVIOUS_KEYS` 轮换读取尝试全部密钥；`Signed/Encrypted/GetSigned/GetEncrypted` 与 `ErrInvalid`/`ErrExpired`/`ErrKeyMissing` 错误契约（缺 Cookie 为 `http.ErrNoCookie`；错误文本不含值/密钥/明文；包内可替换时钟，不依赖长等待） | `cookie/codec.go`、`cookie/cookie.go`、`cookie/codec_test.go`、`cookie/cookie_test.go` | T103 | `go test -count=1 -v ./cookie -run '^(TestSigned\|TestEncrypted\|TestErrors)$'` | 已完成 |
 | T105 | 收尾：`examples/cookie` 编译通过；`docs/cookie.md` 状态改 `已实现`（回填实际测试与默认决策保持已确认）；`docs/README.md`、`docs/configuration.md`（新增可选 `COOKIE_*` 汇总）、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/cookie/**`、`docs/cookie.md`、`docs/README.md`、`docs/configuration.md`、`docs/tasks.md`、`CHANGELOG.md` | T104 | `go test -count=1 -v ./cookie -run '^(TestConfig\|TestNew\|TestBuilders\|TestPlain\|TestSigned\|TestEncrypted\|TestErrors)$'`；`go build -o /dev/null ./examples/cookie`；`go vet ./cookie ./examples/cookie`；`test -z "$(gofmt -l cookie examples/cookie)"` | 已完成 |
 
+### 阶段 21：session（T106–T111，已完成）
+
+> 设计依据：[`session.md`](../session.md)（`已实现`）。`session` 不进入 `app` 装配；Cookie 只保存不透明 Session ID；内置 Memory/Database/Redis Store；中间件在 handler 前写 Cookie、handler 后保存。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T106 | `session.Config`/`ConfigFromEnv`（`SESSION_DRIVER` 默认 `database`、`SESSION_LIFETIME=2h`、`SESSION_COOKIE=session`、`SESSION_DB_CONNECTION`/`SESSION_DB_TABLE=sessions`、`SESSION_REDIS_CONNECTION`；非法值记 `env.Err()` 与回退/归一）；`Open`/`New` 校验（Lifetime>0、Cookie/表名、非 nil `cookie.Jar`、driver 对应 Manager/连接、未知驱动；显式 Store 注入）；`Store` 接口与 `MemoryStore`（并发安全、惰性过期、Load/Save/Delete）；`Session` 数据 API `Put/Get/Has/Exists/All/Forget/Flush` 与泛型 `Value/ValueOr/Pull`（JSON 往返、不可编码返回错误、All 深拷贝、nil Session 语义） | `session/config.go`、`session/store.go`、`session/session.go`、`session/config_test.go`、`session/store_test.go`、`session/session_test.go` | T103 | `go test -count=1 -v ./session -run '^(TestConfig\|TestNew\|TestData\|TestStoreMemory)$'`；`go test -race -count=1 ./session -run '^TestStoreMemory$'` | 已完成 |
+| T107 | `Manager` 与 `Middleware()` 请求生命周期：读取/校验 ID Cookie、加载 Store、无效或不存在 ID 重新生成、handler 前写 Session Cookie（继承 Jar 属性且 HttpOnly=true）、已有会话每次请求刷新 TTL、未触碰新会话不落库、加载失败 handler 前 `c.Fail` 中止、保存失败记录 `component=session` 日志、`session.From(c)` 与中间件未挂载返回 nil | `session/session.go`、`session/middleware.go`（或 `session/session.go` 内实现）、`session/middleware_test.go` | T106 | `go test -count=1 -v ./session -run '^TestMiddleware$'` | 已完成 |
+| T108 | Flash 生命周期（`Flash` 当前+下一次、`Now` 仅当前、`Reflash`/`Keep`/`Forget`、保存时 aging）与 ID 轮换（`Regenerate` 保留数据换 ID、`Invalidate` 清空换 ID、`Destroy` 清空并立即过期 Cookie；旧 ID 下次 Save 删除；Cookie 头在响应写出前生效） | `session/session.go`、`session/session_test.go`、`session/flash_test.go`、`session/regenerate_test.go` | T107 | `go test -count=1 -v ./session -run '^(TestFlash\|TestRegenerate)$'` | 已完成 |
+| T109 | `DatabaseStore`：`NewDatabaseStore`、`CreateTable`/`DropTable`（`sessions` 表 id/payload/expires_at 与索引、表名校验）、Load 忽略过期行、Save upsert 刷新 expires_at、Delete、`PurgeExpired`、方言 SQL（SQLite/MySQL/PostgreSQL）与非法方言/空 db 错误；SQLite 单元测试 + MySQL/PostgreSQL 集成测试按 `TEST_MYSQL_DSN`/`TEST_POSTGRES_DSN` 跳过 | `session/database.go`、`session/database_test.go` | T106 | `go test -count=1 -v ./session -run '^TestStoreDatabase$'`；`go test -count=1 -v ./session -run '^TestDatabaseIntegration$'`（未设环境变量时 skip 并注明） | 已完成 |
+| T110 | `RedisStore`：`NewRedisStore` 复用 `*redis.Client`，key `<连接前缀>session:<id>`，Load（`redis.ErrNotFound` 返回 found=false）、Save 带 TTL、Delete；miniredis 单元测试（含 TTL 过期与连接前缀叠加）+ 集群集成测试按 `TEST_REDIS_CLUSTER_ADDRS` 跳过 | `session/redis.go`、`session/redis_test.go` | T106 | `go test -count=1 -v ./session -run '^TestStoreRedis$'`；`go test -count=1 -v ./session -run '^TestRedisCluster$'`（未设环境变量时 skip 并注明） | 已完成 |
+| T111 | 收尾：`examples/session` 编译通过；`docs/session.md` 状态改 `已实现`；`docs/README.md`、`docs/configuration.md`（新增可选 `SESSION_*` 汇总）、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/session/**`、`docs/session.md`、`docs/README.md`、`docs/configuration.md`、`docs/tasks.md`、`CHANGELOG.md` | T106–T110 | `go test -count=1 -v ./session -run '^(TestConfig\|TestNew\|TestData\|TestStoreMemory\|TestMiddleware\|TestFlash\|TestRegenerate\|TestStoreDatabase\|TestStoreRedis)$'`；`go test -race -count=1 ./session -run '^TestStoreMemory$'`；`go build -o /dev/null ./examples/session`；`go vet ./session ./examples/session`；`test -z "$(gofmt -l session examples/session)"` | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
 
 - 审查整改计划：阶段 17–18（T87–T99）已追加到 §4；P1 必须修复为 T87–T92（T87–T92 全部已完成），P2 建议修复为 T93–T99（T93–T99 全部已完成）；暂不修改/未来版本项见“审查整改不立项项”表。
 - SQL 方言适配器：`docs/sql-dialect.md` 已实现（Q-01～Q-05 按默认决策确认），阶段 19（T100–T102）已完成；来源为原「第一轮：SQL 方言 helper 分散」不立项项。T100 已完成（`database/dialect.go` 新增 `Dialect`/常量/`ParseDialect`/`DialectorName`/`QuoteIdentifier`/`RebindPlaceholders`/`SupportsDeleteReturning`；`schema.go` 的 `NewSchema`/`validateDialect` 与 `schema_sql.go` 的 `quoteIdentifier` 委托适配器；`TestDialect` 覆盖解析/零值与 nil 安全/引用转义/占位符重写/能力判断）；T101 已完成（cache/queue `resolve` 返回 `database.Dialect` 并删除重复的引用/占位符 helper，auth `Consume` 用 `ParseDialect` + `SupportsDeleteReturning` 分发，`cache/database_test.go` helper 调用改传 `database.Dialect`，SQL 与错误文案不变）；T102 已完成（同步 `docs/database.md`/`schema.md`/`cache.md`/`queue.md`/`auth.md`、`docs/sql-dialect.md` 状态 `已实现`、`docs/README.md`、`AGENTS.md`（20 份模块文档、版本 1.13.0）、`docs/tasks.md` 与 `CHANGELOG.md` 1.13.0）。
+- Session：`docs/session.md` 已实现（阶段 21，T106–T111 已完成）。新增独立 `session` 包（`Config`/`ConfigFromEnv`、`Open`/`New`、`Manager.Middleware`、`Session` 数据/Flash/ID 轮换、`MemoryStore`/`DatabaseStore`/`RedisStore`、`CreateTable`/`DropTable`/`PurgeExpired`）；不进入 `app` 装配；`examples/session` 可编译；`docs/configuration.md` 新增 `SESSION_*` 汇总；`CHANGELOG.md` 1.15.0。
 - 设计文档：20 份模块设计文档与 `utils.md`、`auth.md` 数据库 RefreshStore 均已实现；`make.md` 的 CLI 改版已实现（T65–T67），`scaffold.md` 的默认完整版 + `--mini` 改版已实现（T68–T70；T60–T64 生成器部分与 T53–T55 最小脚手架已实现）；`app.md`、`scaffold.md` 与本文的 T84–T86 框架 `app` 装配改版已全部实现（文档清单：`config.md`、`logging.md`、`i18n.md`、`validation.md`、`web.md`、`routing.md`、`database.md`、`schema.md`、`sql-dialect.md`、`redis.md`、`cache.md`、`queue.md`、`schedule.md`、`auth.md`、`filesystem.md`、`console.md`、`app.md`、`scaffold.md`、`make.md`、`utils.md`）
 - 新需求 `scaffold.md`：按默认决策确认（Q-01～Q-06：命令名 `gsf`、最小可运行模板、`scaffold/_template/app` 内嵌、`--module` 默认目录名、默认 `go mod tidy`、`docs/app.md` 边界已改）；T53–T55 已完成（样板 `examples/scaffold/` 已删除，生成项目 E2E 通过）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](../reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）

@@ -53,8 +53,9 @@ func routesTestEnv(t *testing.T, values map[string]string) *config.Env {
 	t.Helper()
 	clearRoutesEnv(t)
 	base := map[string]string{
-		"LOG_CONSOLE": "false",
-		"LOG_FILE":    filepath.Join(t.TempDir(), "app.log"),
+		"LOG_CONSOLE":     "false",
+		"LOG_FILE":        filepath.Join(t.TempDir(), "app.log"),
+		"FILESYSTEM_ROOT": filepath.Join(t.TempDir(), "fs"),
 	}
 	for key, value := range values {
 		base[key] = value
@@ -65,14 +66,6 @@ func routesTestEnv(t *testing.T, values map[string]string) *config.Env {
 		}
 	}
 	return config.NewEnv(filepath.Join(t.TempDir(), ".env"))
-}
-
-func fullPackages() []application.Package {
-	return []application.Package{
-		application.Database(),
-		application.Cache(),
-		application.Queue(),
-	}
 }
 
 func TestAuthOptional(t *testing.T) {
@@ -99,19 +92,18 @@ func TestAuthOptional(t *testing.T) {
 			Routes: Register,
 		})
 		if err == nil {
-			t.Fatal("expected routes.Register to fail without external packages")
+			t.Fatal("expected routes.Register to fail without DB/Queue config")
 		}
-		if !strings.Contains(err.Error(), "Database/Cache/Queue") {
-			t.Fatalf("error = %v, want Database/Cache/Queue hint", err)
+		if !strings.Contains(err.Error(), "Database") || !strings.Contains(err.Error(), "Queue") {
+			t.Fatalf("error = %v, want Database/Queue hint", err)
 		}
 	})
 
 	t.Run("missing jwt secret fails routes startup", func(t *testing.T) {
 		env := fullEnv(t, nil)
 		_, err := application.New(ctx, application.Options{
-			Env:      env,
-			Packages: fullPackages(),
-			Routes:   Register,
+			Env:    env,
+			Routes: Register,
 		})
 		if err == nil {
 			t.Fatal("expected missing JWT_SECRET error")
@@ -124,9 +116,8 @@ func TestAuthOptional(t *testing.T) {
 	t.Run("short jwt secret fails routes startup", func(t *testing.T) {
 		env := fullEnv(t, map[string]string{"JWT_SECRET": "too-short"})
 		_, err := application.New(ctx, application.Options{
-			Env:      env,
-			Packages: fullPackages(),
-			Routes:   Register,
+			Env:    env,
+			Routes: Register,
 		})
 		if err == nil {
 			t.Fatal("expected short JWT_SECRET error")
@@ -139,10 +130,7 @@ func TestAuthOptional(t *testing.T) {
 
 	t.Run("application does not require jwt without routes", func(t *testing.T) {
 		env := fullEnv(t, nil)
-		app, err := application.New(ctx, application.Options{
-			Env:      env,
-			Packages: fullPackages(),
-		})
+		app, err := application.New(ctx, application.Options{Env: env})
 		if err != nil {
 			t.Fatalf("application.New without routes: %v", err)
 		}
@@ -154,9 +142,8 @@ func TestAuthOptional(t *testing.T) {
 	t.Run("valid secret registers login and protected me routes", func(t *testing.T) {
 		env := fullEnv(t, map[string]string{"JWT_SECRET": testAuthSecret})
 		app, err := application.New(ctx, application.Options{
-			Env:      env,
-			Packages: fullPackages(),
-			Routes:   Register,
+			Env:    env,
+			Routes: Register,
 		})
 		if err != nil {
 			t.Fatalf("application.New: %v", err)

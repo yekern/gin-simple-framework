@@ -73,8 +73,9 @@ func newTestEnv(t *testing.T, values map[string]string) *config.Env {
 	t.Helper()
 	clearAppEnv(t)
 	base := map[string]string{
-		"LOG_CONSOLE": "false",
-		"LOG_FILE":    filepath.Join(t.TempDir(), "app.log"),
+		"LOG_CONSOLE":     "false",
+		"LOG_FILE":        filepath.Join(t.TempDir(), "app.log"),
+		"FILESYSTEM_ROOT": filepath.Join(t.TempDir(), "fs"),
 	}
 	for key, value := range values {
 		base[key] = value
@@ -92,7 +93,6 @@ func fullOptions(env *config.Env, queueEvents func(*queue.Queue) *queue.Queue) a
 		Version:     "1.0.0",
 		Env:         env,
 		Messages:    lang.Messages(),
-		Packages:    []application.Package{application.Database(), application.Cache(), application.Queue(), application.Filesystem()},
 		Routes:      routes.Register,
 		Jobs:        jobs.All(),
 		Seeders:     seeders.All(),
@@ -342,7 +342,6 @@ func newDBOnlyApp(t *testing.T) *application.App {
 		Version:  "1.0.0",
 		Env:      env,
 		Messages: lang.Messages(),
-		Packages: []application.Package{application.Database()},
 		Seeders:  seeders.All(),
 		Commands: func(a *application.App) []console.Command {
 			return appcommands.All(a.DB.Default())
@@ -441,8 +440,11 @@ func TestSimpleAPIHelp(t *testing.T) {
 		Version: "1.0.0",
 		Env:     env,
 		Routes: func(r *routing.Engine, a *application.App) error {
-			if a.DB != nil || a.Redis != nil || a.Cache != nil || a.Queue != nil || a.Filesystem != nil {
-				return errors.New("external modules must stay nil")
+			if a.DB != nil || a.Redis != nil || a.Queue != nil {
+				return errors.New("unconfigured DB/Redis/Queue must stay nil")
+			}
+			if a.Cache == nil || a.Filesystem == nil {
+				return errors.New("Cache and Filesystem must always be initialized")
 			}
 			r.GET("/ping", func(*web.Context) (any, error) {
 				return map[string]string{"message": "pong"}, nil
@@ -459,8 +461,11 @@ func TestSimpleAPIHelp(t *testing.T) {
 		}
 	}()
 
-	if app.DB != nil || app.Redis != nil || app.Cache != nil || app.Queue != nil || app.Filesystem != nil {
-		t.Fatal("simple API must not initialize external modules")
+	if app.DB != nil || app.Redis != nil || app.Queue != nil {
+		t.Fatal("simple API must not initialize unconfigured DB/Redis/Queue")
+	}
+	if app.Cache == nil || app.Filesystem == nil {
+		t.Fatal("simple API must initialize default Cache and Filesystem")
 	}
 	if app.Config.Name != "simple-api" {
 		t.Fatalf("App.Config.Name = %q", app.Config.Name)

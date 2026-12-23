@@ -38,16 +38,11 @@ func main() {
 	os.Exit(application.Run(ctx, os.Args[1:], application.Options{
 		Version:  version,
 		Messages: lang.Messages(),
-		// 完整应用按顺序列出要启用的模块；简单 API 不填 Packages 即可只启动 web。
+		// 内置模块按配置自动装配：DB_* 键存在时装配 Database，QUEUE_* 键存在时装配 Queue，
+		// Cache（默认 memory）与 Filesystem（默认 local）始终装配；简单 API 不配置这些键即可。
 		// 默认使用 SQLite + memory cache + database queue，不需要 Redis；
-		// 需要 Redis 缓存/队列/调度锁时再把 application.Redis() 加入列表并切换对应驱动。
+		// 需要 Redis 缓存/队列/调度锁时配置 REDIS_* 或把 CACHE_DRIVER/QUEUE_DRIVER 切到 redis。
 		// 认证（JWT）不在框架装配里：需要时由业务在 routes.Register 中手动构造并注入。
-		Packages: []application.Package{
-			application.Database(),
-			application.Cache(),
-			application.Queue(),
-			application.Filesystem(),
-		},
 		Routes:      routes.Register,
 		Jobs:        jobs.All(),
 		Seeders:     seeders.All(),
@@ -55,7 +50,7 @@ func main() {
 		Schedule:    registerSchedule,
 		Commands: func(a *application.App) []console.Command {
 			if a.DB == nil {
-				return nil // 未启用 Database() 时没有依赖 DB 的业务命令
+				return nil // 未配置 DB_* 时没有依赖 DB 的业务命令
 			}
 			return commands.All(a.DB.Default())
 		},

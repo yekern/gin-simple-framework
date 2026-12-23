@@ -1,7 +1,8 @@
 # app 设计（应用骨架与装配）
 
 > 状态：已实现｜日期：2026-12-23
-> 默认栈：SQLite + memory cache + database queue + local filesystem + 数据库 `refresh_tokens`（无 Redis 默认依赖）；默认迁移同时包含 `cache_entries`（切换 `CACHE_DRIVER=database` 即可用，无需另写迁移）；需要 Redis 时显式把 `application.Redis()` 加入 `Packages` 并切换对应驱动
+> 评审中：内置模块改为「配置即启用」，去掉 `Database()/Redis()/Cache()/Queue()/Filesystem()` 开关；`Packages` 仅保留给开发者自定义扩展（见「配置即启用（评审中）」及相关验收/默认值说明，确认后再实现并回填）
+> 默认栈：SQLite + memory cache + database queue + local filesystem + 数据库 `refresh_tokens`（无 Redis 默认依赖）；默认迁移同时包含 `cache_entries`（切换 `CACHE_DRIVER=database` 即可用，无需另写迁移）
 > 用法示例：`examples/app/`
 > 关联文档：[config.md](config.md)、[logging.md](logging.md)、[web.md](web.md)、[routing.md](routing.md)、[database.md](database.md)、[redis.md](redis.md)、[cache.md](cache.md)、[queue.md](queue.md)、[schedule.md](schedule.md)、[auth.md](auth.md)、[filesystem.md](filesystem.md)、[console.md](console.md)、[validation.md](validation.md)、[i18n.md](i18n.md)
 
@@ -269,6 +270,45 @@ func Run(ctx context.Context, args []string, opts Options) int {
 - 返回值是 console 的退出码（0 成功 / 1 普通错误 / 2 用法错误 / 130 context 取消 / `ExitError` 自定义）；启动装配失败返回 1；
 - `App.Close()` 逆序调用通过 `a.OnClose` 登记的清理函数与 logger 的关闭函数，用 `errors.Join` 汇总；`New` 失败路径同样按已登记关闭栈逆序关闭；未启用外部模块时 `Close` 只关闭 logger。
 
+### 配置即启用（评审中）
+
+> 本节替代上方涉及内置 `Packages` 开关的示例与说明；确认并实现后清理旧文字。
+
+目标：内置模块不再由 `Options.Packages` 开关启用，改为按配置自动装配；`Packages` 只保留给开发者自定义扩展。
+
+**启用判定与未配置语义**
+
+| 模块 | 何时装配 | 未配置时 | 配置了但依赖缺失 |
+|---|---|---|---|
+| `database` | 出现任意 `DB_*` 环境变量键 | `App.DB == nil`；不注册 `db:*`；`database.ConfigFromEnv` 返回无连接且不产生 `env.Err()` | 配置了但非法/缺必填项（如 mysql/postgres 缺 `DB_DATABASE`）启动报错；`Seeders` 非空但 DB 未配置启动报错 |
+| `redis` | 出现任意 `REDIS_*` 键，或 cache 驱动为 `redis`，或已启用 queue 的驱动为 `redis` | `App.Redis == nil` | `CACHE_DRIVER=redis` 或 `QUEUE_DRIVER=redis` 会自动启用 Redis（未设 `REDIS_*` 时用默认配置）；配置非法启动报错 |
+| `cache` | 始终装配（默认 `CACHE_DRIVER=memory`） | 使用 memory，无需外部依赖 | `CACHE_DRIVER=database` 需要 database 已配置；`redis` 需要 Redis（会自动启用）；否则启动报错 |
+| `queue` | 出现任意 `QUEUE_*` 键 | `App.Queue == nil`；不注册 `queue:work` | `QUEUE_DRIVER=database` 需要 database 已配置；`redis` 自动启用 Redis；`Jobs`/`QueueEvents` 非空但 queue 未配置启动报错；`QUEUE_*` 未设 `QUEUE_DRIVER` 时沿用默认 `redis` |
+| `filesystem` | 始终装配（默认 local 磁盘 `storage/app`） | 使用本地默认磁盘，无需外部依赖 | `FILESYSTEM_*` 配置非法或 driver 依赖缺失时启动报错 |
+
+- 未配置的 `DB`/`Redis`/`Queue` 为 `nil`；`Cache`/`Filesystem` 始终非 nil，`Schedule` 始终可用，调度锁/队列派发仅在对应模块非 nil 时启用。
+- 配置读取随判定走：未配置的 DB/Queue 不校验、不打开、不产生 `env.Err()`；已配置模块的非法键仍在启动时一次报错。mysql/postgres 与 Redis 连接仍为惰性（首次使用报错）；SQLite 仍由驱动在 `Open` 初始化。
+- 命令注册随配置走：`db:*` 仅在 database 已配置时注册，`queue:work` 仅在 queue 已启用时注册；`serve`/`route:list`/`schedule:run`/`schedule:work` 始终注册。
+- 简单 API（没有 `DB_*`/`REDIS_*`/`QUEUE_*` 配置）只使用 memory cache 与 local filesystem；`App.DB`/`Redis`/`Queue` 为 nil，`--help` 只列核心命令。
+
+**装配顺序**
+
+1. 读取核心配置与内置模块配置；校验自定义 `Options.Packages` 列表（nil/无名/重名返回错误），调用每个自定义包的 `m.Configure(env)`；统一检查一次 `env.Err()`；
+2. 初始化 logger、i18n、validation；
+3. 校验注册项依赖：`Seeders` 需要 database 已配置，`Jobs`/`QueueEvents` 需要 queue 已启用；
+4. 按固定顺序装配内置模块：Database（已配置时）→ Redis（需要时）→ Cache（始终）→ Queue（已配置时）→ Filesystem（始终）；失败按已打开资源逆序关闭；
+5. 按 `Options.Packages` 列表顺序执行自定义包 `m.Init(ctx, app)`（此时内置模块已装配，可访问 `a.DB`/`a.Cache` 等）；失败按关闭栈逆序清理；
+6. 装配 schedule、routing、console（核心命令 + 条件内置命令 + 自定义 `CommandPackage` 命令 + `Options.Commands`）；
+7. 执行 `Options.Configure(a)`。
+
+**自定义扩展入口（保留 `Packages`）**
+
+- 删除内置模块构造函数 `application.Database()`、`Redis()`、`Cache()`、`Queue()`、`Filesystem()`；
+- `Options.Packages []Package` 保留给第三方/业务扩展：实现 `Name()`、`Configure(env)`、`Init(ctx, a)`，可选实现 `CommandPackage`；
+- 自定义包 `Configure` 在统一 `env.Err()` 前执行；`Init` 在内置模块之后按列表顺序执行，可用 `a.OnClose` 登记清理；自定义包之间的初始化顺序仍按列表顺序；
+- 为内置 cache/queue/filesystem 注册自定义驱动时，必须在**内置模块装配前**完成注册：在扩展包的 `init()` 或 `Package.Configure(env)` 中调用对应 `RegisterDriver`；`Package.Init` 执行时内置模块已装配，不能再影响驱动选择；
+- 不提供 DI 容器、反射自动发现或内置模块开关。
+
 ### 不需要外部服务的简单 API
 
 - `Packages` 留空（不写这个字段）即可，只读 `APP_*`/`LOG_*`/`HTTP_*`/`CORS_*` 配置（CORS 默认关闭），不连接 MySQL/Redis，也不要求配置 `DB_*`/`REDIS_*`/`JWT_*`：
@@ -463,7 +503,20 @@ examples/app/
 | 资源关闭 | 命令返回/停机后 DB、Redis、文件系统、日志文件均关闭；`New` 失败路径无泄漏；`os.Exit` 不跳过 `Run` 内的关闭 | `go test ./examples/app/internal/application -run TestClose` |
 | 最小化配置 | `examples/app/.env.example` 只包含 `APP_NAME`/`APP_ENV`/`APP_DEBUG`/`DB_DRIVER`/`QUEUE_DRIVER`/`CACHE_DRIVER`/`JWT_SECRET` 等最小项，其余配置默认值生效；文档索引可查全部可选键；示例在最小 `.env`（SQLite，无 Redis）下可启动 | `go test ./examples/app -run TestMinimalConfig` |
 
+### 验收（评审中：配置即启用）
+
+> 实现后替换上方涉及 `Packages` 内置开关、`App.Cache/Filesystem` 为 nil 的断言。
+
+| 场景 | 预期 | 验证 |
+|---|---|---|
+| 配置驱动装配 | 无 `DB_*`/`REDIS_*`/`QUEUE_*` 配置时，`application.New` 成功；`App.DB`/`Redis`/`Queue` 为 nil，`App.Cache`（memory）与 `App.Filesystem`（local）非 nil；`--help`/`list` 不含 `db:*`/`queue:work` | `go test -count=1 -v ./examples/app/internal/application -run '^TestConfigDrivenAssembly$'`；`go test -count=1 -v ./examples/app -run '^TestSimpleAPIHelp$'` |
+| 依赖自动解析 | 配 `DB_*` 后 `App.DB` 非 nil 且注册 `db:*`；`CACHE_DRIVER=database` 缺 DB 配置启动失败；`CACHE_DRIVER=redis` 自动启用 Redis；`QUEUE_DRIVER=database` 缺 DB 启动失败；`QUEUE_*` 配置后 `App.Queue` 非 nil 且注册 `queue:work`；配置了非法 DB 字段启动失败；缺 `QUEUE_*` 但传 `Jobs`/`QueueEvents` 或 `Seeders` 缺 DB 时启动失败 | `go test -count=1 -v ./examples/app/internal/application -run '^TestConfigDrivenAssembly$'` |
+| 自定义扩展入口 | `Options.Packages` 中的自定义包 `Configure` 先于 `env.Err()`、`Init` 在内置模块之后按顺序执行且可读取 `a.DB`/`a.Cache`；`Configure` 中 `RegisterDriver` 注册的自定义 cache/queue/filesystem 驱动可被环境驱动名选中（`Init` 注册过晚不生效）；`CommandPackage` 命令注册；nil/无名/重名包报错；`Packages` 不再接受内置构造器（旧 `application.Database()` 等已删除） | `go test -count=1 -v ./examples/app/internal/application -run '^(TestCustomPackages|TestPackages)$'` |
+| 惰性连接保持 | mysql/postgres/Redis 指向关闭端口时启动与 `--help`/`list` 成功，首次查询/命令失败；SQLite 仍由驱动在 `Open` 初始化；配置错误早失败且错误不含密码/DSN/token | `go test -count=1 -v ./examples/app/internal/application -run '^(TestLazyConnections|TestConfigErrors)$'` |
+
 ## 默认值（已确认）
+
+> 评审中：本表「装配模式」「外部依赖」「模块顺序」「配置读取」「启动依赖」「扩展模块」「不做」中关于 `Packages` 内置开关的说明将由「配置即启用（评审中）」取代：内置模块按配置自动装配，`Packages` 仅用于自定义扩展；确认后回填。
 
 | 项 | 默认 |
 |---|---|

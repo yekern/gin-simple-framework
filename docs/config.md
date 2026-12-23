@@ -1,6 +1,7 @@
 # config 设计（环境变量 / .env）
 
-> 状态：已实现｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-23
+> 评审中：应用内置模块改为「配置即启用」（DB 任意 `DB_*`、Redis 任意 `REDIS_*` 或被 cache/queue 选择、Queue 任意 `QUEUE_*` 即装配；Cache/Filesystem 始终默认可用），不再用 `application.Packages` 开关；判定详见 [app.md](app.md)「配置即启用（评审中）」
 > 用法示例：`examples/config/main.go`、`examples/config/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/config`
 
@@ -79,6 +80,8 @@ func (e *Env) Float64(key string, fallback float64) float64
 func (e *Env) Duration(key string, fallback time.Duration) time.Duration
 func (e *Env) List(key string) []string // 逗号分隔，去空白、丢空项
 func (e *Env) Require(key string) string // 缺失或为空：记入 Err()，返回 ""
+func (e *Env) Has(key string) bool // 评审中：key 是否存在（真实环境或 .env；显式空串也算存在）
+func (e *Env) HasPrefix(prefix string) bool // 评审中：是否存在任意以 prefix 开头的 key
 func (e *Env) AddError(key, reason string) // 组件补充校验失败时记入 Err()，错误只含键名与原因
 func (e *Env) Group(prefix string) *Env // 返回带前缀的分组视图，错误仍汇总到根 Env
 func (e *Env) Err() error // nil 表示无错误；否则汇总全部问题
@@ -159,7 +162,8 @@ func ConfigFromEnv(env *config.Env) Config {
 - **默认值由各组件的 `ConfigFromEnv` 负责**：缺失的键回退到默认值；不要为了“写全”把整张配置表复制进 `.env`；
 - **完整配置表只维护在模块文档里**（单一事实源），`.env.example` 保持最小并用注释指向对应文档；改默认值/新增 key 只改模块文档和 `ConfigFromEnv` 两处，不在示例中重复维护；
 - **模块文档索引**：全局 `APP_*` 见本文件；`LOG_*` 见 [logging.md](logging.md)；`HTTP_*`/`CORS_*` 见 [web.md](web.md)；`DB_*` 见 [database.md](database.md)；`REDIS_*` 见 [redis.md](redis.md)；`CACHE_*` 见 [cache.md](cache.md)；`QUEUE_*` 见 [queue.md](queue.md)；`FILESYSTEM_*` 见 [filesystem.md](filesystem.md)；`JWT_*` 见 [auth.md](auth.md)；`SCHEDULE_*` 见 [schedule.md](schedule.md)；路由本身没有 env 配置；
-- **只读已启用模块的键**：未启用的模块（如没配 `DB_*` 也不用数据库）不读取也不报错；`.env` 里残留的旧键不会影响启动；
+- **配置即启用（评审中）**：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块“出现配置”（包括显式空串）；未出现这些前缀时不读取也不校验，Cache/Filesystem 始终装配默认 memory/local。**遗留旧键不再被忽略**：残留的旧 `DB_*`/`REDIS_*`/`QUEUE_*` 键会启用对应模块并可能触发校验失败，升级时需清理不再使用的键；详见 [app.md](app.md)「配置即启用（评审中）」；
+- **`Has` / `HasPrefix`（评审中）**：只检查已合并环境（真实环境 + `.env`）中的 key 是否存在，不解析值、不记录 `env.Err()`；`Group(prefix)` 视图上调用时实际检查完整前缀（分组前缀 + 参数）；应用层用 `HasPrefix("DB_")` / `HasPrefix("REDIS_")` / `HasPrefix("QUEUE_")` 判定模块是否已配置，显式空串算存在；
 - **空串与缺失不同**：缺失用默认值；显式空串按“已设置”处理（见上节行为规则），不要把可选覆盖写成空值；
 - `.env` 不提交 git；`.env.example` 提交且保持最小；真实密码/密钥由部署环境（K8s Secret、systemd EnvironmentFile、平台变量）注入；
 - 对本地零外部依赖的 API：`.env` 可以只有 `APP_NAME`/`APP_DEBUG`，甚至完全不写（全部走默认值：`:8080`、console+daily 日志、memory 等）。
@@ -212,7 +216,15 @@ config/
 | 最小化配置 | 各示例的 `.env.example` 只包含启动必需/本部署差异项，其余键注释或省略并指向模块文档；模块文档的配置表列出完整键与默认值；未启用模块的 env key 被忽略；空环境变量下各 `ConfigFromEnv` 仅对真正的 `Require` 项报错 | 审查示例 `.env.example` + 各组件配置默认值测试（`logging`/`cache`/`queue`/`schedule`/`filesystem`/`auth` 的 `TestConfig`，`web` 的 `TestServer`/`TestCORS`，`database`/`redis` 的 `TestConfigSingle`，`config` 的 `TestApp`） |
 | 组件配置 | 组件 `ConfigFromEnv(env)` 读取默认值与非法值；非法值在 `env.Err()` 中体现 | 各组件测试 |
 
+### 验收（评审中：配置即启用）
+
+| 场景 | 预期 | 测试 |
+|---|---|---|
+| Has / HasPrefix | `Has` 判断精确 key 存在（真实环境或 `.env`，显式空串为 true）；`HasPrefix` 判断任意前缀 key 存在；`Group` 视图叠加前缀；只检查存在性，不解析值、不产生 `env.Err()` | `go test ./config -run '^TestEnvHas$'` |
+
 ## 默认值（已确认）
+
+> 评审中：本表「最小化配置」验收行中“未启用模块的 env key 被忽略”将由配置即启用规则取代：任意 `DB_*/REDIS_*/QUEUE_*` 键都算配置存在，残留旧键需清理；确认后回填。
 
 | 项 | 默认 |
 |---|---|

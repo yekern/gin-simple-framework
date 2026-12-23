@@ -1,6 +1,7 @@
 # queue 设计（驱动接口 + 注册表 + Worker）
 
-> 状态：已实现｜日期：2026-12-22
+> 状态：已实现｜日期：2026-12-23
+> 评审中：queue 由配置启用——出现任意 `QUEUE_*` 键才装配（未设 `QUEUE_DRIVER` 时沿用默认 `redis`）；未配置时 `App.Queue` 为 nil、不注册 `queue:work`；`Jobs`/`QueueEvents` 非空但未配置 QUEUE_* 启动报错；`database` 驱动需要 DB 已配置，`redis` 自动启用 Redis。详见 [app.md](app.md)「配置即启用（评审中）」
 > 用法示例：`examples/queue/main.go`、`examples/queue/jobs/`、`examples/queue/.env.example`
 > 关联文档：[redis.md](redis.md)、[database.md](database.md)、[schema.md](schema.md)、[logging.md](logging.md)、[cache.md](cache.md)（同样的驱动注册表风格）
 > 包路径：`github.com/yekern/gin-simple-framework/queue`
@@ -142,6 +143,8 @@ QUEUE_POLL_INTERVAL=1s
 - 停止：worker 收到取消信号后不再 `Reserve` 新任务，当前任务 settle 完后退出；settle 使用 `context.WithoutCancel(worker ctx)` + 30s 超时，不会因 worker ctx 被取消而丢弃 Delete/Release/Push；被强杀的任务靠租约过期回到队列重试（至少一次，作业需幂等）。
 
 ## 配置
+
+> 评审中：应用层按“出现任意 `QUEUE_*` 键（包括 `QUEUE_DRIVER`）”判断是否装配队列；没有 `QUEUE_*` 时队列未启用且不注册 `queue:work`，不会回退到 redis/database 默认连接。出现 `QUEUE_*` 后，`QUEUE_DRIVER` 选择驱动，未设置时沿用默认 `redis`。
 
 ```go
 type Config struct {

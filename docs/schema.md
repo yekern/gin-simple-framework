@@ -195,7 +195,7 @@ func (c *Column) Change() *Column // 改已有列定义；仅 MySQL / PostgreSQL
 
 ## 校验与执行规则
 
-- `Schema` 方言由 `db.Dialector.Name()` 决定：只接受 `mysql` / `postgres` / `sqlite`，其他返回 `ErrUnsupported`。
+- `Schema` 方言由 `database.DialectorName(db)` 取得并经 `database.ParseDialect` 校验：只接受 `mysql` / `postgres` / `sqlite`，其他返回 `ErrUnsupported`。
 - 闭包只收集操作；`Create` / `Table` 在执行前先校验全部操作：
   - 表名、列名、索引名非空；`Create` 中不能有重复列名、重复索引名；不能没有任何列；
   - 索引至少一列且列名非空；`Create` 中索引/唯一索引的每个列名必须存在于本次定义的列；`DropColumn` / `DropIndex` / `RenameColumn` 名称非空且改名前后不同；
@@ -205,7 +205,7 @@ func (c *Column) Change() *Column // 改已有列定义；仅 MySQL / PostgreSQL
   - `Table` 的索引列无法在不读表结构的前提下静态校验，按 DB 执行错误返回（`Create` 的索引列已静态校验）。
   - 校验失败时**不执行任何 SQL**。
 - 校验通过后按收集顺序执行：`Create` 先 `CREATE TABLE`，再建索引，再在 PostgreSQL 补 `COMMENT ON`；`Table` 严格按调用顺序（例如 `DropIndex` 要写在 `DropColumn` 前面）。
-- 标识符按方言引用并转义（MySQL 反引号，PostgreSQL/SQLite 双引号）；表名支持 `schema.table` 形式（按 `.` 分段引用）；默认值、注释字符串同样转义。
+- 标识符按方言引用并转义（统一委托 `database.Dialect.QuoteIdentifier`：MySQL 反引号，PostgreSQL/SQLite 双引号）；表名支持 `schema.table` 形式（按 `.` 分段引用）；默认值、注释字符串同样转义。
 - 一次 `Create`/`Table` 的多条语句不包事务（MySQL DDL 隐式提交）；中途失败时前面已执行的语句保留；需要原子性的单条/数据操作自己使用 `Exec` 或 `s.DB().Transaction(...)`。
 - 不做 schema 反射/模型解析/自动 diff；不读现有表结构；迁移由 `database.Migrate` 的 `schema_migrations` 保证只跑一次。
 
@@ -213,6 +213,7 @@ func (c *Column) Change() *Column // 改已有列定义；仅 MySQL / PostgreSQL
 
 ```text
 database/
+├── dialect.go      // Dialect 适配器（方言解析、标识符引用；Schema 复用）
 ├── schema.go       // Schema、Table、Column、操作收集、校验、ErrUnsupported
 └── schema_sql.go   // 方言 SQL 生成（mysql / postgres / sqlite）
 ```
@@ -238,7 +239,8 @@ database/
 |---|---|---|
 | SQL 生成（三方言） | 对 mysql/postgres/sqlite 断言生成的 SQL：Create 建表、类型映射、主键、Nullable/Default/DefaultRaw、Unsigned、索引/唯一索引、表/列注释；Table 的加列/删列/改列名/Change、建删索引、表注释；Drop/Rename/Truncate table | `go test ./database -run TestSchemaSQL` |
 | 类型与修饰校验 | 空表名/列名/索引名、重复列/重复索引、Create 索引引用不存在列、空 Create、空 Table 闭包、AutoIncrement 非整数、非法 Default 类型、DefaultRaw 为空、SQLite Change()/加列限制（Primary/Unique/NotNull 无默认/AutoIncrement）返回 `ErrUnsupported`，且都不执行任何 SQL | `go test ./database -run TestSchemaValidation` |
-| 标识符与字面量转义 | 含引号/反引号的表名/列名/注释/默认值被按方言正确引用与转义；`schema.table` 分段引用 | `go test ./database -run TestSchemaEscaping` |
+| 标识符与字面量转义 | 含引号/反引号的表名/列名/注释/默认值被按方言正确引用与转义；`schema.table` 分段引用；引用委托 `database.Dialect.QuoteIdentifier` | `go test ./database -run TestSchemaEscaping` |
+| 方言适配器复用 | `ParseDialect`/`DialectorName` 校验方言，`QuoteIdentifier` 生成引用；Schema DDL 与 `ErrUnsupported` 行为不变 | `go test ./database -run '^(TestDialect|TestSchemaValidation)$'` |
 | Comment 兼容 | MySQL 列注释内联、表注释在 CREATE TABLE/ALTER TABLE；PostgreSQL 生成 `COMMENT ON TABLE/COLUMN`；SQLite 接受 Comment 但不生成注释 SQL | `go test ./database -run TestSchemaComments` |
 | SQLite 集成 | 临时 sqlite 库：Create（含索引/唯一、INTEGER PRIMARY KEY AUTOINCREMENT）、加列/删列/改列名、建/删索引、改表名、清空表、DropTableIfExists；数据保留正确；SQLite Change() 与非法加列返回 ErrUnsupported；SQLite AutoIncrement 非主键/非整数校验报错 | `go test ./database -run TestSchemaSQLite` |
 | MySQL / PostgreSQL 集成 | 环境变量开启时对真实库执行 Create/Alter/Comment，校验表结构与注释；默认跳过 | `go test ./database -run TestSchemaIntegration`（需 `TEST_MYSQL_DSN` / `TEST_POSTGRES_DSN`） |
@@ -249,7 +251,7 @@ database/
 | 项 | 默认 |
 |---|---|
 | 包位置 | Schema API 放在 `database` 包（`database.Schema`/`Table`/`Column`），不单独建包 |
-| 方言 | mysql / postgres / sqlite；由 `db.Dialector.Name()` 识别 |
+| 方言 | mysql / postgres / sqlite；由 `database.DialectorName` 取得并经 `database.ParseDialect` 识别 |
 | 列类型集合 | ID、String、Char、Text、Tiny/Small/Integer、BigInteger、Float、Double、Decimal、Boolean、Date、Time、DateTime、Timestamp、JSON、Binary、UUID、Timestamps |
 | 列修饰 | Nullable、NotNull、Default、DefaultRaw、Primary、AutoIncrement、Unsigned、Unique、Index、Comment、Change |
 | 表操作 | Create、Table(alter)、DropTable、DropTableIfExists、RenameTable、TruncateTable、Exec、DB；表注释 `t.Comment` |

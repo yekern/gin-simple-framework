@@ -186,7 +186,7 @@ APP_TIMEZONE=Asia/Shanghai
 - **SQLite 纯 Go 驱动**：
   - 使用 `github.com/glebarez/sqlite`（gorm Dialector）+ `modernc.org/sqlite`（纯 Go SQLite 实现）；不引入 `gorm.io/driver/sqlite`（依赖 `mattn/go-sqlite3`，需要 CGO 和 C 编译器）；
   - `CGO_ENABLED=0` 可正常构建、测试和交叉编译（Linux/Windows/macOS、精简容器、静态二进制都不需要 gcc）；
-  - `db.Dialector.Name()` 仍返回 `"sqlite"`，Schema 方言识别和 SQL 生成不变；
+  - `db.Dialector.Name()` 仍返回 `"sqlite"`，Schema 方言识别（`database.DialectorName` + `ParseDialect`）和 SQL 生成不变；
   - 代价：二进制体积更大、SQLite 性能低于 CGO 版本（开发和中小流量足够）；生产若有极端 SQLite 性能需求可自行替换 Dialector，`database` 包不内置双驱动；
   - `database` 及 `schema`/`queue`/`auth`/示例的 SQLite 测试统一走纯 Go 驱动，不需要本机安装 C 编译器。
 - **`Open` 只校验配置并构造全部连接句柄**（按连接名升序依次处理）：mysql/postgres 不建立网络连接、不调用 `PingContext`；SQLite 例外——`glebarez/sqlite` 的 `Dialector.Initialize` 在 `gorm.Open` 时执行 `select sqlite_version()`，因此 `Open` 仍会打开/创建库文件并可能暴露文件/连接错误；配置/驱动构造失败时关闭已创建的句柄并返回错误（错误带连接名与原因，**不含密码/DSN**），成功返回 `*Manager`。
@@ -283,6 +283,8 @@ func init() { database.Register("20261223_add_phone_to_users", AddPhoneToUsers{}
 ```
 
 Schema 构建器的类型、列修饰、Comment、方言映射、表操作与支持矩阵见 **[schema.md](schema.md)**。迁移里需要数据回填或原生 SQL 时用 `s.Exec(...)` / `s.DB()`。
+
+SQL 方言原语（方言解析、标识符引用、PostgreSQL 占位符重写、`DELETE ... RETURNING` 能力判断）统一由 `database.Dialect` 提供，详见 **[sql-dialect.md](sql-dialect.md)**；Schema 与 cache/queue/auth 的数据库实现复用该适配器。
 
 迁移执行规则：
 
@@ -451,6 +453,7 @@ database/
 ├── config.go      // Config、ConfigFromEnv
 ├── open.go        // Open、Manager、驱动、连接池、时区
 ├── logger.go      // gorm logger 适配到 slog
+├── dialect.go     // Dialect 方言适配器：解析、标识符引用、占位符重写、能力判断
 ├── schema.go      // Schema、Table、Column、操作收集与校验
 ├── schema_sql.go  // mysql / postgres / sqlite 方言 SQL 生成
 ├── migrate.go     // Migration（Up/Down）、Register、Migrate、Rollback、MigrateStatus
@@ -483,6 +486,7 @@ database/
 | 多连接失败处理 | 任一连接配置/句柄构造失败时返回错误（含连接名、不含密码），并关闭已打开的其他连接；SQLite 驱动初始化失败返回错误；非法默认连接名、空连接表、非法连接名校验报错 | `go test ./database -run TestManagerFailures` |
 | Open 校验 | 非法驱动、端口越界、mysql/postgres 空 Host/User/Database、SQLite 空 Database、负数池大小、非法时区返回错误，错误不含密码/DSN | `go test ./database -run TestOpenValidation` |
 | Open（sqlite 临时库） | 自动创建父目录与库文件；SQLite 驱动初始化成功（仍执行 `select sqlite_version()`）、连接池参数生效、`Close` 后可用；`:memory:` 强制 MaxOpenConns=1/MaxIdleConns=1，并发查询能看到已建表；多连接 sqlite 可用；使用 `github.com/glebarez/sqlite` / `modernc.org/sqlite` | `go test ./database -run TestOpenSQLite` |
+| 方言适配器 | `ParseDialect` 仅接受小写 `mysql`/`postgres`/`sqlite`，未知/空/大小写不符返回 false；`DialectorName` 对 nil db、零值 `gorm.DB`、nil `Dialector` 返回空串；`QuoteIdentifier` 按方言引用并双写转义；`RebindPlaceholders` 仅 PostgreSQL 将 `?` 依次重写为 `$1`/`$2`…；`SupportsDeleteReturning` 对 SQLite/PostgreSQL 为 true、MySQL 为 false | `go test -count=1 -v ./database -run '^TestDialect$'` |
 | SQLite 纯 Go / 无 CGO | `CGO_ENABLED=0 go test ./database ./queue ./auth` 通过（schema 测试在 `./database -run TestSchema`）；`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...` 成功；go.mod 不含 `mattn/go-sqlite3` / `gorm.io/driver/sqlite` | `CGO_ENABLED=0 go test ...`、`CGO_ENABLED=0 GOOS=linux go build ./...` |
 | 时区 | `APP_TIMEZONE=PRC` 归一为 `Asia/Shanghai`；`NowFunc` 使用全局 APP 时区；MySQL/PostgreSQL 会话时区通过每条连接初始化生效（集成测试，环境变量开启，默认跳过）；配置时区非法时启动失败 | `go test ./database -run TestTimezone` |
 | gorm 日志 | 查询错误（非 NotFound）与慢 SQL 进入传入 slog；含 `component=gorm`、`connection`、`sql`、`duration`、`rows`；NotFound 不记 error；`APP_DEBUG=false` 时正常 SQL 不记录且不含参数值；`APP_DEBUG=true` 时所有 SQL 以 debug 级记录并含参数值（测试需用 Level=debug 的 logger / `LOG_LEVEL=debug`）；多个连接日志带各自连接名 | `go test ./database -run TestLogger` |

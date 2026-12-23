@@ -1,10 +1,11 @@
 # SQL 方言适配器（`database.Dialect`）
 
-> 状态：已确认｜日期：2026-12-23
-> 关联代码：`database/schema.go`、`database/schema_sql.go`、`cache/database.go`、`queue/database.go`、`auth/refresh_database.go`
+> 状态：已实现｜日期：2026-12-23
+> 关联代码：`database/dialect.go`、`database/dialect_test.go`、`database/schema.go`、`database/schema_sql.go`、`cache/database.go`、`queue/database.go`、`auth/refresh_database.go`
 > 契约：新增导出类型/方法；不改变现有 SQL 行为、错误语义与配置键
 > 取代：无｜被取代：无
 > 确认记录：Q-01～Q-05 按默认决策确认（2026-12-23）
+> 实现记录：T100（`database.Dialect` 与 Schema 复用）、T101（cache/queue/auth 迁移）（2026-12-23）
 
 ## 1. 背景与问题
 
@@ -55,7 +56,7 @@
   - auth：`auth: consume database refresh token: unsupported dialect %q`
   - schema：包装 `database.ErrUnsupported` 并带 `dialect %q`
   - 适配器本身只返回 `(Dialect, bool)`，不替调用方决定错误前缀。
-- **nil 连接/`Dialector`**：`DialectorName(nil)` 或 `DialectorName(db with nil Dialector)` 返回 `""`，随后 `ParseDialect("")` 返回 `false`；不 panic。
+- **nil 连接/`Dialector`**：`DialectorName(nil)`、`DialectorName(&gorm.DB{})`（内嵌 `Config` 为 nil）或 `DialectorName(db with nil Dialector)` 返回 `""`，随后 `ParseDialect("")` 返回 `false`；不 panic。
 - **零值或非法 `Dialect`**：只保证 `ParseDialect` 成功后调用方法；`QuoteIdentifier`/`RebindPlaceholders`/`SupportsDeleteReturning` 对零值不 panic（按非 MySQL/非 PostgreSQL 的安全默认处理）。
 - **占位符**：`RebindPlaceholders` 只替换 `?` 字符，沿用现有实现，不处理字符串常量中的 `?`；cache/queue 继续使用预改写查询，auth raw SQL 继续交给 GORM 绑定 `?`，不改变 SQL 发送方式。
 - **Schema.Exec**：仍不自动改写占位符，用户按 [schema.md](schema.md) 约定写 MySQL/SQLite `?` 或 PostgreSQL `$1/$2`。

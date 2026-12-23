@@ -291,7 +291,7 @@ type RefreshStore interface {
 
 func NewRedisRefreshStore(client *redis.Client) RefreshStore // 生产用：key auth:refresh:<guard>:<hash>，Lua/GETDEL 原子消费
 func NewMemoryRefreshStore() RefreshStore                    // 单进程/测试用；重启丢失
-func NewDatabaseRefreshStore(db *gorm.DB) RefreshStore       // T71：表 refresh_tokens，原子 Consume；数据库方言无关
+func NewDatabaseRefreshStore(db *gorm.DB) RefreshStore       // T71：表 refresh_tokens，原子 Consume；SQLite/PostgreSQL 走 DELETE ... RETURNING，MySQL 走 SELECT ... FOR UPDATE
 func CreateRefreshTokensTable(ctx context.Context, s *database.Schema) error // T71：默认迁移 helper
 func DropRefreshTokensTable(ctx context.Context, s *database.Schema) error   // T71：迁移回滚 helper
 ```
@@ -423,7 +423,7 @@ examples/auth/
 - 字段：`id` 主键、`guard`（varchar 64，not null）、`token_hash`（char 64，not null，SHA-256 hex）、`user_id`（varchar 64，not null）、`expires_at`（datetime/timestamp，not null）、`created_at`（timestamp）；唯一索引 `(guard, token_hash)`，普通索引 `expires_at`。
 - `auth.NewDatabaseRefreshStore(db *gorm.DB)` 使用固定表 `refresh_tokens`；`db == nil` 时所有操作返回错误（fail-closed）。`auth.CreateRefreshTokensTable`/`DropRefreshTokensTable` 基于 `database.Schema`，供应用默认迁移调用。
 - `Put`：写入/替换 `(guard, token_hash)` 的 `user_id` 与 `expires_at = now + ttl`；不保存原始 refresh token。
-- `Consume`：SQLite/PostgreSQL 用单语句 `DELETE ... WHERE guard/token_hash/未过期 RETURNING user_id` 原子删除并返回记录；MySQL 用事务内 `SELECT ... FOR UPDATE` 后条件 `DELETE`；保证并发下同一 refresh token 至多成功一次，不存在/已过期/已消费返回 `ok=false`；`Delete` 幂等。
+- `Consume`：用 `database.DialectorName` + `database.ParseDialect` 识别方言（不支持返回 `auth: consume database refresh token: unsupported dialect %q`），按 `SupportsDeleteReturning()` 分发：SQLite/PostgreSQL 用单语句 `DELETE ... WHERE guard/token_hash/未过期 RETURNING user_id` 原子删除并返回记录；MySQL 用事务内 `SELECT ... FOR UPDATE` 后条件 `DELETE`；保证并发下同一 refresh token 至多成功一次，不存在/已过期/已消费返回 `ok=false`；`Delete` 幂等。
 - 过期记录可惰性处理（`Consume` 不返回过期记录；查询按 `expires_at > now`），不要求后台清理任务；错误包装为 `auth: ...` 且不包含 token/hash 原文。
 - 测试：`TestDatabaseRefreshStore` 覆盖 SQLite 往返、过期、重复消费、多 guard 隔离、并发 `Consume` 只有一个成功（`-race`）、`db==nil`/SQL 错误 fail-closed、Put/Delete 幂等；现有 Redis/Memory store 测试不变。
 - `examples/app` 已增加默认迁移 `refresh_tokens`（T72）与 `queue_jobs`；`routes.go` 使用 `NewDatabaseRefreshStore(a.DB.Default())`，不再要求 Redis；`examples/app` 默认栈为 SQLite + memory cache + database queue + local filesystem（T72 已完成；`docs/scaffold.md` 完整版模板同步 source 已具备该默认栈）。

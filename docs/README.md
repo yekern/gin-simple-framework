@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：T01–T86 全部任务已完成（T84–T86 框架 `app` 装配改版已落地）；任务状态见 [`tasks.md`](tasks.md)
+> 当前阶段：T01–T102 全部任务已完成（含框架 `app` 装配改版与 SQL 方言适配器）；任务状态见 [`tasks.md`](tasks.md)
 > 唯一任务状态来源：[`docs/tasks.md`](tasks.md)
 
 ## 设计文档
@@ -17,7 +17,7 @@
 | [routing.md](routing.md) | gin 路由增强：Route 链式、命名路由、约束、Resource、Without、Build |
 | [database.md](database.md) | GORM 连接管理器、DSN、日志、迁移、Factory/Faker/Seeder |
 | [schema.md](schema.md) | 自研 Schema 构建器（MySQL/PostgreSQL/SQLite） |
-| [sql-dialect.md](sql-dialect.md) | 跨模块 SQL 方言适配器：`database.Dialect` 方言识别、标识符引用、占位符重写、能力判断（已确认，待实现） |
+| [sql-dialect.md](sql-dialect.md) | 跨模块 SQL 方言适配器：`database.Dialect` 方言识别、标识符引用、占位符重写、能力判断（已实现） |
 | [redis.md](redis.md) | go-redis v9 封装、连接管理器、锁、Lua/Script |
 | [cache.md](cache.md) | Memory/Redis/File 缓存驱动与驱动注册表 |
 | [queue.md](queue.md) | Redis/Database 队列、Worker、重试、DLQ、事件回调 |

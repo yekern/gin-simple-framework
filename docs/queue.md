@@ -478,7 +478,7 @@ func RegisterDriver(name string, factory DriverFactory) error
 
 ### Database 驱动（内置）
 
-- 使用 `database.Manager` 的连接（`QUEUE_DB_CONNECTION`，未设置或空串时取管理器默认连接），只当 SQL 执行器用（`*gorm.DB` 的 `Exec`/`Query`/`Transaction`），不定义 gorm model、不反射表结构；支持 MySQL / PostgreSQL / SQLite。
+- 使用 `database.Manager` 的连接（`QUEUE_DB_CONNECTION`，未设置或空串时取管理器默认连接），只当 SQL 执行器用（`*gorm.DB` 的 `Exec`/`Query`/`Transaction`），不定义 gorm model、不反射表结构；支持 MySQL / PostgreSQL / SQLite；方言识别（`database.DialectorName`/`ParseDialect`）与占位符重写复用 `database.Dialect`（`RebindPlaceholders`）。
 - 表名 `QUEUE_DB_TABLE`（默认 `queue_jobs`），只允许 `[A-Za-z_][A-Za-z0-9_]*`，否则 `Open` 报错（防 SQL 注入/非法标识符）。`Push`/`PushBulk` 使用 Queue 传入的 ID 作为主键写入 `id` 列（不自行生成 ID）。队列表结构：
 
   | 列 | 类型（schema 抽象） | 说明 |

@@ -319,7 +319,7 @@ cache.Put(ctx, c, "user:1", User{...}, time.Minute)
 定位：复用应用已有的 SQL 数据库（MySQL / PostgreSQL / SQLite）持久化缓存，不需要 Redis 或本地文件目录；适合已有数据库、无 Redis、需要多实例共享缓存的场景。每次缓存操作都访问数据库，吞吐低于 memory/redis，不适合极高频热数据。
 
 - 配置与依赖：`CACHE_DRIVER=database`；从 `Dependencies.DB`（`database.Manager`）按 `CACHE_DB_CONNECTION`（未设置或空串时取管理器默认连接）取 `*gorm.DB`；Manager 为 nil 或连接不存在时 `Open` 返回错误；连接的创建/关闭由应用负责，Store 不关闭连接。
-- 只当 SQL 执行器用（`*gorm.DB` 的 `Exec`/`Query`），不定义 gorm model、不反射表结构；SQL 按方言（mysql / postgres / sqlite）生成并引用标识符（MySQL 反引号，PostgreSQL/SQLite 双引号）；不支持的方言返回错误（与 `queue.DatabaseDriver` 一致）。
+- 只当 SQL 执行器用（`*gorm.DB` 的 `Exec`/`Query`），不定义 gorm model、不反射表结构；SQL 按方言（mysql / postgres / sqlite）生成；方言识别（`database.DialectorName`/`ParseDialect`）、标识符引用与占位符重写复用 `database.Dialect`（`QuoteIdentifier`/`RebindPlaceholders`；upsert 子句仍按方言分支保留在本模块）；不支持的方言返回错误（与 `queue.DatabaseDriver` 一致）。
 - 表名 `CACHE_DB_TABLE`（默认 `cache_entries`），只允许 `[A-Za-z_][A-Za-z0-9_]*`，否则 `Open` 报错（防 SQL 注入/非法标识符）。表结构：
 
   | 列 | 类型（schema 抽象） | 说明 |

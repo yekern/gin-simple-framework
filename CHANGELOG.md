@@ -2,6 +2,27 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.13.0 - 2026-12-23
+
+### 新增
+
+- **SQL 方言适配器 `database.Dialect`**：新增导出类型 `Dialect` 及常量 `DialectMySQL`/`DialectPostgres`/`DialectSQLite`，提供 `ParseDialect`（仅接受小写 `mysql`/`postgres`/`sqlite`）、`DialectorName`（nil 安全）、`QuoteIdentifier`（MySQL 反引号、PostgreSQL/SQLite 双引号并双写转义）、`RebindPlaceholders`（仅 PostgreSQL 将 `?` 依次重写为 `$1`/`$2`…）、`SupportsDeleteReturning`（SQLite/PostgreSQL 为 true）。
+
+### 变更
+
+- `database` Schema 的方言识别与标识符引用改由 `database.Dialect` 提供（`NewSchema` 用 `DialectorName`，`validateDialect` 用 `ParseDialect`，引用委托 `QuoteIdentifier`），DDL 与错误语义不变。
+- `cache`/`queue` 数据库驱动删除本地 `cacheQuoteIdentifier`/`cacheRebindPlaceholders`/`queue.rebindPlaceholders`，`resolve()` 返回 `database.Dialect` 并复用其引用/占位符方法；`auth` 数据库 RefreshStore 的 `Consume` 改用 `ParseDialect` + `SupportsDeleteReturning` 分发；现有 SQL、错误文案与业务行为不变。
+- 文档同步：新增 `docs/sql-dialect.md`（`已实现`），更新 `docs/database.md`、`docs/schema.md`、`docs/cache.md`、`docs/queue.md`、`docs/auth.md`、`docs/README.md`、`docs/tasks.md`、`AGENTS.md`（T100–T102 完成）。
+
+### 升级须知
+
+- 本版本无破坏性 API 变更；新增的 `database.Dialect` 为可选导出 API，现有调用方无需修改。
+
+### 验证
+
+- `go test -count=1 -v ./database -run '^(TestDialect|TestSchemaSQL|TestSchemaEscaping|TestSchemaComments|TestSchemaValidation|TestSchemaSQLite)$'`；`go test -count=1 -v ./cache -run '^(TestDatabase|TestDatabaseIncrementNonUniqueError|TestAtomic)$'`；`go test -count=1 -v ./queue -run '^(TestDatabaseDriver|TestDatabaseReserveReleaseInterleaving)$'`；`go test -count=1 -v ./auth -run '^(TestDatabaseRefreshStore|TestRefresh)$'`。
+- `go vet ./...`；`gofmt -l .`；§6 文档链接检查；`go test -count=1 ./...`。
+
 ## 1.12.0 - 2026-12-23
 
 ### 新增

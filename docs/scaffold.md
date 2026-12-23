@@ -1,6 +1,6 @@
 # scaffold 设计（新项目脚手架）
 
-> 状态：已确认｜日期：2026-12-23
+> 状态：已实现｜日期：2026-12-23
 > 实现：`cmd/gsf/`（CLI）与 `scaffold/`（生成器 + `_template/app` 内嵌模板）；样板 `examples/scaffold/` 已在 T54 删除
 > 关联文档：[app.md](app.md)、[console.md](console.md)
 > 确认方式：按默认决策确认（Q-01～Q-06 全部采用默认值）
@@ -82,7 +82,7 @@ _template/app/
 - 不含 `examples/app` 的 user/auth/JWT/migrations/seeders/jobs/factories/lang/commands 演示代码；
 - 模板内本地包 import 保留前缀 `github.com/yekern/gin-simple-framework/examples/app`，由生成器替换；
 - 新项目默认 `Packages` 为空：只读 `APP_*`/`LOG_*`/`HTTP_*`/`CORS_*`/`SCHEDULE_*`，不读 `DB_*`/`REDIS_*`/`JWT_*`、不连接外部服务；启用模块时在 `cmd/app/main.go` 的 `Packages` 加一行；
-- `examples/app` 保留完整示例，不搬动；两者共享 `internal/application`，由 T55 断言模板 `internal/application/{app,packages}.go` 与 `examples/app/internal/application` 对应文件字节一致。
+- `examples/app` 保留完整示例，不搬动；两者共享 `internal/application`，由 `scaffold/e2e_test.go` 的 `TestGeneratedProject` 断言模板 `internal/application/{app,packages}.go` 与 `examples/app/internal/application` 对应文件字节一致。
 
 ### 6.2 生成器包 `scaffold`
 

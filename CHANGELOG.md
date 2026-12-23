@@ -2,6 +2,20 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.1.0 - 2026-12-23
+
+### 新增
+
+- **新项目脚手架**：新增 `scaffold` 包与 `cmd/gsf` CLI，`gsf new [--module path] [--no-tidy] <dir>` 从内嵌最小模板生成可编译、零外部依赖的新项目（`.env.example`、`.gitignore`、`cmd/app/main.go`、`internal/application/{app,packages}.go`、`internal/routes/routes.go` 与 `GET /ping`、`go.mod`）。
+- 生成时重写 Go 模块路径与 `APP_NAME`、写入匹配 CLI 版本的 `go.mod` require（`(devel)`/`+dirty` 不写，交给 `go mod tidy`）；缺省执行 `go mod tidy`，`--no-tidy` 跳过，失败保留已生成文件。
+- 目标目录不存在或为空才写入，文件/非空目录报错不覆盖；`gsf` 作为 `console.Application` 提供 `--help`/`--version`，用法错误退出码 2。
+- 模板 `internal/application/{app,packages}.go` 与 `examples/app` 同源，由 `scaffold/e2e_test.go` 字节级一致性断言与生成项目编译/运行 E2E（`./app --help`、`serve` 响应 `GET /ping`、SIGTERM 优雅退出）覆盖。
+
+### 升级须知
+
+- 新增工具无需迁移既有项目；原 `examples/scaffold/` 样板已删除，由 `cmd/gsf` 与 `scaffold/` 替代。
+- 生成项目除 `go mod tidy` 拉取依赖外不依赖本机框架源码；本地开发可用 `go run ./cmd/gsf new <dir>`。
+
 ## 1.0.0 - 2026-12-22
 
 首个完整版本：16 个框架模块与单二进制 app 示例全部实现。

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 
 	"github.com/yekern/gin-simple-framework/cookie"
+	"github.com/yekern/gin-simple-framework/web"
 )
 
 var errNilSession = errors.New("session: nil session")
@@ -31,6 +32,7 @@ type Session struct {
 	id    string
 	data  map[string]any
 	mgr   *Manager
+	ctx   *web.Context
 	dirty bool
 }
 
@@ -44,7 +46,9 @@ func newSession(id string, data map[string]any, mgr *Manager) *Session {
 func decodeSession(id string, raw []byte, mgr *Manager) (*Session, error) {
 	var p sessionPayload
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return nil, fmt.Errorf("session: decode payload: %w", err)
+		// Do not wrap the json.SyntaxError: a corrupt server-side payload is an
+		// internal failure, not a bad client request.
+		return nil, fmt.Errorf("session: decode payload: %v", err)
 	}
 	return newSession(id, p.Data, mgr), nil
 }

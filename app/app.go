@@ -164,6 +164,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		return nil, fmt.Errorf("日志初始化失败: %w", err)
 	}
 	webCfg.Logger = logger
+	webCfg.Server.Logger = logger
 
 	a := &App{
 		Env:     env,

@@ -3,7 +3,7 @@
 > 状态：已确认｜日期：2026-12-23
 > 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（16 份模块文档 + [`utils.md`](utils.md) 均已实现；[`make.md`](make.md) 的 CLI 改版已实现（T65–T67）；[`scaffold.md`](scaffold.md) 的默认完整版 + `--mini` 改版已实现（T68–T70）；[`auth.md`](auth.md) 的数据库 RefreshStore 改版已实现）；框架 `app` 装配改版设计见 [`docs/app.md`](app.md)「装配：框架 `app` 包」与 [`docs/scaffold.md`](scaffold.md)（Q-16～Q-18）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**T01–T86 全部任务已完成**；任务状态以本文总表为唯一来源
+> 当前阶段：**T01–T86 全部任务已完成；T87–T99 审查整改任务待开始**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -64,6 +64,8 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 认证改版：T71 auth 数据库 RefreshStore（refresh_tokens） → T72 examples/app 默认 SQLite/memory/database queue 无 Redis（先于 T68–T70）
 模板模式：T68 scaffold 完整版/--mini 双模板与 Mini → T69 cmd/gsf new --mini（在已实现的 cobra CLI 上） → T70 文档/示例校验/CHANGELOG 收尾
 框架装配：T84 框架 app 包 + examples/app 切换 → T85 scaffold 双模板/CLI/E2E 同步 → T86 文档收尾与 CHANGELOG 1.12.0
+审查整改：T87 app server logger → T88 cache 多连接默认 → T89 queue 多连接默认 → T90 redis 前缀语义 → T91 cache Increment 错误重试 → T92 queue DB Reserve 竞态
+          → T93 web 负时长校验 → T94 routing nil handler → T95 cache Remember → T96 日志契约文档 → T97 S3 endpoint 路径 → T98 cache ClearPrefix glob → T99 scaffold 本地构建文档
 ```
 
 ## 4. 任务清单
@@ -253,6 +255,52 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 | T85 | 脚手架模板与 CLI 同步：`_template/app`、`_template/mini` 删除 `internal/application/{app,packages}.go`；模板 `cmd/app/main.go` 改调框架 `app.Run`，`internal/routes/routes.go` 签名改 `*app.App`（完整版 `lang/messages.go` 等同步文件随 `examples/app` 更新）；保持 `_template/app` 19 个非测试文件与 `examples/app` 字节一致；更新 `scaffold/scaffold_test.go` 期望文件列表/共享数（21→19）/模板断言（不再读取 `internal/application/{app,packages}.go`，改断言 `app` 导入与 `app.Run`）、`scaffold/e2e_test.go`（生成 21/5 文件、无 `internal/application`）、`cmd/gsf/new_test.go` 期望文件列表/import 断言/输出计数（`(21 files)`/`(5 files)`）；`TestMakeGeneratedProject` 用 mini 新模板构建通过 | `scaffold/_template/app/**`、`scaffold/_template/mini/**`、`scaffold/scaffold_test.go`、`scaffold/e2e_test.go`、`cmd/gsf/new_test.go` | T84 | `go test -count=1 -v ./scaffold -run '^(TestGenerate\|TestTemplate\|TestGeneratedProject\|TestMakeGeneratedProject)$'`；`go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand\|TestNewErrors\|TestVersion)$'`；`go test -race -count=1 ./scaffold -run '^TestGenerate$'`；`go build -o /dev/null ./cmd/gsf` | 已完成 |
 | T86 | 文档收尾与 CHANGELOG：`docs/app.md`、`docs/scaffold.md` 状态改 `已实现` 并回填实际结果；同步 `docs/README.md`、`docs/console.md`、`docs/auth.md`、`docs/tasks.md`（阶段 16 与 §7 进度、文档头）、`AGENTS.md`（应用装配说明与关键文件由 `examples/app/internal/application` 改为框架 `app` 包）；`CHANGELOG.md` 新增 1.12.0（破坏性：生成项目移除 `internal/application`、装配改由框架 `app` 包提供、路由签名 `*app.App`、文件数完整版 21 / `--mini` 5；升级须知：现有项目可保留本地 `internal/application` 但不会获得后续装配修正，切入框架装配需删除本地装配代码、改 `app` import 与 routes 签名或重新生成）；`go vet ./...`、`gofmt -l .`、§6 文档链接检查通过；`rg` 确认 `docs/` 无旧 `application.New/Options` 与错误计数引用（历史记录除外） | `docs/app.md`、`docs/scaffold.md`、`docs/README.md`、`docs/console.md`、`docs/auth.md`、`docs/tasks.md`、`AGENTS.md`、`CHANGELOG.md` | T85 | T84–T85 验收命令；`go vet ./...`；`test -z "$(gofmt -l .)"`；§6 文档链接检查命令 | 已完成 |
 
+### 阶段 17：架构审查整改（T87–T92，P1 必须修复）
+
+> 基线：T86 已完成。每个任务只处理一个模块或该模块的测试/文档；不夹带新功能。T87–T92 为**必须修复**项。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T87 | **【必须修复】** App 装配将配置 logger 传给 `web.Server`（C1）：`app.New` 设置 `webCfg.Server.Logger = logger`；新增端到端测试断言 `LOG_LEVEL=error` 下监听失败仍以结构化 `ERROR` 写入日志文件，而不是扁平 `INFO` 文本；回归测试：`TestServerUsesConfiguredLogger` | `app/app.go`、`app/app_test.go` | T86 | `go test -count=1 -v ./app -run '^(TestServerUsesConfiguredLogger\|TestConfigDrivenAssembly\|TestOptionsWiring)$'` | 已完成 |
+| T88 | **【必须修复】** Cache 多连接默认选择（C2）：`CACHE_REDIS_CONNECTION`/`CACHE_DB_CONNECTION` 未设置或为空时，不再写死 `"default"`，交由 `redis.Manager.Client("")`/`database.Manager.DB("")` 选择管理器默认连接；显式非空名称继续按名称解析；同步 `docs/cache.md` 默认值说明；回归测试：`TestMultiConnectionDefaults`（Cache） | `cache/config.go`、`cache/redis.go`、`cache/database.go`、`cache/config_test.go`、`cache/redis_test.go`、`cache/database_test.go`、`docs/cache.md` | T86 | `go test -count=1 -v ./cache -run '^(TestMultiConnectionDefaults\|TestConfig\|TestRedis\|TestDatabase)$'` | 待开始 |
+| T89 | **【必须修复】** Queue 多连接默认选择（C2）：`QUEUE_REDIS_CONNECTION`/`QUEUE_DB_CONNECTION` 未设置或为空时选择管理器默认连接；显式非空名称按名称解析；同步 `docs/queue.md`；回归测试：`TestMultiConnectionDefaults`（Queue） | `queue/config.go`、`queue/redis.go`、`queue/database.go`、`queue/config_test.go`、`queue/redis_test.go`、`queue/database_test.go`、`docs/queue.md` | T86 | `go test -count=1 -v ./queue -run '^(TestMultiConnectionDefaults\|TestConfig\|TestRedisDriver\|TestDatabaseDriver)$'` | 待开始 |
+| T90 | **【必须修复】** Redis key 前缀语义（C3/D2）：移除 `Client.Key` 的“已带前缀不重复”字符串启发式，封装命令（含 Lock、Eval、Script、Scan 外部调用）始终按连接前缀叠加；更新 `docs/redis.md`；在 Cache 层增加前缀叠加回归测试 `TestRedisPrefixLayering`（Cache 前缀与 Redis 前缀同名时仍形成两层） | `redis/client.go`、`redis/client_test.go`、`docs/redis.md`、`cache/redis_test.go`（仅新增跨模块回归断言） | T88 | `go test -count=1 -v ./redis -run '^TestPrefix$'`；`go test -count=1 -v ./cache -run '^TestRedisPrefixLayering$'`；`go test -count=1 -v ./queue -run '^TestRedisDriver$'` | 待开始 |
+| T91 | **【必须修复】** Cache DatabaseStore 原子递增错误处理（C4/D3）：仅对唯一约束冲突重试；只读/权限/磁盘等非唯一 INSERT 错误立即返回原错误，不忙等；回归测试：`TestDatabaseIncrementNonUniqueError`（只读 SQLite 或触发器注入，断言快速返回原错误而非 `context.DeadlineExceeded`） | `cache/database.go`、`cache/database_test.go` | T88 | `go test -count=1 -v ./cache -run '^(TestDatabaseIncrementNonUniqueError\|TestAtomic\|TestDatabase)$'`；`go test -race -count=1 ./cache -run '^TestAtomic$'` | 待开始 |
+| T92 | **【必须修复】** Queue DatabaseDriver Reserve 并发一致性（C5）：`UPDATE` 条件同时匹配读取到的 `attempts`（并确保不绕过 `available_at` 退避语义），返回句柄的 `Attempts()` 与数据库一致；回归测试：`TestDatabaseReserveReleaseInterleaving`（在 SELECT 与 UPDATE 之间插入另一次 Reserve+Release） | `queue/database.go`、`queue/database_test.go` | T89 | `go test -count=1 -v ./queue -run '^(TestDatabaseReserveReleaseInterleaving\|TestDatabaseDriver)$'`；`go test -race -count=1 ./queue -run '^TestDatabaseReserveReleaseInterleaving$'` | 待开始 |
+
+### 阶段 18：架构审查整改（T93–T99，P2 建议修复）
+
+> 以下任务不扩大架构边界；文档类任务不新增 API。每项仍须实际运行验收命令并保留回归测试。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T93 | **【建议修复】** Web HTTP 时长校验（C8/D4）：`ServerConfigFromEnv` 对 `HTTP_READ_HEADER_TIMEOUT`、`HTTP_IDLE_TIMEOUT`、`HTTP_SHUTDOWN_TIMEOUT` 的负值记录 `env.Err()` 并回退默认，行为与 `docs/web.md:288` 对齐；回归测试：`TestServerConfigRejectsNegativeTimeouts` | `web/server.go`、`web/server_test.go` | T86 | `go test -count=1 -v ./web -run '^(TestServerConfigRejectsNegativeTimeouts\|TestServer)$'` | 待开始 |
+| T94 | **【建议修复】** Routing nil handler 校验（C6）：`Build()` 对 `handler == nil && rawHandler == nil` 的路由返回错误，不静默忽略；同步 `docs/routing.md` 校验项；回归测试：`TestBuildRejectsNilHandler`（`GET(..., nil)` 与 `Handle(..., nil)`） | `routing/engine.go`、`routing/engine_test.go`、`docs/routing.md` | T86 | `go test -count=1 -v ./routing -run '^(TestBuildRejectsNilHandler\|TestBuild)$'` | 待开始 |
+| T95 | **【建议修复】** Cache `Remember[T]` 同 key 不同类型并发（C7）：singleflight 共享原始 JSON 字节或按类型隔离，避免 `unexpected remember result type`；回归测试：`TestRememberSameKeyDifferentTypes`（并行 `Remember[map[string]int]` 与 `Remember[[]string]`） | `cache/cache.go`、`cache/cache_test.go` | T91 | `go test -count=1 -v ./cache -run '^(TestRememberSameKeyDifferentTypes\|TestRemember)$'`；`go test -race -count=1 ./cache -run '^TestRememberSameKeyDifferentTypes$'` | 待开始 |
+| T96 | **【建议修复】** 日志契约文档对齐（D1，不改变运行行为）：按实际实现更新 `docs/logging.md`（queue 字段 `job`/`id`、schedule `component=schedule`/`task`、gorm 无 `table` 字段、auth 无内置日志、console 不记录错误/不 recover panic）及 `docs/app.md`（移除不存在的 `component=app` 约定）；不新增 auth/console 日志 API；回归校验：logging/queue/schedule 现有测试 + 文档关键字检查 | `docs/logging.md`、`docs/app.md` | T87 | `go test -count=1 -v ./logging -run '^(TestConfig\|TestFormat)$'`；`go test -count=1 -v ./queue -run '^TestLogging$'`；`go test -count=1 -v ./schedule -run '^TestRun$'`；`! rg -n 'job_name\|job_id\|task_name\|component=scheduler\|component=auth\|component=app' docs/logging.md docs/app.md` | 待开始 |
+| T97 | **【建议修复】** S3 自定义 Endpoint 路径保留（P5）：`URL()` 使用 endpoint 的 scheme/host/path 生成公开地址，避免 `https://host/minio` 丢失 `/minio`；回归测试：`TestS3URLEndpointPath`（path-style 与虚拟主机需明确路径语义） | `filesystem/s3.go`、`filesystem/s3_test.go` | T86 | `go test -count=1 -v ./filesystem -run '^(TestS3URLEndpointPath\|TestS3Unit)$'` | 待开始 |
+| T98 | **【建议修复】** Cache Redis `ClearPrefix` glob 前缀转义（P6）：对 `SCAN MATCH` 的 Redis glob 元字符转义，或限制前缀字符并在配置阶段拒绝；回归测试：`TestRedisClearPrefixEscapesGlob`（预置 `app[1]:k` 与 `app1:k`） | `cache/redis.go`、`cache/redis_test.go` | T88、T90 | `go test -count=1 -v ./cache -run '^(TestRedisClearPrefixEscapesGlob\|TestRedis\|TestRedisClusterClearPrefix)$'`（集群用例未设环境变量时 skip 并注明） | 待开始 |
+| T99 | **【建议修复】** Scaffold 本地构建说明修正（D5 文档部分）：修正 `docs/scaffold.md` 关于本地 `(devel)`/`+dirty` 不写版本的描述；明确本地源码构建可能写入 pseudo-version，给出 `--no-tidy` + 本地 `replace` 验证路径，以及已发布模块的 `go install ...@latest` 路径；不改动 `frameworkVersion` 代码策略（代码策略留待未来版本评估） | `docs/scaffold.md` | T86 | `go test -count=1 -v ./scaffold -run '^(TestTemplate\|TestGenerate)$'`；`go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand\|TestNewErrors)$'`；`rg -n 'replace\|--no-tidy' docs/scaffold.md` | 待开始 |
+
+### 审查整改不立项项（暂不修改 / 未来版本再考虑）
+
+| 项目 | 分类 | 说明 |
+|---|---|---|
+| C9 `app.New` 失败路径丢弃 close 错误（`app/app.go:174-177`） | **暂时不需要修改** | 资源仍被关闭、无泄漏；仅影响启动失败时的关闭错误可观测性。未来可按需 `errors.Join` 并补错误文本断言。 |
+| D6 `QUEUE_DB_TABLE` 校验范围（`queue/queue.go:177-179` vs `docs/queue.md:172`） | **暂时不需要修改** | `queue/queue_test.go` 已固化所有驱动均校验非法表名，避免改变既有行为；未来可按需调整文档措辞。 |
+| P2 `env.Err()` 单点检查后的回调错误（`app/app.go:154-159,263-268,313-317,352-356`） | **暂时不需要修改** | 文档定义为统一检查一次，回调通过返回 error 表达配置失败（示例已检查 `a.Env.Err()`）；未来如需强制二次检查再调整 API/文档。 |
+| P3 `Options.QueueEvents` 返回 nil（`app/app.go:251-254`） | **暂时不需要修改** | 属回调返回值契约防御，无现有实际故障；未来可加非 nil 校验。 |
+| P10 Routing `Route` 链式配置与 `Routes/URL` 并发读写（`routing/route.go:30-90`、`routing/engine.go:438-470`） | **暂时不需要修改** | 文档约定配置阶段单线程；未来如支持并发配置再冻结或加锁。 |
+| P1 多 `app.New` 的 gin mode/validation 全局状态（`routing/engine.go:68-92`、`validation/validation.go:227-250`） | **需要未来版本再考虑** | 需要把 validator 与 gin mode 纳入 App/Engine 实例级隔离并调整 `web.Fail` 翻译路径，属架构级 API 变更。 |
+| P4 `web.BodyLimit`/`Timeout`/`WrapMiddleware` 嵌入模式 logger 默认值（`web/middleware.go:161-197`） | **需要未来版本再考虑** | 生产 `Run` 下默认 logger 已被替换；嵌入模式注入 logger/debug 需扩展中间件工厂签名。 |
+| P7 Schedule 重叠锁续租依赖 `Locker.Extend` 响应取消（`schedule/lock.go:90-122`） | **需要未来版本再考虑** | 自定义 `Locker` 契约问题，需补充超时/取消设计，不在本轮改变接口。 |
+| P8 本地 Filesystem 忽略 context 取消（`filesystem/local.go:112-217`） | **需要未来版本再考虑** | 本地同步 IO 的取消与部分写入语义需单独设计，当前无测试契约要求。 |
+| P9 `ClearPrefix`/`DeleteDirectory` 全量 key 入内存（`cache/database.go:446-490`、`filesystem/s3.go:444-510`） | **需要未来版本再考虑** | 属大规模清理的可扩展性优化，需要分页游标/流式删除设计。 |
+| P11 Validation 内置 tag 清单手工维护（`validation/rules.go:104-121`） | **需要未来版本再考虑** | 当前 validator/v10.30.6 除内部 `validateFn` 外清单完整；下次升级 validator 时必须补回归检查。 |
+| 第一轮：Named connection 继承解析三处重复（`database/config.go`、`redis/config.go`、`filesystem/config.go`） | **需要未来版本再考虑** | 结构性收敛，按“不进行没有必要的大规模重构”延后；本期仅处理 T88/T89 的默认连接语义。 |
+| 第一轮：SQL 方言 helper 分散（`cache/database.go:139-158`、`queue/database.go:94-111`、`auth/refresh_database.go:107-117`） | **需要未来版本再考虑** | 跨模块抽象需单独设计，不在本次缺陷修复中夹带。 |
+| D5 本地 `gsf` pseudo-version 代码策略（`cmd/gsf/main.go:48-62`） | **需要未来版本再考虑** | 涉及发布模块版本检测与 `go install` 语义；本轮仅由 T99 修正文档并明确本地 `replace` 验证路径。 |
+
 ## 5. 任务执行时的审查点
 
 每个任务完成后回复必须包含：
@@ -280,6 +328,7 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
+- 审查整改计划：已追加阶段 17–18（T87–T99，待开始）到 §4；P1 必须修复为 T87–T92，P2 建议修复为 T93–T99；暂不修改/未来版本项见“审查整改不立项项”表。
 - 设计文档：16 份模块文档与 `utils.md`、`auth.md` 数据库 RefreshStore 均已实现；`make.md` 的 CLI 改版已实现（T65–T67），`scaffold.md` 的默认完整版 + `--mini` 改版已实现（T68–T70；T60–T64 生成器部分与 T53–T55 最小脚手架已实现）；`app.md`、`scaffold.md` 与本文的 T84–T86 框架 `app` 装配改版已全部实现（其余文档：`config.md`、`logging.md`、`i18n.md`、`validation.md`、`web.md`、`routing.md`、`database.md`、`schema.md`、`redis.md`、`cache.md`、`queue.md`、`schedule.md`、`auth.md`、`filesystem.md`、`console.md`、`make.md`、`utils.md`）
 - 新需求 `scaffold.md`：按默认决策确认（Q-01～Q-06：命令名 `gsf`、最小可运行模板、`scaffold/_template/app` 内嵌、`--module` 默认目录名、默认 `go mod tidy`、`docs/app.md` 边界已改）；T53–T55 已完成（样板 `examples/scaffold/` 已删除，生成项目 E2E 通过）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）
@@ -306,3 +355,4 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 - 已完成（T84）：**框架 `app` 包与 `examples/app` 切换**：装配实现与 7 个装配测试迁入框架 `app/` 包（`app.go`/`packages.go`/`app_test.go`），删除 `examples/app/internal/application`；`examples/app` 的 `cmd/app/main.go`、`internal/routes/routes.go`（`*app.App`）、routes 测试、`app_test.go`、`lang/messages.go` 切到框架 `app` 包并全部通过；T85–T86 已完成。
 - 已完成（T85）：**脚手架模板与 CLI 同步**：双模板删除 `internal/application` 并改为调用框架 `app.Run` / `*app.App`，完整版与 `examples/app` 19 个非测试文件字节一致；`scaffold`/`cmd/gsf` 测试同步为生成 21/5 文件、无 `internal/application`、import `app` 与 `app.Run`；`TestGeneratedProject`、`TestMakeGeneratedProject`、`TestGenerate`、`TestTemplate`、`cmd/gsf` new 测试、`-race` 与 CLI 构建通过；T86 已完成。
 - 已完成（T86）：**框架 `app` 装配改版文档与 CHANGELOG**：`docs/app.md`、`docs/scaffold.md` 状态改为 `已实现` 并同步实际结果；`docs/README.md`、`docs/console.md`、`docs/auth.md`、`docs/tasks.md`、`AGENTS.md` 同步框架 `app` 包与 21/5 文件计数；`CHANGELOG.md` 新增 1.12.0（含破坏性与升级须知）；`go vet ./...`、`gofmt -l .`、§6 文档链接检查通过。
+- 已完成（T87）：**App 装配将配置 logger 传给 `web.Server`**（C1）：`app.New` 设置 `webCfg.Server.Logger = logger`（同时保留 `webCfg.Logger`），监听失败日志现在遵循配置的级别/格式并写入配置输出；新增 `TestServerUsesConfiguredLogger`（占用端口触发监听失败，断言 `LOG_LEVEL=error` + JSON 日志文件仅含结构化 `ERROR`、`component=http`、`msg=http listen failed`，无扁平 `INFO` 文本）；`docs/app.md` 装配步骤同步；`go test -count=1 -v ./app -run '^(TestServerUsesConfiguredLogger|TestConfigDrivenAssembly|TestOptionsWiring)$'`、`go vet ./app`、`gofmt -l app` 通过。

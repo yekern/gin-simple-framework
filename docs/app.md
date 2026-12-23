@@ -232,7 +232,7 @@ type App struct {
 
 1. `config.NewEnv(".env")`（或 `opts.Env`）→ 读核心配置（`APP_*`/`LOG_*`/`HTTP_*`/`CORS_*`/`SCHEDULE_*`）与内置模块配置（按配置前缀判定：`DB_*`/`QUEUE_*` 未配置不读取；Cache/Filesystem 始终读取；Redis 在出现 `REDIS_*` 或 cache/queue 选 redis 驱动时读取）；校验自定义 `opts.Packages`（nil/无名/重名报错）→ **for 循环**每个自定义包 `m.Configure(env)` → 统一检查一次 `env.Err()`；
 2. `logging.New` → 得到 logger；不在 `New` 里改全局 `slog.Default`（测试友好）；`Run` 在成功创建 `app` 后调用 `slog.SetDefault(app.Logger)`；
-3. `i18n.New` + `opts.Messages` → `validation.New(WithTranslator, WithDefaultLocale)` + `opts.Validation` → 赋给 `webCfg.Validator`、`webCfg.Logger = logger`；
+3. `i18n.New` + `opts.Messages` → `validation.New(WithTranslator, WithDefaultLocale)` + `opts.Validation` → 赋给 `webCfg.Validator`、`webCfg.Logger = logger`、`webCfg.Server.Logger = logger`；
 4. 校验注册项依赖：`Seeders` 非空要求 Database 已配置（任意 `DB_*` 键），`Jobs`/`QueueEvents` 非空要求 Queue 已配置（任意 `QUEUE_*` 键），否则返回错误并关闭已开资源；
 5. 按固定顺序装配内置模块：Database（已配置时）→ Redis（需要时）→ Cache（始终）→ Queue（已配置时）→ Filesystem（始终）；打开的资源用 `a.OnClose` 登记关闭；mysql/postgres 与 Redis 不在 `Open` 建立连接，SQLite 仍由驱动在 `database.Open` 初始化；任一模块失败即按已登记关闭栈逆序清理并返回错误；
 6. **for 循环**按列表顺序执行自定义包 `m.Init(ctx, app)`（此时内置模块已装配，可访问 `a.DB`/`a.Cache` 等）；失败按关闭栈逆序清理；

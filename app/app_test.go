@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
@@ -350,6 +351,71 @@ func TestOptionsWiring(t *testing.T) {
 			t.Fatal("failed Run must not replace the global default logger")
 		}
 	})
+}
+
+func TestServerUsesConfiguredLogger(t *testing.T) {
+	ctx := context.Background()
+
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen occupied port: %v", err)
+	}
+	defer func() { _ = occupied.Close() }()
+	host, port, err := net.SplitHostPort(occupied.Addr().String())
+	if err != nil {
+		t.Fatalf("split occupied addr: %v", err)
+	}
+
+	logFile := filepath.Join(t.TempDir(), "app.log")
+	env := newAppTestEnv(t, map[string]string{
+		"LOG_LEVEL":  "error",
+		"LOG_FORMAT": "json",
+		"LOG_MODE":   "single",
+		"LOG_FILE":   logFile,
+		"HTTP_HOST":  host,
+		"HTTP_PORT":  port,
+	})
+
+	application, err := New(ctx, Options{Env: env})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	serveErr := application.Server.Run(ctx)
+	if serveErr == nil {
+		t.Fatal("Server.Run succeeded on an occupied port")
+	}
+	if err := application.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	data, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read log file: %v", err)
+	}
+	output := strings.TrimSpace(string(data))
+	if output == "" {
+		t.Fatal("log file is empty; server did not use the configured logger")
+	}
+
+	var entry map[string]any
+	if err := json.Unmarshal([]byte(output), &entry); err != nil {
+		t.Fatalf("log entry is not structured JSON: %v\n%s", err, output)
+	}
+	if entry["level"] != "ERROR" {
+		t.Fatalf("log level = %v, want ERROR\n%s", entry["level"], output)
+	}
+	if entry["msg"] != "http listen failed" {
+		t.Fatalf("log msg = %v, want http listen failed\n%s", entry["msg"], output)
+	}
+	if entry["component"] != "http" {
+		t.Fatalf("log component = %v, want http\n%s", entry["component"], output)
+	}
+	if entry["error"] == nil || entry["error"] == "" {
+		t.Fatalf("log error missing\n%s", output)
+	}
+	if strings.Contains(output, "INFO") {
+		t.Fatalf("log file unexpectedly contains flat INFO output:\n%s", output)
+	}
 }
 
 func TestConfigDrivenAssembly(t *testing.T) {

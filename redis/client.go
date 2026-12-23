@@ -26,12 +26,10 @@ func normalizePrefix(prefix string) string {
 }
 
 // Key returns the full key including this connection's prefix. An empty
-// prefix returns name unchanged; an already prefixed key is not prefixed twice.
+// prefix returns name unchanged. The prefix is always layered once; the name
+// is never inspected for an existing prefix.
 func (c *Client) Key(name string) string {
 	if c.prefix == "" {
-		return name
-	}
-	if strings.HasPrefix(name, c.prefix+":") {
 		return name
 	}
 	return c.prefix + ":" + name

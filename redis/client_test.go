@@ -56,7 +56,7 @@ func TestPrefix(t *testing.T) {
 		want   string
 	}{
 		{"prefix adds colon", "app", "user:1", "app:user:1"},
-		{"already prefixed is not doubled", "app", "app:user:1", "app:user:1"},
+		{"already prefixed still gets another layer", "app", "app:user:1", "app:app:user:1"},
 		{"similar prefix is prepended", "app", "apple", "app:apple"},
 		{"surrounding spaces and trailing colon trimmed", "  app : ", "user:1", "app:user:1"},
 		{"multiple trailing colons trimmed", "app::", "user:1", "app:user:1"},
@@ -95,6 +95,73 @@ func TestPrefix(t *testing.T) {
 		}
 		if got, err := client.Raw().Get(ctx, "raw-key").Result(); err != nil || got != "v" {
 			t.Fatalf("Raw Get(raw-key) = %q, %v", got, err)
+		}
+	})
+
+	t.Run("wrapped commands always layer prefix even when key looks prefixed", func(t *testing.T) {
+		client, mr, _ := openTestClient(t, "app")
+		ctx := t.Context()
+
+		if err := client.Set(ctx, "app:user:1", "tom", 0); err != nil {
+			t.Fatalf("Set = %v", err)
+		}
+		if got, err := mr.Get("app:app:user:1"); err != nil || got != "tom" {
+			t.Fatalf("layered value = %q, %v", got, err)
+		}
+		if mr.Exists("app:user:1") {
+			t.Fatal("single-layer key should not be written")
+		}
+
+		lock, err := client.Lock("app:lock", time.Minute)
+		if err != nil {
+			t.Fatalf("Lock = %v", err)
+		}
+		if lock.key != "app:app:lock" {
+			t.Fatalf("lock key = %q, want app:app:lock", lock.key)
+		}
+		if ok, err := lock.Acquire(ctx); err != nil || !ok {
+			t.Fatalf("Acquire = %v, %v", ok, err)
+		}
+		if !mr.Exists("app:app:lock") {
+			t.Fatal("lock was not stored under layered key")
+		}
+
+		result, err := client.Eval(ctx, `return {KEYS[1]}`, []string{"app:eval"})
+		if err != nil {
+			t.Fatalf("Eval = %v", err)
+		}
+		if want := []any{"app:app:eval"}; !reflect.DeepEqual(result, want) {
+			t.Fatalf("Eval result = %#v, want %#v", result, want)
+		}
+
+		script := NewScript(`return redis.call("SET", KEYS[1], ARGV[1])`)
+		if result, err := client.RunScript(ctx, script, []string{"app:script"}, "v"); err != nil || result != "OK" {
+			t.Fatalf("RunScript = %#v, %v", result, err)
+		}
+		if got, _ := mr.Get("app:app:script"); got != "v" {
+			t.Fatalf("script value = %q, want v", got)
+		}
+
+		seedSingle := "app:user:single"
+		seedLayered := "app:app:user:1"
+		if err := mr.Set(seedSingle, "single"); err != nil {
+			t.Fatalf("seed single: %v", err)
+		}
+		if err := mr.Set(seedLayered, "layered"); err != nil {
+			t.Fatalf("seed layered: %v", err)
+		}
+		var scanned []string
+		for key, err := range client.Scan(ctx, "app:user:*", 10) {
+			if err != nil {
+				t.Fatalf("Scan = %v", err)
+			}
+			scanned = append(scanned, key)
+		}
+		if want := []string{"app:user:1"}; !reflect.DeepEqual(scanned, want) {
+			t.Fatalf("Scan result = %v, want %v", scanned, want)
+		}
+		if got, err := client.Get(ctx, scanned[0]); err != nil || got != "layered" {
+			t.Fatalf("Get on scanned key = %q, %v", got, err)
 		}
 	})
 

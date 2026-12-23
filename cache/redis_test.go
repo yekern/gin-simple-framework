@@ -310,6 +310,74 @@ func TestRedis(t *testing.T) {
 	})
 }
 
+func TestRedisPrefixLayering(t *testing.T) {
+	mr := miniredis.RunT(t)
+	conn := redisTestConnection(mr.Addr())
+	conn.Prefix = "app"
+	mgr, err := redis.Open(t.Context(), redis.Config{
+		Default:     "app",
+		Connections: map[string]redis.ConnectionConfig{"app": conn},
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("redis.Open = %v", err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	client, err := mgr.Client("app")
+	if err != nil {
+		t.Fatalf("Client(app) = %v", err)
+	}
+	c := New(NewRedis(client), "app", slog.New(slog.DiscardHandler))
+	ctx := t.Context()
+
+	if err := Put(ctx, c, "user:1", "tom", 0); err != nil {
+		t.Fatalf("Put = %v", err)
+	}
+	if got, err := mr.Get("app:app:user:1"); err != nil || got != `"tom"` {
+		t.Fatalf("layered raw key = %q, %v", got, err)
+	}
+	if mr.Exists("app:user:1") {
+		t.Fatal("cache prefix and redis prefix must form two layers")
+	}
+	if got, ok, err := Get[string](ctx, c, "user:1"); err != nil || !ok || got != "tom" {
+		t.Fatalf("Get = %q, %v, %v", got, ok, err)
+	}
+	if _, err := c.Increment(ctx, "count", 1, 0); err != nil {
+		t.Fatalf("Increment = %v", err)
+	}
+	if got, err := mr.Get("app:app:count"); err != nil || got != "1" {
+		t.Fatalf("layered counter = %q, %v", got, err)
+	}
+	if err := c.Forget(ctx, "user:1"); err != nil {
+		t.Fatalf("Forget = %v", err)
+	}
+	if mr.Exists("app:app:user:1") {
+		t.Fatal("Forget did not delete layered key")
+	}
+
+	if err := mr.Set("app:user:single", "keep"); err != nil {
+		t.Fatalf("seed single-layer key: %v", err)
+	}
+	if err := mr.Set("other:key", "keep"); err != nil {
+		t.Fatalf("seed unrelated key: %v", err)
+	}
+	if err := Put(ctx, c, "user:2", "jerry", 0); err != nil {
+		t.Fatalf("Put user:2 = %v", err)
+	}
+	if err := c.ClearPrefix(ctx); err != nil {
+		t.Fatalf("ClearPrefix = %v", err)
+	}
+	for _, key := range []string{"app:app:count", "app:app:user:2"} {
+		if mr.Exists(key) {
+			t.Fatalf("%q still exists after ClearPrefix", key)
+		}
+	}
+	for _, key := range []string{"app:user:single", "other:key"} {
+		if !mr.Exists(key) {
+			t.Fatalf("%q was deleted by ClearPrefix", key)
+		}
+	}
+}
+
 func TestRedisClusterClearPrefix(t *testing.T) {
 	addrs := strings.TrimSpace(os.Getenv("TEST_REDIS_CLUSTER_ADDRS"))
 	if addrs == "" {

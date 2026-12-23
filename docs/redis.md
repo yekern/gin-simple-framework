@@ -134,7 +134,7 @@ func (c *Client) Close() error
 - **不调用每个连接的 `Ping(ctx)`**：go-redis client 在首次实际命令时建立连接，不可达/认证失败在首次命令返回错误；`Client.Ping(ctx)` 保留供调用方显式健康检查。
 - 全部配置合法并创建成功返回 `*Manager`。
 
-`Client.Key` 前缀规则：`Prefix` 去首尾空白和末尾 `:`；前缀非空时 `Key("user:1")` → `<prefix>:user:1`（不会重复加前缀）；前缀为空时原样返回。所有封装命令和 `GetJSON`/`SetJSON` 用 `Key`；`Raw()` 命令不加前缀。
+`Client.Key` 前缀规则：`Prefix` 去首尾空白和末尾 `:`；前缀非空时 `Key("user:1")` → `<prefix>:user:1`，且始终叠加一层，不对入参做“是否已带前缀”的字符串判断（`Key("<prefix>:user:1")` → `<prefix>:<prefix>:user:1`）；前缀为空时原样返回。所有封装命令（含 `Lock`/`Eval`/`RunScript`/`Scan`）和 `GetJSON`/`SetJSON` 用 `Key` 或 `prefixedKeys`；`Raw()` 命令不加前缀。
 
 `ErrNotFound` 是 `goredis.Nil` 的别名：`errors.Is(err, redis.ErrNotFound)` 判断不存在。
 
@@ -329,8 +329,8 @@ func (c *Client) LTrim(ctx context.Context, key string, start, stop int64) error
 func (c *Client) Scan(ctx context.Context, match string, count int64) iter.Seq2[string, error]
 ```
 
-- `match` 是相对本连接前缀的 pattern：`Scan(ctx, "user:*", 100)` 扫描 `<prefix>:user:*`；`match` 为空等价 `*`（扫描本前缀下全部 key）；`count <= 0` 用默认 `100`。
-- 返回的 key **已去掉本连接前缀**，可直接传给 `Get/Delete` 等封装方法；需要完整 key 时 `c.Key(k)`。
+- `match` 是相对本连接前缀的 pattern：`Scan(ctx, "user:*", 100)` 扫描 `<prefix>:user:*`；`match` 为空等价 `*`（扫描本前缀下全部 key）；`count <= 0` 用默认 `100`。`match` 始终叠加一次连接前缀，不做“已带前缀不重复”判断。
+- 返回的 key **已去掉本连接前缀（只去除一层）**，可直接传给 `Get/Delete` 等封装方法；需要完整 key 时 `c.Key(k)`。
 - 底层循环使用 `SCAN cursor MATCH ... COUNT ...`；调用方 `break` 提前结束迭代；Redis 错误通过 `err` 项返回后停止。cluster 模式下按 go-redis 的集群 Scan 语义遍历各节点。
 - 不提供 `Keys` 包装（生产禁用）。
 
@@ -458,7 +458,7 @@ redis/
 | 连接与管理器 | miniredis 下 standalone `Open` 不建立连接；`Default()`/`Client("")`/`Client("read")`、`Names()`、`DefaultName()`；未知名称错误；`Close()` 幂等、多错误合并 | `go test ./redis -run TestManager` |
 | Open 惰性连接 | 服务不可达（如关闭的本地端口）时 `redis.Open` 成功返回 `*Manager`；`Open` 不建立连接（miniredis 连接数为 0）；首次命令返回连接错误（不含密码）；显式 `Client.Ping` 返回连接错误 | `go test ./redis -run '^TestOpenDoesNotConnect$'` |
 | Sentinel / Cluster | 选项构造正确（Addr/MasterName/Username/Password/DB/Pool/超时）；真实 sentinel/cluster 集成测试环境变量开启，默认跳过 | `go test ./redis -run TestModes` |
-| 前缀 | `Prefix="app"`/`"app:"` 归一为 `app:`；`Key("user:1")` = `app:user:1`；空前缀原样；`Raw()` 不加前缀；每个命名连接用自己的前缀 | `go test ./redis -run TestPrefix` |
+| 前缀 | `Prefix="app"`/`"app:"` 归一为 `app:`；`Key("user:1")` = `app:user:1`；已带同名前缀的 key 仍叠加一层（`Key("app:user:1")` = `app:app:user:1`）；空前缀原样；`Raw()` 不加前缀；`Lock`/`Eval`/`RunScript`/`Scan` 与封装命令一致；每个命名连接用自己的前缀 | `go test ./redis -run TestPrefix` |
 | 字符串命令 | Set/Get/SetNX/GetDel/MGet/MSet/Delete/Exists/Expire/Persist/TTL/IncrBy/IncrByFloat 正确；MGet 按序且缺失为 nil；未命中 `errors.Is(err, ErrNotFound)`；TTL 不存在返回 (-2,nil)、无过期返回 (-1,nil)；ttl<=0 不过期 | `go test ./redis -run TestStrings` |
 | Hash / Set / ZSet / List | HGet/HMGet/HSet/HGetAll/HDel/HExists/HIncrBy；SAdd/SRem/SMembers/SIsMember/SCard；ZAdd/ZRem/ZScore/ZIncrBy/ZRangeByScore/ZRangeByScoreWithScores/ZCard；LPush/RPush/LPop/RPop/LLen/LRange/LIndex/LTrim 正确；key 带前缀 | `go test ./redis -run TestCollections` |
 | Scan | `Scan(ctx, "user:*", 100)` 只返回该前缀下的 key 且已去前缀，可直接传给 Delete/Get；空 match 扫描全部；提前 break 正常结束；错误经 err 返回；不用 KEYS | `go test ./redis -run TestScan` |
@@ -478,7 +478,7 @@ redis/
 | 多连接 | `REDIS_CONNECTIONS=a,b` 声明要初始化的命名 client 列表（非集群概念；列表长度 = client 实例数）；公共 `REDIS_*` 基配置 + `REDIS_<NAME>_*` 覆盖；同服务不同 DB 就是两个命名连接各覆盖 `DB`；`Open` 返回 `*Manager`，`Default`/`Client(name)` 取连接；`Open` 校验配置并创建全部 client，不 Ping；首次命令连接失败返回错误，配置错误关闭已建资源 |
 | 单连接 key | 统一连接参数名；standalone `REDIS_MODE/HOST/PORT`，sentinel/cluster 用 `ADDRS`/`MASTER_NAME`；其余 `USERNAME/PASSWORD/DB/PREFIX/POOL_SIZE/时间超时/SLOW_THRESHOLD` |
 | 连接选择给 cache/queue | 驱动接收 `*redis.Client`；main 用 `redisMgr.Client("cache")`/`Client("queue")` 注入；命名连接未写的配置自动合并默认 Redis 配置（最小情况只配 `REDIS_CONNECTIONS` + 各自 `DB`）；cluster 靠不同 PREFIX 或不同集群区分（DB 仅 0） |
-| key 前缀 | 自动加在封装命令和 JSON 助手上；`Raw()` 不加；`Prefix` 末尾冒号归一 |
+| key 前缀 | 自动加在封装命令（含 `Lock`/`Eval`/`Script`/`Scan`）和 JSON 助手上，始终叠加一层、不做已带前缀判断；`Raw()` 不加；`Prefix` 末尾冒号归一 |
 | 不存在 | `ErrNotFound`（`goredis.Nil` 别名）；JSON 助手用 `ok=false` |
 | 日志 | go-redis Hook → 传入 slog，`component=redis`、`connection`；默认只记错误和慢命令；`APP_DEBUG=true`（`Config.Debug`）额外逐条 debug 记录命令（仍不记 value/密码/完整参数）；`SlowThreshold` 是阈值不是调试开关 |
 | 调试开关 | 只有全局 `APP_DEBUG`；`redis.Config.Debug` 由 `config.AppFromEnv(env).Debug` 读取；无 `REDIS_DEBUG` |

@@ -1,10 +1,10 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-23
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；cookie/session/csrf/view 为 `已确认`、待 T103–T118 实现）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；cookie/session/csrf/view 为 `已确认`，T103 已完成，T104–T118 待实现）
 > 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T102，阶段 0–19，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**阶段 20（cookie）**待开始；阶段 21–23（session/csrf/view）已规划待开始，T103–T118 待开始；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：**阶段 20（cookie）**进行中（T103 已完成，T104–T105 待开始）；阶段 21–23（session/csrf/view）已规划待开始；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -45,7 +45,7 @@
 
 已完成阶段：阶段 0–19（T01–T102），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
-当前阶段：阶段 20（cookie）待开始；阶段 21–23（session/csrf/view）已规划待开始。新阶段按依赖顺序在此登记：
+当前阶段：阶段 20（cookie）进行中；阶段 21–23（session/csrf/view）已规划待开始。新阶段按依赖顺序在此登记：
 
 ```text
 阶段 20：cookie  —— T103 普通 Cookie/Jar/配置 → T104 签名/加密与错误 → T105 示例构建/文档/CHANGELOG
@@ -58,7 +58,7 @@
 
 ## 4. 任务清单
 
-当前未完成任务：阶段 20–23（cookie/session/csrf/view，T103–T118）。新阶段在此按顺序追加小节与表格，列固定为：
+当前未完成任务：阶段 20–23（cookie/session/csrf/view，T104–T118）。新阶段在此按顺序追加小节与表格，列固定为：
 
 ```text
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
@@ -66,13 +66,13 @@
 
 阶段全部完成后，把该阶段的标题、说明与任务表整段迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，§3 只保留一行完成记录。
 
-### 阶段 20：cookie（已确认，T103–T105 待开始）
+### 阶段 20：cookie（已确认，T103 已完成，T104–T105 待开始）
 
 > 设计依据：[`cookie.md`](cookie.md)（`已确认`）。`cookie` 不进入 `app` 装配；普通/签名/加密 Cookie 显式选择；密钥 `COOKIE_KEY` + `COOKIE_PREVIOUS_KEYS`，签名 HMAC-SHA256、加密 AES-256-GCM，服务端校验内嵌过期时间。
 
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 |---|---|---|---|---|---|
-| T103 | `cookie.Config`/`DefaultConfig`/`ConfigFromEnv` 与 `cookie.New` 校验（7 个 `COOKIE_*` 键、路径 `/` 归一、SameSite 解析/回退、旧密钥无主密钥时记入 `env.Err()` 并忽略旧密钥、密钥长度与 `SameSite=None` 需 `Secure`、错误不含密钥值）；`Jar` 普通 Cookie 构造器 `Plain/Session/Forever/Forget`（默认属性、MaxAge 向上取整秒最少 1 秒、Expires、会话与 400 天、Forget 负 MaxAge+过去 Expires、可覆盖字段）；`Set/Delete/Get` 通过 `*web.Context` 读写普通 Cookie，缺失返回 `http.ErrNoCookie`，同一请求 Set 后 Get 仍读旧值 | `cookie/config.go`、`cookie/cookie.go`、`cookie/config_test.go`、`cookie/cookie_test.go` | 无 | `go test -count=1 -v ./cookie -run '^(TestConfig\|TestNew\|TestBuilders\|TestPlain)$'` | 待开始 |
+| T103 | `cookie.Config`/`DefaultConfig`/`ConfigFromEnv` 与 `cookie.New` 校验（7 个 `COOKIE_*` 键、路径 `/` 归一、SameSite 解析/回退、旧密钥无主密钥时记入 `env.Err()` 并忽略旧密钥、密钥长度与 `SameSite=None` 需 `Secure`、错误不含密钥值）；`Jar` 普通 Cookie 构造器 `Plain/Session/Forever/Forget`（默认属性、MaxAge 向上取整秒最少 1 秒、Expires、会话与 400 天、Forget 负 MaxAge+过去 Expires、可覆盖字段）；`Set/Delete/Get` 通过 `*web.Context` 读写普通 Cookie，缺失返回 `http.ErrNoCookie`，同一请求 Set 后 Get 仍读旧值 | `cookie/config.go`、`cookie/cookie.go`、`cookie/config_test.go`、`cookie/cookie_test.go` | 无 | `go test -count=1 -v ./cookie -run '^(TestConfig\|TestNew\|TestBuilders\|TestPlain)$'` | 已完成 |
 | T104 | 签名与加密 Cookie：密钥派生（SHA-256 域分离）、HMAC-SHA256 签名、AES-256-GCM 随机 nonce + AAD 绑定 Cookie 名、`v1` 版本编解码、服务端过期校验、`COOKIE_PREVIOUS_KEYS` 轮换读取尝试全部密钥；`Signed/Encrypted/GetSigned/GetEncrypted` 与 `ErrInvalid`/`ErrExpired`/`ErrKeyMissing` 错误契约（缺 Cookie 为 `http.ErrNoCookie`；错误文本不含值/密钥/明文；包内可替换时钟，不依赖长等待） | `cookie/codec.go`、`cookie/cookie.go`、`cookie/codec_test.go`、`cookie/cookie_test.go` | T103 | `go test -count=1 -v ./cookie -run '^(TestSigned\|TestEncrypted\|TestErrors)$'` | 待开始 |
 | T105 | 收尾：`examples/cookie` 编译通过；`docs/cookie.md` 状态改 `已实现`（回填实际测试与默认决策保持已确认）；`docs/README.md`、`docs/configuration.md`（新增可选 `COOKIE_*` 汇总）、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/cookie/**`、`docs/cookie.md`、`docs/README.md`、`docs/configuration.md`、`docs/tasks.md`、`CHANGELOG.md` | T104 | `go test -count=1 -v ./cookie -run '^(TestConfig\|TestNew\|TestBuilders\|TestPlain\|TestSigned\|TestEncrypted\|TestErrors)$'`；`go build -o /dev/null ./examples/cookie`；`go vet ./cookie ./examples/cookie`；`test -z "$(gofmt -l cookie examples/cookie)"` | 待开始 |
 
@@ -158,5 +158,5 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 ## 7. 当前进度
 
 - 全部任务（T01–T102，阶段 0–19）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
-- 当前阶段 20（cookie）待开始，阶段 21–23（session/csrf/view）已确认并已规划；T103–T118 全部待开始；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
+- 当前阶段 20（cookie）进行中（T103 已完成，T104–T105 待开始），阶段 21–23（session/csrf/view）已确认并已规划；T104–T118 待开始；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 新需求流程：先确认设计文档（`docs/<module>.md`）→ 在本文件追加阶段任务 → 逐任务验收 → 阶段完成后迁入归档。

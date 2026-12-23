@@ -36,7 +36,7 @@
 
 - 模板用 `//go:embed` 编进 CLI 二进制；生成项目不依赖本机框架源码目录，除 `go mod tidy` 拉依赖外无需网络。
 - 生成时统一改写模块路径与应用名；目标目录非空拒绝覆盖。
-- 生成项目写入的框架版本与 CLI 版本一致（从 build info 取）；本地 `(devel)`/`+dirty` 构建不写版本，交给 `go mod tidy` 解析。
+- 生成项目写入的框架版本与 CLI 版本一致（从 build info 取）；空版本、`(devel)` 或含 `+dirty` 的构建不写 `require`，交给 `go mod tidy` 解析。注意这只是过滤规则而非“本地构建一定不写版本”：从本地源码或分支/commit 以模块版本方式安装时可能得到 pseudo-version 并写入 `go.mod`；本地源码验证推荐 `--no-tidy` + 生成项目内本地 `replace`（见 §6.3），已发布模块则用 `go install github.com/yekern/gin-simple-framework/cmd/gsf@latest`。该版本策略暂不改动，留待后续版本评估。
 - `gsf` CLI 约定：用法错误退出码 2、普通错误退出码 1；CLI 入口已改版为 cobra（仅 `cmd/gsf`，T65–T66），命令与错误契约见 [make.md](make.md)；`--mini` 开关由 T68（生成器 `Options.Mini`）与 T69（CLI `--mini`、按模式 next 输出与测试）实现。
 
 ## 3. 目标 / 非目标
@@ -65,7 +65,7 @@
 - **FR-02 命令形态**：`gsf new [--module <path>] [--no-tidy] [--mini] <dir>`；默认生成完整版，只有 `--mini` 生成最小可运行骨架（唯一模式开关，不提供 `--full`）；缺目录或多于一个位置参数返回用法错误（退出码 2）；`--module` 为空时用目录 basename；`--no-tidy` 跳过 `go mod tidy`。
 - **FR-03 目录安全**：目标目录不存在则创建；存在且为空可用；存在且非空或目标是文件时返回错误（非零），不覆盖任何已有文件。
 - **FR-04 模板改写**：两套模板内模块前缀 `github.com/yekern/gin-simple-framework/examples/app` 替换为 `--module`；`.env.example` 的 `APP_NAME=my-app` 改为目录名；写入 `go.mod` 与 `.gitignore`；完整版模板与 `examples/app` 非测试文件同步（`.gitignore` 复用最小模板）。
-- **FR-05 框架版本**：安装版 CLI 写入 `require github.com/yekern/gin-simple-framework <version>`（与 CLI 版本一致）；`(devel)`/`+dirty` 构建不写 `require`，交给 `go mod tidy` 解析。
+- **FR-05 框架版本**：安装版 CLI 写入 `require github.com/yekern/gin-simple-framework <version>`（与 CLI 版本一致）；空版本、`(devel)` 或含 `+dirty` 的构建不写 `require`，交给 `go mod tidy` 解析；本地源码/分支构建可能写入 pseudo-version，使用 `--no-tidy` + 本地 `replace` 验证（见 §6.3）。
 - **FR-06 依赖整理**：默认执行 `go mod tidy`；失败返回错误并保留已生成文件；`--no-tidy` 不执行。
 - **FR-07 输出**：成功输出 `created <dir> (<n> files)`；完整版下一步为 `next: cd <dir> && cp .env.example .env && go run ./cmd/app`，`--mini` 下一步为 `next: cd <dir> && go run ./cmd/app`；错误由 `gsf` CLI 入口统一输出 `error: ...`，命令不重复打印（入口实现见 [make.md](make.md) 的 CLI 改版）。
 - **FR-08 运行模式**：默认完整版可 `go build`，运行前需按 `.env.example` 准备 `.env`（默认 SQLite + `QUEUE_DRIVER=database` + memory cache + local filesystem + 数据库 `refresh_tokens`，不需要 Redis；示例路由手动接入 auth，`JWT_SECRET` 来自 `.env` 或等价环境变量）；`--mini` 在无 `.env`、无 DB/Redis 环境变量时 `go run ./cmd/app --help` 成功、`serve` 可响应 `GET /ping`。
@@ -144,7 +144,10 @@ func Generate(ctx context.Context, opts Options) (*Result, error)
 - `cmd/gsf/main.go`：`signal.NotifyContext(SIGINT, SIGTERM)` → cobra root `ExecuteContextC(ctx)`；设置 `Version`（输出 `gsf <version>`）与 `SilenceUsage`/`SilenceErrors`，由入口统一输出错误并映射退出码（用法 2 / 运行 1）；
 - `cmd/gsf/new.go`：`new` 子命令，恰好 1 个位置参数；`--module`（string）、`--no-tidy`（bool）、`--mini`（bool，默认 false=完整版），pflag 允许 flag 写在位置参数前后；
   - 调用 `scaffold.Generate`；成功输出 `created %s (%d files)`；`next` 按模式输出：完整版 `next: cd <dir> && cp .env.example .env && go run ./cmd/app`，`--mini` `next: cd <dir> && go run ./cmd/app`；
-  - 框架版本：`debug.ReadBuildInfo()` 的 `Main.Version`；为空、`(devel)` 或含 `+dirty` 时传空字符串；`--version` 用同一版本（`dev` 缺省）；
+  - 框架版本：`debug.ReadBuildInfo()` 的 `Main.Version`；为空、`(devel)` 或含 `+dirty` 时传空字符串；`--version` 用同一版本（`dev` 缺省）；过滤规则之外的值（包括本地源码/分支构建可能产生的 pseudo-version）会原样写入 `go.mod` 的 `require`；
+  - 本地与发布安装验证路径：
+    - 已发布模块：`go install github.com/yekern/gin-simple-framework/cmd/gsf@latest`，随后 `gsf new <dir>` 正常执行 `go mod tidy`，生成的 `go.mod` 指向对应发布版本；
+    - 本地源码：先执行 `go run ./cmd/gsf new --no-tidy <dir>`（或本地构建的 `gsf new --no-tidy <dir>`），避免 `go mod tidy` 在加本地 `replace` 前拉取发布版本；在生成项目的 `go.mod` 中加入 `replace github.com/yekern/gin-simple-framework => /path/to/gin-simple-framework`：若尚未写框架 `require`（通常 `(devel)` 构建即如此），补一行 `require github.com/yekern/gin-simple-framework v0.0.0`；若已由分支/commit 形态安装写入 pseudo-version，则保留该 `require` 并加 `replace`；然后再执行 `go mod tidy`/`go build`；
 - `cmd/gsf/make.go` / `cmd/gsf/make_migration.go`：`make` 父命令与 11 个生成器子命令，调用 `scaffold.Make`；`migration` 的 `--create`/`--table` 互斥；参数/flag 校验与错误分类见 [make.md](make.md) 的 CLI 设计；
 - `cmd/gsf/errors.go`：`usageError` 与运行错误分类；`cmd/gsf/project.go`：向上查找 `go.mod`。
 
@@ -185,7 +188,7 @@ scaffold/
 | `--mini` 下一步 | `next: cd <dir> && go run ./cmd/app` |
 | `--module` 缺省 | 目标目录 basename |
 | `APP_NAME` | 目标目录 basename |
-| 框架版本 | CLI build info 版本；`(devel)`/`+dirty` 不写 require，由 tidy 解析 |
+| 框架版本 | CLI build info 版本；空/`(devel)`/`+dirty` 不写 require，由 tidy 解析；本地源码/分支构建可能写入 pseudo-version，用 `--no-tidy` + 本地 `replace` 验证，发布版用 `go install ...@latest`（策略暂不改动） |
 | `go mod tidy` | 默认执行；`--no-tidy` 跳过；失败保留文件 |
 | 目录覆盖 | 目标目录不存在或为空才生成，不提供 `--force` |
 | `docs/app.md` | 保留完整示例说明；脚手架指向本文件；完整版模板以 `examples/app` 的非测试文件为同步源 |

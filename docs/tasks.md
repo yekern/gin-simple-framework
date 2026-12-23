@@ -3,7 +3,7 @@
 > 状态：已确认｜日期：2026-12-23
 > 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（16 份模块文档 + [`utils.md`](utils.md) 均已实现；[`make.md`](make.md) 的 CLI 改版已实现（T65–T67）；[`scaffold.md`](scaffold.md) 的默认完整版 + `--mini` 改版已实现（T68–T70）；[`auth.md`](auth.md) 的数据库 RefreshStore 改版已实现）；框架 `app` 装配改版设计见 [`docs/app.md`](app.md)「装配：框架 `app` 包」与 [`docs/scaffold.md`](scaffold.md)（Q-16～Q-18）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**T01–T98 全部任务已完成；T99 审查整改任务待开始**；任务状态以本文总表为唯一来源
+> 当前阶段：**T01–T99 全部任务已完成**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -280,7 +280,7 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 | T96 | **【建议修复】** 日志契约文档对齐（D1，不改变运行行为）：按实际实现更新 `docs/logging.md`（queue 字段 `job`/`id`、schedule `component=schedule`/`task`、gorm 无 `table` 字段、auth 无内置日志、console 不记录错误/不 recover panic）及 `docs/app.md`（移除不存在的 `component=app` 约定）；不新增 auth/console 日志 API；回归校验：logging/queue/schedule 现有测试 + 文档关键字检查 | `docs/logging.md`、`docs/app.md` | T87 | `go test -count=1 -v ./logging -run '^(TestConfig\|TestFormat)$'`；`go test -count=1 -v ./queue -run '^TestLogging$'`；`go test -count=1 -v ./schedule -run '^TestRun$'`；`! rg -n 'job_name\|job_id\|task_name\|component=scheduler\|component=auth\|component=app' docs/logging.md docs/app.md` | 已完成 |
 | T97 | **【建议修复】** S3 自定义 Endpoint 路径保留（P5）：`URL()` 使用 endpoint 的 scheme/host/path 生成公开地址，避免 `https://host/minio` 丢失 `/minio`；回归测试：`TestS3URLEndpointPath`（path-style 与虚拟主机需明确路径语义） | `filesystem/s3.go`、`filesystem/s3_test.go` | T86 | `go test -count=1 -v ./filesystem -run '^(TestS3URLEndpointPath\|TestS3Unit)$'` | 已完成 |
 | T98 | **【建议修复】** Cache Redis `ClearPrefix` glob 前缀转义（P6）：对 `SCAN MATCH` 的 Redis glob 元字符转义，或限制前缀字符并在配置阶段拒绝；回归测试：`TestRedisClearPrefixEscapesGlob`（预置 `app[1]:k` 与 `app1:k`） | `cache/redis.go`、`cache/redis_test.go` | T88、T90 | `go test -count=1 -v ./cache -run '^(TestRedisClearPrefixEscapesGlob\|TestRedis\|TestRedisClusterClearPrefix)$'`（集群用例未设环境变量时 skip 并注明） | 已完成 |
-| T99 | **【建议修复】** Scaffold 本地构建说明修正（D5 文档部分）：修正 `docs/scaffold.md` 关于本地 `(devel)`/`+dirty` 不写版本的描述；明确本地源码构建可能写入 pseudo-version，给出 `--no-tidy` + 本地 `replace` 验证路径，以及已发布模块的 `go install ...@latest` 路径；不改动 `frameworkVersion` 代码策略（代码策略留待未来版本评估） | `docs/scaffold.md` | T86 | `go test -count=1 -v ./scaffold -run '^(TestTemplate\|TestGenerate)$'`；`go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand\|TestNewErrors)$'`；`rg -n 'replace\|--no-tidy' docs/scaffold.md` | 待开始 |
+| T99 | **【建议修复】** Scaffold 本地构建说明修正（D5 文档部分）：修正 `docs/scaffold.md` 关于本地 `(devel)`/`+dirty` 不写版本的描述；明确本地源码构建可能写入 pseudo-version，给出 `--no-tidy` + 本地 `replace` 验证路径，以及已发布模块的 `go install ...@latest` 路径；不改动 `frameworkVersion` 代码策略（代码策略留待未来版本评估） | `docs/scaffold.md` | T86 | `go test -count=1 -v ./scaffold -run '^(TestTemplate\|TestGenerate)$'`；`go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand\|TestNewErrors)$'`；`rg -n 'replace\|--no-tidy' docs/scaffold.md` | 已完成 |
 
 ### 审查整改不立项项（暂不修改 / 未来版本再考虑）
 
@@ -328,7 +328,7 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
-- 审查整改计划：阶段 17–18（T87–T99）已追加到 §4；P1 必须修复为 T87–T92（T87–T92 全部已完成），P2 建议修复为 T93–T99（T93–T98 已完成，T99 待开始）；暂不修改/未来版本项见“审查整改不立项项”表。
+- 审查整改计划：阶段 17–18（T87–T99）已追加到 §4；P1 必须修复为 T87–T92（T87–T92 全部已完成），P2 建议修复为 T93–T99（T93–T99 全部已完成）；暂不修改/未来版本项见“审查整改不立项项”表。
 - 设计文档：16 份模块文档与 `utils.md`、`auth.md` 数据库 RefreshStore 均已实现；`make.md` 的 CLI 改版已实现（T65–T67），`scaffold.md` 的默认完整版 + `--mini` 改版已实现（T68–T70；T60–T64 生成器部分与 T53–T55 最小脚手架已实现）；`app.md`、`scaffold.md` 与本文的 T84–T86 框架 `app` 装配改版已全部实现（其余文档：`config.md`、`logging.md`、`i18n.md`、`validation.md`、`web.md`、`routing.md`、`database.md`、`schema.md`、`redis.md`、`cache.md`、`queue.md`、`schedule.md`、`auth.md`、`filesystem.md`、`console.md`、`make.md`、`utils.md`）
 - 新需求 `scaffold.md`：按默认决策确认（Q-01～Q-06：命令名 `gsf`、最小可运行模板、`scaffold/_template/app` 内嵌、`--module` 默认目录名、默认 `go mod tidy`、`docs/app.md` 边界已改）；T53–T55 已完成（样板 `examples/scaffold/` 已删除，生成项目 E2E 通过）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）
@@ -367,3 +367,4 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 - 已完成（T96）：**日志契约文档对齐**（D1，不改变运行行为）：`docs/logging.md` 更新组件总览、context 约定字段与接入表——queue 字段 `job`/`id`/`attempt`/`queue`、schedule `component=schedule`/`task`、gorm 无 `table` 并含 `connection`、redis/cache/filesystem 字段按实现补齐、auth 无内置日志、console 仅注入 context 不记录错误/不 recover panic；`docs/app.md` 移除不存在的 `component=app`；验收测试与关键字检查通过。
 - 已完成（T97）：**S3 自定义 Endpoint 路径保留**（P5）：`newS3` 解析并保存 `Endpoint` 的转义路径前缀（去末尾 `/`），`URL()` 在 path-style 生成 `scheme://host/<endpoint path>/bucket/key`、虚拟主机生成 `scheme://bucket.host/<endpoint path>/key`，默认 AWS 地址不变；`docs/filesystem.md` 同步路径语义与验收项；新增 `TestS3URLEndpointPath`（path-style、虚拟主机、末尾 `/` 归一、默认 AWS 不变）；验收命令、`go vet ./filesystem`、`gofmt -l filesystem` 通过。
 - 已完成（T98）：**Cache Redis ClearPrefix glob 前缀转义**（P6）：`RedisStore.ClearPrefix` 先将前缀中的 `\`/`*`/`?`/`[`/`]` 反斜杠转义再拼 `*` 传给 `client.Scan`，避免 `app[1]:k` 这类前缀被当作 glob 而漏删或误匹配；`docs/cache.md` 同步；新增 `TestRedisClearPrefixEscapesGlob`（覆盖 `app[1]` vs `app1:k`、`a*b?c` vs `axbyc:k`、`a\b` vs `ab:k`）；验收命令通过，`TestRedisClusterClearPrefix` 未设 `TEST_REDIS_CLUSTER_ADDRS` skip；`go vet ./cache`、`gofmt -l cache` 通过。
+- 已完成（T99）：**Scaffold 本地构建说明修正**（D5 文档部分）：`docs/scaffold.md` 修正 `(devel)`/`+dirty` 不写版本的表述为过滤规则，明确本地源码/分支构建可能写入 pseudo-version；补充 `--no-tidy` 后在生成项目补本地 `require`/`replace` 再 `go mod tidy`/`go build` 的验证路径，以及已发布模块 `go install ...@latest` 路径，`frameworkVersion` 代码策略未改动；验收测试与 `replace`/`--no-tidy` 关键字检查通过。

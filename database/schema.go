@@ -26,23 +26,17 @@ func NewSchema(ctx context.Context, db *gorm.DB) *Schema {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	dialect := ""
-	if db != nil && db.Dialector != nil {
-		dialect = db.Dialector.Name()
-	}
-	return &Schema{ctx: ctx, db: db, dialect: dialect}
+	return &Schema{ctx: ctx, db: db, dialect: DialectorName(db)}
 }
 
 func (s *Schema) validateDialect() error {
 	if s == nil || s.db == nil {
 		return errors.New("database: schema: gorm db is nil")
 	}
-	switch s.dialect {
-	case "mysql", "postgres", "sqlite":
-		return nil
-	default:
+	if _, ok := ParseDialect(s.dialect); !ok {
 		return fmt.Errorf("%w: dialect %q", ErrUnsupported, s.dialect)
 	}
+	return nil
 }
 
 // Create builds and executes CREATE TABLE plus its indexes and comments.

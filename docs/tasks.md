@@ -3,7 +3,7 @@
 > 状态：已确认｜日期：2026-12-23
 > 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（16 份模块文档 + [`utils.md`](utils.md) 均已实现；[`make.md`](make.md) 的 CLI 改版已实现（T65–T67）；[`scaffold.md`](scaffold.md) 的默认完整版 + `--mini` 改版已实现（T68–T70）；[`auth.md`](auth.md) 的数据库 RefreshStore 改版已实现）；框架 `app` 装配改版设计见 [`docs/app.md`](app.md)「装配：框架 `app` 包」与 [`docs/scaffold.md`](scaffold.md)（Q-16～Q-18）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**T01–T99 全部任务已完成；T100–T102（SQL 方言适配器）待开始**；任务状态以本文总表为唯一来源
+> 当前阶段：**T01–T100 全部任务已完成；T101–T102（SQL 方言适配器）待开始**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -300,13 +300,13 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 | 第一轮：Named connection 继承解析三处重复（`database/config.go`、`redis/config.go`、`filesystem/config.go`） | **需要未来版本再考虑** | 结构性收敛，按“不进行没有必要的大规模重构”延后；本期仅处理 T88/T89 的默认连接语义。 |
 | D5 本地 `gsf` pseudo-version 代码策略（`cmd/gsf/main.go:48-62`） | **需要未来版本再考虑** | 涉及发布模块版本检测与 `go install` 语义；本轮仅由 T99 修正文档并明确本地 `replace` 验证路径。 |
 
-### 阶段 19：SQL 方言适配器（T100–T102，待开始）
+### 阶段 19：SQL 方言适配器（T100 已完成，T101–T102 待开始）
 
 > 设计依据：[`docs/sql-dialect.md`](sql-dialect.md)（已确认，Q-01～Q-05 按默认决策确认）。来源：审查整改不立项项「第一轮：SQL 方言 helper 分散」经确认立项；不引入 ORM/查询构造器，仅统一方言原语与能力判断。
 
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 |---|---|---|---|---|---|
-| T100 | `database.Dialect` 适配器与 Schema 复用：新增 `Dialect` 类型/常量、`ParseDialect`、`DialectorName`、`QuoteIdentifier`、`RebindPlaceholders`、`SupportsDeleteReturning`；`schema_sql.go` 引用委托适配器；`schema.go` 校验走 `ParseDialect`；新增 `TestDialect` | `database/dialect.go`、`database/dialect_test.go`、`database/schema.go`、`database/schema_sql.go` | T99 | `go test -count=1 -v ./database -run '^(TestDialect\|TestSchemaSQL\|TestSchemaEscaping\|TestSchemaComments\|TestSchemaValidation\|TestSchemaSQLite)$'`；`go vet ./database`；`test -z "$(gofmt -l database)"` | 待开始 |
+| T100 | `database.Dialect` 适配器与 Schema 复用：新增 `Dialect` 类型/常量、`ParseDialect`、`DialectorName`、`QuoteIdentifier`、`RebindPlaceholders`、`SupportsDeleteReturning`；`schema_sql.go` 引用委托适配器；`schema.go` 校验走 `ParseDialect`；新增 `TestDialect` | `database/dialect.go`、`database/dialect_test.go`、`database/schema.go`、`database/schema_sql.go` | T99 | `go test -count=1 -v ./database -run '^(TestDialect\|TestSchemaSQL\|TestSchemaEscaping\|TestSchemaComments\|TestSchemaValidation\|TestSchemaSQLite)$'`；`go vet ./database`；`test -z "$(gofmt -l database)"` | 已完成 |
 | T101 | 迁移 cache/queue/auth 到 `database.Dialect`：删除 `cacheQuoteIdentifier`/`cacheRebindPlaceholders`/`queue.rebindPlaceholders`，改用适配器方法；auth `Consume` 用 `ParseDialect` + `SupportsDeleteReturning`；同步 `cache/database_test.go` 的 helper 参数类型；保持 SQL 与错误文案不变 | `cache/database.go`、`cache/database_test.go`、`queue/database.go`、`auth/refresh_database.go` | T100 | `go test -count=1 -v ./cache -run '^(TestDatabase\|TestDatabaseIncrementNonUniqueError\|TestAtomic)$'`；`go test -count=1 -v ./queue -run '^(TestDatabaseDriver\|TestDatabaseReserveReleaseInterleaving)$'`；`go test -count=1 -v ./auth -run '^(TestDatabaseRefreshStore\|TestRefresh)$'`；`! rg -n 'cacheQuoteIdentifier\|cacheRebindPlaceholders\|func rebindPlaceholders' cache queue` | 待开始 |
 | T102 | 文档与收尾：同步 `database.md`/`schema.md`/`cache.md`/`queue.md`/`auth.md`、`docs/README.md` 索引与阶段、`AGENTS.md` 文档数/版本、`docs/sql-dialect.md` 状态与 `docs/tasks.md`；`CHANGELOG.md` 1.13.0 | `docs/database.md`、`docs/schema.md`、`docs/cache.md`、`docs/queue.md`、`docs/auth.md`、`docs/sql-dialect.md`、`docs/README.md`、`AGENTS.md`、`docs/tasks.md`、`CHANGELOG.md` | T101 | `go vet ./...`；`test -z "$(gofmt -l .)"`；§6 文档链接检查；`go test -count=1 ./...` | 待开始 |
 
@@ -338,7 +338,7 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 ## 7. 当前进度
 
 - 审查整改计划：阶段 17–18（T87–T99）已追加到 §4；P1 必须修复为 T87–T92（T87–T92 全部已完成），P2 建议修复为 T93–T99（T93–T99 全部已完成）；暂不修改/未来版本项见“审查整改不立项项”表。
-- SQL 方言适配器：`docs/sql-dialect.md` 已确认（Q-01～Q-05），阶段 19（T100–T102）待开始；来源为原「第一轮：SQL 方言 helper 分散」不立项项。
+- SQL 方言适配器：`docs/sql-dialect.md` 已确认（Q-01～Q-05），阶段 19（T100–T102）推进中；来源为原「第一轮：SQL 方言 helper 分散」不立项项。T100 已完成（`database/dialect.go` 新增 `Dialect`/常量/`ParseDialect`/`DialectorName`/`QuoteIdentifier`/`RebindPlaceholders`/`SupportsDeleteReturning`；`schema.go` 的 `NewSchema`/`validateDialect` 与 `schema_sql.go` 的 `quoteIdentifier` 委托适配器；`TestDialect` 覆盖解析/零值与 nil 安全/引用转义/占位符重写/能力判断）；T101–T102 待开始。
 - 设计文档：16 份模块文档与 `utils.md`、`auth.md` 数据库 RefreshStore 均已实现；`make.md` 的 CLI 改版已实现（T65–T67），`scaffold.md` 的默认完整版 + `--mini` 改版已实现（T68–T70；T60–T64 生成器部分与 T53–T55 最小脚手架已实现）；`app.md`、`scaffold.md` 与本文的 T84–T86 框架 `app` 装配改版已全部实现（其余文档：`config.md`、`logging.md`、`i18n.md`、`validation.md`、`web.md`、`routing.md`、`database.md`、`schema.md`、`redis.md`、`cache.md`、`queue.md`、`schedule.md`、`auth.md`、`filesystem.md`、`console.md`、`make.md`、`utils.md`）
 - 新需求 `scaffold.md`：按默认决策确认（Q-01～Q-06：命令名 `gsf`、最小可运行模板、`scaffold/_template/app` 内嵌、`--module` 默认目录名、默认 `go mod tidy`、`docs/app.md` 边界已改）；T53–T55 已完成（样板 `examples/scaffold/` 已删除，生成项目 E2E 通过）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）

@@ -341,11 +341,7 @@ func quoteTable(dialect, table string) string {
 }
 
 func quoteIdentifier(dialect, name string) string {
-	quote := `"`
-	if dialect == "mysql" {
-		quote = "`"
-	}
-	return quote + strings.ReplaceAll(name, quote, quote+quote) + quote
+	return Dialect(dialect).QuoteIdentifier(name)
 }
 
 func quoteColumns(dialect string, columns []string) string {

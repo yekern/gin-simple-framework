@@ -20,8 +20,9 @@ func runApp(t *testing.T, version string, args ...string) (int, string, string) 
 	errBuf := &bytes.Buffer{}
 	app := console.New("gsf", version, nil)
 	app.SetIO(in, out, errBuf)
-	if err := app.Register(&NewCommand{}); err != nil {
-		t.Fatalf("register new command: %v", err)
+	commands := append([]console.Command{&NewCommand{}}, makeCommands()...)
+	if err := app.Register(commands...); err != nil {
+		t.Fatalf("register commands: %v", err)
 	}
 	code := app.Run(context.Background(), args)
 	return code, out.String(), errBuf.String()

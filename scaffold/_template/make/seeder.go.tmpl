@@ -1,0 +1,17 @@
+package {{.Pkg}}
+
+import (
+	"context"
+
+	{{.ImportFactories}}
+	"gorm.io/gorm"
+)
+
+type {{.Type}} struct{}
+
+func ({{.Type}}) Name() string { return "{{.Table}}" }
+
+func ({{.Type}}) Run(ctx context.Context, db *gorm.DB) error {
+	_, err := factories.New{{.Base}}Factory().CreateMany(ctx, db, 10)
+	return err
+}

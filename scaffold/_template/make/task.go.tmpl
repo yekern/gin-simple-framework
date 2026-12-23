@@ -1,0 +1,16 @@
+package {{.Pkg}}
+
+import (
+	"context"
+
+	"github.com/yekern/gin-simple-framework/logging"
+	"github.com/yekern/gin-simple-framework/schedule"
+)
+
+// Register{{.Type}} 注册定时任务 {{.Snake}}；在 cmd/app 的 registerSchedule 中调用。
+func Register{{.Type}}(s *schedule.Schedule) {
+	s.Call("{{.Snake}}", func(ctx context.Context) error {
+		logging.From(ctx).Info("{{.Snake}}")
+		return nil
+	}).Daily()
+}

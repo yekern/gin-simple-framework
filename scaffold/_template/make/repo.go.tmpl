@@ -1,0 +1,23 @@
+package {{.Pkg}}
+
+import (
+	"context"
+
+	{{.ImportModel}}
+	"gorm.io/gorm"
+)
+
+// {{.Type}} 是 {{.Table}} 的应用层数据访问；复杂查询直接使用 *gorm.DB。
+type {{.Type}} struct {
+	db *gorm.DB
+}
+
+func New{{.Type}}(db *gorm.DB) *{{.Type}} {
+	return &{{.Type}}{db: db}
+}
+
+func (r *{{.Type}}) Get(ctx context.Context, id uint64) (model.{{.Base}}, error) {
+	var m model.{{.Base}}
+	err := r.db.WithContext(ctx).First(&m, id).Error
+	return m, err
+}

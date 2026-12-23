@@ -25,14 +25,17 @@ my-app/
 │   │   ├── app.go              # Options、App、New、Run、Close（唯一装配点）
 │   │   └── packages.go         # 内置 Package：Database/Redis/Cache/Queue/Filesystem
 │   ├── model/                  # gorm 模型（示例含 auth 的 AuthIdentifier/AuthPassword）
+│   ├── repo/                   # 可选：应用层数据访问（gsf make repo 生成；不是框架包）
+│   ├── service/                # 可选：跨 handler/command 复用的业务服务（gsf make service 生成）
 │   ├── handler/                # HTTP 控制器（返回 (any, error) 的 DataHandlerFunc；不读 env）
-│   ├── routes/                 # 路由注册：Register(r *routing.Engine, a *application.App) error
-│   └── service/                # 可选：跨 handler/command 复用的业务服务
+│   ├── middleware/             # 可选：业务中间件（gsf make middleware 生成；web.WrapMiddleware 挂载）
+│   └── routes/                 # 路由注册：Register(r *routing.Engine, a *application.App) error
 ├── commands/                   # 自定义 console 命令（一命令一文件 + commands.All(db)）
 ├── jobs/                       # 队列作业（一作业一文件 + jobs.All()）
+├── tasks/                      # 可选：定时任务注册函数（gsf make task 生成；在 registerSchedule 中调用）
 ├── migrations/                 # 数据库迁移（一迁移一文件；init 里 database.Register）
-├── factories/                  # 模型工厂（一模型一文件）
-├── seeders/                    # 填充（一 seeder 一文件 + seeders.All()）
+├── factories/                  # 模型工厂（一模型一文件；gsf make factory 生成）
+├── seeders/                    # 填充（一 seeder 一文件 + seeders.All()；gsf make seeder 生成）
 ├── lang/                       # i18n 消息（一语言一个 Go map 文件 + Messages()）
 ├── storage/                    # 运行期目录（logs/app/cache/sqlite），不提交 git
 ├── .env.example                # 配置键模板，提交 git；.env 不提交
@@ -50,6 +53,10 @@ my-app/
 | `commands/` | 每命令一个 struct + `Name/Description/Run`（可选 `Flags`）；`commands.All(db)` 返回列表，由 `Options.Commands` 注入依赖 |
 | `lang/` | `lang.ZHCN` / `lang.EN` 等 `map[string]string`；`lang.Messages()` 返回 `map[string]map[string]string` |
 | `internal/handler` | 只写 `(any, error)`；不拼响应封套、不手工 `c.JSON`（文件/流式响应例外） |
+| `internal/repo` | 可选应用层数据访问（`gsf make repo` 生成）：包装 `*gorm.DB` 的薄结构；框架 `database` 包仍直接返回 `*gorm.DB`，复杂查询直接用 gorm |
+| `internal/service` | 跨 handler/command 的业务逻辑（`gsf make service` 生成），依赖通过构造注入 |
+| `internal/middleware` | 业务中间件 `func(c *web.Context)`（`gsf make middleware` 生成）；路由或组用 `web.WrapMiddleware(...)` 挂载 |
+| `tasks/` | 定时任务注册函数（`gsf make task` 生成 `RegisterXxx(s *schedule.Schedule)`）；在 `Options.Schedule` / `registerSchedule` 中调用 |
 | `internal/routes` | `Register(r *routing.Engine, a *application.App) error`，依赖从 `App` 取；可按需读取 `a.Env` 做 auth 等业务装配（如手动构造 JWT guard）；返回 error 中止启动 |
 | `storage/` | `FILESYSTEM_ROOT`（默认 `storage/app`）、`LOG_FILE`（`storage/logs/app.log`）、`CACHE_FILE_PATH`（`storage/cache`）都放这里；加入 `.gitignore` |
 
@@ -428,7 +435,7 @@ examples/app/
 - 不把框架模块绑死在 app 包：`internal/application` 属于应用骨架代码（每个项目可改）；框架包之间互不依赖，应用层负责组装；
 - 不做单二进制“全模式一次启动”：默认一个进程一个角色（`serve` / `queue:work` / `schedule:run`）；worker 和调度不随 HTTP 启动（需要本地同时跑可起多个进程或用进程管理器）；
 - 外部模块按 `Packages` 显式启用：未启用时不读对应配置、不连接、不注册相关内置命令；核心与未启用外部模块时 `./app --help`/`list` 无需外部服务；已启用模块的启动仍是急切连接（配置错误/连接失败在启动时暴露），因此启用 DB/Redis 时 `--help`/`list` 也要求它们可用（需要时可改为惰性）；
-- 热重载、make:* 代码生成不在本骨架范围；新项目脚手架是独立工具，见 [scaffold.md](scaffold.md)（不改变本骨架与 `Options` 装配）；
+- 热重载不在本骨架范围；新项目脚手架见 [scaffold.md](scaffold.md)，业务文件用 `gsf make <kind>` 生成（CLI 改版评审中，见 [make.md](make.md)）；两者都不改变本骨架与 `Options` 装配；
 - 不内置 Dockerfile/docker-compose/systemd/K8s 清单、CI 配置、部署脚本；文档只给同一镜像不同 command 的部署方式；
 - 不在 HTTP 服务启动时自动迁移/填充/启动 worker/调度器；
 - 不在日志/错误里输出密码、DSN、token；`JWT_SECRET` 由部署方提供。
@@ -470,6 +477,6 @@ examples/app/
 | 启动依赖 | 已启用的外部模块在 `New` 时急切连接（失败即启动失败）；未启用模块不初始化；零外部依赖时可启动并正常 `serve`/`list`/`--help` |
 | 扩展模块 | 新增外部子系统 = 实现 `Package`（Name/Configure/Init）+ 可选 `CommandPackage` + 构造函数 + 在 `Options.Packages` 加一行；Init 用 `a.OnClose` 登记清理；不改 `New` 的循环；同一 Package 实例顺序复用两次 New 互不干扰 |
 | 测试方式 | 使用 `application.New` 时不改全局 logger；HTTP 测试用 `httptest`；真实监听测试用 `web.Server.Serve` + 随机端口；时间相关用注入的 Now/固定时间 |
-| 目录约定 | `cmd/app/`、`internal/{application,model,handler,routes,service}`、`commands/`、`jobs/`、`migrations/`、`factories/`、`seeders/`、`lang/`、`storage/` |
+| 目录约定 | `cmd/app/`、`internal/{application,model,repo,service,handler,middleware,routes}`、`commands/`、`jobs/`、`tasks/`、`migrations/`、`factories/`、`seeders/`、`lang/`、`storage/` |
 | 依赖方向 | `cmd/app` → `internal/application` → 框架包；`internal/routes` 可读 `*application.App`；框架包不依赖应用代码；handler 不读 env，路由按需读注入的 `a.Env`（如手动装配 auth） |
-| 不做 | DI 容器、自动发现/反射、热重载、单进程同时跑全部角色、Docker/K8s 清单；不做按请求惰性连接外部服务（已启用模块在启动时连接）；脚手架见 [scaffold.md](scaffold.md) |
+| 不做 | DI 容器、自动发现/反射、热重载、单进程同时跑全部角色、Docker/K8s 清单；不做按请求惰性连接外部服务（已启用模块在启动时连接）；脚手架见 [scaffold.md](scaffold.md)、代码生成见 [make.md](make.md) |

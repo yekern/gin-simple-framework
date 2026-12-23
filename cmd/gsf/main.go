@@ -23,7 +23,8 @@ func main() {
 	defer stop()
 
 	app := console.New("gsf", appVersion(), nil)
-	if err := app.Register(&NewCommand{}); err != nil {
+	commands := append([]console.Command{&NewCommand{}}, makeCommands()...)
+	if err := app.Register(commands...); err != nil {
 		fmt.Fprintln(os.Stderr, "register command:", err)
 		os.Exit(1)
 	}

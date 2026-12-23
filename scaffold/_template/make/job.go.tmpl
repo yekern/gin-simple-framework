@@ -1,0 +1,16 @@
+package {{.Pkg}}
+
+import (
+	"context"
+
+	"github.com/yekern/gin-simple-framework/logging"
+)
+
+type {{.Type}} struct{}
+
+func ({{.Type}}) JobName() string { return "{{.Snake}}" }
+
+func ({{.Type}}) Handle(ctx context.Context) error {
+	logging.From(ctx).Info("{{.Snake}}")
+	return nil
+}

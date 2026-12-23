@@ -2,6 +2,25 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.5.0 - 2026-12-23
+
+### 新增
+
+- **`gsf make:*` 代码生成**：`gsf` CLI 新增 11 个生成命令，在 `gsf` 项目内生成可编译的单文件代码；支持子包路径（`<subpath>/<Name>`，如 `gsf make:handler admin/user` → `internal/handler/admin/user.go`，`package admin`）。
+  - `make:model`、`make:migration`（`--create`/`--table`，按名字推导建表/改表/空迁移）、`make:repo`、`make:service`、`make:handler`、`make:job`（队列作业）、`make:task`（定时任务）、`make:command`、`make:factory`、`make:seeder`、`make:middleware`。
+  - 生成器 API `scaffold.Make`（`MakeOptions`/`MakeResult`/`MakeKind`）+ 内嵌模板 `scaffold/_template/make/*.go.tmpl`；从当前目录向上找 `go.mod` 读取模块路径；只创建新文件（`O_EXCL`，不覆盖），不修改已有文件，需要注册的地方输出 `next:` 提示。
+  - 分层模板链 `model → repo → service → handler`、`model → factory → seeder`；前置文件缺失时返回明确错误并提示先运行的 `make` 命令；子包跨目录引用使用显式 import 别名。
+  - 示例样板 `examples/make/`（根包 `user` 与 `admin/role` 子包链）可整体编译。
+
+### 文档
+
+- 新增 [`docs/make.md`](docs/make.md)（状态 `已实现`）；`docs/README.md` 索引与阶段更新；`docs/scaffold.md`、`docs/app.md` 补充 `gsf make:*` 与生成目录约定；`docs/tasks.md` 追加阶段 9（T60–T64，全部已完成）。
+
+### 验证
+
+- `go test -count=1 -v ./scaffold -run '^(TestMakeModel|TestMakeMigration|TestMakeLayered|TestMakeJobsTasksCommands|TestMakeDatabaseMiddleware|TestMakeNames|TestMakeExamples|TestMakeGeneratedProject)$'` 通过。
+- `go test -count=1 -v ./cmd/gsf -run '^TestMake'` 通过；`go build -o /dev/null ./examples/make/...`、`go build -o /dev/null ./cmd/gsf` 通过；`go vet ./scaffold ./cmd/gsf`、`gofmt` 通过。
+
 ## 1.4.0 - 2026-12-23
 
 ### 文档

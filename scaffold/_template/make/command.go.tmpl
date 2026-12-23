@@ -1,0 +1,19 @@
+package {{.Pkg}}
+
+import (
+	"context"
+
+	"github.com/yekern/gin-simple-framework/console"
+	"github.com/yekern/gin-simple-framework/logging"
+)
+
+type {{.Type}} struct{}
+
+func (c *{{.Type}}) Name() string { return "{{.Command}}" }
+
+func (c *{{.Type}}) Description() string { return "执行 {{.Command}}" }
+
+func (c *{{.Type}}) Run(ctx context.Context, cmd *console.Context) error {
+	logging.From(ctx).Info("{{.Command}}")
+	return nil
+}

@@ -1,0 +1,16 @@
+package {{.Pkg}}
+
+import (
+	"github.com/yekern/gin-simple-framework/database"
+	{{.ImportModel}}
+)
+
+type {{.Type}} struct{}
+
+func ({{.Type}}) Definition(f *database.Faker) model.{{.Base}} {
+	return model.{{.Base}}{}
+}
+
+func New{{.Type}}() *database.Factory[model.{{.Base}}] {
+	return database.NewFactory({{.Type}}{}.Definition)
+}

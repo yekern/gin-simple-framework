@@ -1,0 +1,8 @@
+package {{.Pkg}}
+
+import "github.com/yekern/gin-simple-framework/web"
+
+// {{.Type}} 是业务中间件；在路由或路由组上用 web.WrapMiddleware({{.Pkg}}.{{.Type}}) 挂载。
+func {{.Type}}(c *web.Context) {
+	c.Next()
+}

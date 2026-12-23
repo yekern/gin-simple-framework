@@ -1,0 +1,21 @@
+package {{.Pkg}}
+
+import (
+	"context"
+
+	{{.ImportModel}}
+	{{.ImportRepo}}
+)
+
+// {{.Type}} 放跨 handler/command 复用的业务逻辑。
+type {{.Type}} struct {
+	repo *repo.{{.Base}}Repo
+}
+
+func New{{.Type}}(r *repo.{{.Base}}Repo) *{{.Type}} {
+	return &{{.Type}}{repo: r}
+}
+
+func (s *{{.Type}}) Get(ctx context.Context, id uint64) (model.{{.Base}}, error) {
+	return s.repo.Get(ctx, id)
+}

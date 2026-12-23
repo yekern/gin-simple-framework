@@ -2,6 +2,7 @@
 
 > 状态：已实现｜日期：2026-12-23
 > 实现：`cmd/gsf/`（CLI）与 `scaffold/`（生成器 + `_template/app` 内嵌模板）；样板 `examples/scaffold/` 已在 T54 删除
+> CLI 改版：`cmd/gsf` 的 cobra 子命令改版评审中，见 [make.md](make.md)（T65–T67）
 > 关联文档：[app.md](app.md)、[console.md](console.md)
 > 确认方式：按默认决策确认（Q-01～Q-06 全部采用默认值）
 
@@ -29,7 +30,7 @@
 - 模板用 `//go:embed` 编进 CLI 二进制；生成项目不依赖本机框架源码目录，除 `go mod tidy` 拉依赖外无需网络。
 - 生成时统一改写模块路径与应用名；目标目录非空拒绝覆盖。
 - 生成项目写入的框架版本与 CLI 版本一致（从 build info 取）；本地 `(devel)`/`+dirty` 构建不写版本，交给 `go mod tidy` 解析。
-- `gsf` 本身是 `console.Application`：用法错误退出码 2、普通错误退出码 1。
+- `gsf` CLI 约定：用法错误退出码 2、普通错误退出码 1；CLI 入口改版（console → cobra，仅 `cmd/gsf`）见 [make.md](make.md)（评审中，待确认）。
 
 ## 3. 目标 / 非目标
 
@@ -43,7 +44,7 @@
 **非目标**
 
 - 不做交互式问答向导、模板市场、远程模板下载、多模板目录、`--demo` 选项；
-- 不做热重载、`make:*` 代码生成、项目升级/模板同步工具；
+- 不做热重载、项目升级/模板同步工具；`gsf make` 代码生成见 [make.md](make.md)（不改变本脚手架模板）；
 - 不自动 `git init` / `git commit`；
 - 不改框架运行库行为，不把 `internal/application` 移入框架包（它仍是新项目自己的骨架代码）。
 
@@ -59,7 +60,7 @@
 - **FR-04 模板改写**：模板内模块前缀 `github.com/yekern/gin-simple-framework/examples/app` 替换为 `--module`；`.env.example` 的 `APP_NAME=my-app` 改为目录名；写入 `go.mod` 与 `.gitignore`。
 - **FR-05 框架版本**：安装版 CLI 写入 `require github.com/yekern/gin-simple-framework <version>`（与 CLI 版本一致）；`(devel)`/`+dirty` 构建不写 `require`，交给 `go mod tidy` 解析。
 - **FR-06 依赖整理**：默认执行 `go mod tidy`；失败返回错误并保留已生成文件；`--no-tidy` 不执行。
-- **FR-07 输出**：成功输出 `created <dir> (<n> files)` 与下一步命令 `cd <dir> && go run ./cmd/app`；错误由 console 统一输出 `error: ...`，命令不重复打印。
+- **FR-07 输出**：成功输出 `created <dir> (<n> files)` 与下一步命令 `cd <dir> && go run ./cmd/app`；错误由 `gsf` CLI 入口统一输出 `error: ...`，命令不重复打印（入口实现见 [make.md](make.md) 的 CLI 改版）。
 - **FR-08 开箱可运行**：生成的项目无 `.env`、不启动 MySQL/Redis 时，`go run ./cmd/app --help` 成功、`serve` 可响应 `GET /ping`。
 
 ## 6. 设计
@@ -112,21 +113,29 @@ func Generate(ctx context.Context, opts Options) (*Result, error)
 - 不做 Go 模块路径合法性校验（由 `go mod tidy`/`go build` 报错）；
 - 每次调用只读模板 `embed.FS`，可并发调用不同目录。
 
-### 6.3 CLI `cmd/gsf`
+### 6.3 CLI `cmd/gsf`（CLI 改版目标，评审中）
 
-- `cmd/gsf/main.go`：`signal.NotifyContext(SIGINT, SIGTERM)` → `console.New("gsf", version, nil)` → 注册 `&NewCommand{}` → `Run`；
-- `cmd/gsf/new.go`：`NewCommand` 实现 `Name/Description/Flags/Run`：
-  - `Flags`：`--module`（string）、`--no-tidy`（bool）；flag 必须写在位置参数前（标准库 `flag` 规则）；
-  - `Run`：`cmd.NArg() != 1` → `console.Usagef(...)`（退出码 2）；否则调用 `scaffold.Generate`；成功 `cmd.Linef` 输出 `created %s (%d files)` 与 `next: cd %s && go run ./cmd/app`；
-  - 框架版本：`debug.ReadBuildInfo()` 的 `Main.Version`；为空、`(devel)` 或含 `+dirty` 时传空字符串；`--version` 用同一版本（`dev` 缺省）。
+> 当前实现仍是 `console.Application` + `gsf new` / `gsf make:*`；T66 完成后替换为以下 cobra 结构，命令细节与待确认项见 [make.md](make.md)。
 
-### 6.4 文件布局（最终）
+- `cmd/gsf/main.go`：`signal.NotifyContext(SIGINT, SIGTERM)` → cobra root `ExecuteContext(ctx)`；设置 `Version`（输出 `gsf <version>`）与 `SilenceUsage`/`SilenceErrors`，由入口统一输出错误并映射退出码（用法 2 / 运行 1）；
+- `cmd/gsf/new.go`：`new` 子命令，恰好 1 个位置参数；`--module`（string）、`--no-tidy`（bool），pflag 允许 flag 写在位置参数前后；
+  - 调用 `scaffold.Generate`；成功输出 `created %s (%d files)` 与 `next: cd %s && go run ./cmd/app`；
+  - 框架版本：`debug.ReadBuildInfo()` 的 `Main.Version`；为空、`(devel)` 或含 `+dirty` 时传空字符串；`--version` 用同一版本（`dev` 缺省）；
+- `cmd/gsf/make.go` / `cmd/gsf/make_migration.go`：`make` 父命令与 11 个生成器子命令，调用 `scaffold.Make`；`migration` 的 `--create`/`--table` 互斥；参数/flag 校验与错误分类见 [make.md](make.md) 的 CLI 设计；
+- `cmd/gsf/errors.go`：`usageError` 与运行错误分类；`cmd/gsf/project.go`：向上查找 `go.mod`。
+
+### 6.4 文件布局（CLI 改版后，计划）
 
 ```text
 cmd/gsf/
 ├── main.go
+├── errors.go
+├── project.go
 ├── new.go
-└── new_test.go
+├── make.go
+├── make_migration.go
+├── new_test.go
+└── make_test.go
 scaffold/
 ├── scaffold.go
 ├── scaffold_test.go
@@ -134,7 +143,7 @@ scaffold/
 └── _template/app/...
 ```
 
-生成器与模板已在 T53 迁入 `scaffold/scaffold.go` 与 `scaffold/_template/app`；样板 `main.go` 在 T54 提升为 `cmd/gsf/`，样板目录 `examples/scaffold/` 已删除。
+生成器与模板已在 T53 迁入 `scaffold/scaffold.go` 与 `scaffold/_template/app`；样板 `main.go` 在 T54 提升为 `cmd/gsf/`，样板目录 `examples/scaffold/` 已删除。`make` 生成器的 `scaffold/make*.go` 拆分见 [make.md](make.md)。
 
 ## 7. 默认值（已确认）
 
@@ -157,7 +166,7 @@ scaffold/
 |---|---|---|
 | 生成成功 | 临时目录生成 7 个文件（`.env.example`、`.gitignore`、`go.mod`、`cmd/app/main.go`、`internal/application/{app,packages}.go`、`internal/routes/routes.go`）；Go 文件无旧模块前缀；`APP_NAME=<目录名>`；`go.mod` 含 module、go 1.27.3 与（传入版本时）framework require | `go test -count=1 -v ./scaffold -run '^(TestGenerate|TestTemplate)$'` |
 | 目录安全与默认值 | 缺 dir/非空目录/文件目标报错且不写入；空目录可用；`--module` 缺省=目录名；tidy 失败保留文件 | `go test -count=1 -v ./scaffold -run '^TestGenerateErrors$'` |
-| CLI 行为 | `gsf --help`/`gsf new --help` 正常；缺参/多参退出码 2；成功输出 created 与 next；`--no-tidy` 生效；`--version` 输出 `gsf <version>` | `go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand|TestNewErrors|TestVersion)$'` |
+| CLI 行为 | `gsf --help`/`gsf new --help` 正常（cobra 格式）；缺参/多参退出码 2；成功输出 created 与 next；`--no-tidy` 生效；`--version` 输出 `gsf <version>`；错误 stderr 以 `error: ` 开头；`gsf list` 按未知命令退出 2（CLI 改版后） | `go test -count=1 -v ./cmd/gsf -run '^(TestNewCommand|TestNewErrors|TestVersion)$'` |
 | 生成项目可编译运行 | 生成项目加本地 `replace` 后 `go mod tidy`、`go build ./cmd/app` 成功；`./app --help` 成功（无 `.env`/Redis 依赖）；`./app serve` 响应 `GET /ping` 并优雅退出 | `go test -count=1 -v ./scaffold -run '^TestGeneratedProject$'` |
 | 并发生成 | 并发调用不同目录互不干扰，`-race` 通过 | `go test -race -count=1 ./scaffold -run '^TestGenerate$'` |
 | 构建与文档 | `go build ./cmd/gsf` 通过；`docs/app.md` 边界更新、`docs/README.md`、`CHANGELOG.md`、本文档状态 `已实现` | T55 验收命令（见 `tasks.md`） |

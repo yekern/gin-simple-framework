@@ -1,0 +1,20 @@
+package {{.Pkg}}
+
+import (
+	"context"
+
+	"github.com/yekern/gin-simple-framework/database"
+)
+
+// {{.Type}} 对应迁移 {{.MigrationID}}。
+type {{.Type}} struct{}
+
+func ({{.Type}}) Up(ctx context.Context, s *database.Schema) error {
+	return nil
+}
+
+func ({{.Type}}) Down(ctx context.Context, s *database.Schema) error {
+	return nil
+}
+
+func init() { database.Register("{{.MigrationID}}", {{.Type}}{}) }

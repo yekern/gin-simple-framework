@@ -140,6 +140,21 @@ func Token(c *web.Context) string {
 	return token
 }
 
+// Rotate generates a new token, immediately writes a fresh signed cookie, and
+// updates the token stored in the request context. Call it before writing the
+// response, for example after login or logout.
+func (p *Protector) Rotate(c *web.Context) error {
+	if c == nil || c.Context == nil {
+		return errors.New("csrf: nil context")
+	}
+	token, err := p.issue(c)
+	if err != nil {
+		return err
+	}
+	c.Set(tokenContextKey, token)
+	return nil
+}
+
 func (p *Protector) issue(c *web.Context) (string, error) {
 	token, err := generateToken()
 	if err != nil {

@@ -150,12 +150,14 @@ func Open(cfg Config, deps Dependencies) (*Manager, error) {
 		if deps.Redis == nil {
 			return nil, errors.New("session: redis driver requires a redis manager")
 		}
-		if _, err := deps.Redis.Client(normalized.RedisConnection); err != nil {
+		client, err := deps.Redis.Client(normalized.RedisConnection)
+		if err != nil {
 			return nil, fmt.Errorf("session: %w", err)
 		}
+		return New(NewRedisStore(client), deps.Cookie, normalized, deps.Logger)
+	default:
+		return nil, fmt.Errorf("session: unknown driver %q", normalized.Driver)
 	}
-
-	return nil, fmt.Errorf("session: driver %q is not available", normalized.Driver)
 }
 
 // New builds a Manager around an explicit Store. It validates cfg, the store,

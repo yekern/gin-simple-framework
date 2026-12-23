@@ -423,5 +423,13 @@ func TestNew(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "unknown connection") {
 			t.Fatalf("expected unknown connection error, got %v", err)
 		}
+
+		mgr, err := Open(cfg, Dependencies{Cookie: jar, Redis: redisMgr})
+		if err != nil {
+			t.Fatalf("Open redis: %v", err)
+		}
+		if _, ok := mgr.store.(*RedisStore); !ok {
+			t.Fatalf("store type = %T, want *RedisStore", mgr.store)
+		}
 	})
 }

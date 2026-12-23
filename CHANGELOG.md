@@ -2,6 +2,23 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.16.0 - 2026-12-23
+
+### 新增
+
+- **独立 `csrf` 包**：新增 `github.com/yekern/gin-simple-framework/csrf`，提供基于 `cookie.Jar` 签名 Cookie 的无状态双提交 CSRF 保护；不进入 `app` 装配，不读取 `CSRF_*` 环境变量。
+- `csrf.Options`/`Protector`/`New`：默认 `Cookie=XSRF-TOKEN`、`Header=X-CSRF-TOKEN`、`CookieHeader=X-XSRF-TOKEN`、`Field=_token`、`Lifetime=2h`；校验名称、时长与 `cookie.Jar` 可签名（未配置 `COOKIE_KEY` 返回错误）。
+- 安全方法 `GET`/`HEAD`/`OPTIONS`/`TRACE` 自动签发/复用签名令牌 Cookie（`HttpOnly=false`、属性继承 Jar、过期/篡改重签）；`Token(c)` 读取上下文原始 token。
+- 非安全方法校验有效 Cookie 与匹配 token：`X-CSRF-TOKEN`、`X-XSRF-TOKEN`、表单 `_token`（urlencoded/multipart，1 MiB 上限并完整恢复 body），常量时间比较；失败设置 `X-CSRF-Error: token-mismatch` 并返回 `40300` 封套；拒绝 query/JSON token。
+- `Rotate(c)` 生成新 token、立即写新签名 Cookie 并更新上下文 `Token(c)`。
+- 新示例 `examples/csrf`（表单提交与令牌轮换）与 `.env.example`。
+
+### 验证
+
+- `go test -count=1 -v ./csrf -run '^(TestOptions|TestIssue|TestErrors|TestProtect|TestFormBody|TestRotate)$'`；`go test -count=1 ./csrf`。
+- `go build -o /dev/null ./examples/csrf`；`go vet ./csrf ./examples/csrf`；`test -z "$(gofmt -l csrf examples/csrf)"`。
+- 文档同步：`docs/csrf.md` 状态改为 `已实现`，`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md` 更新（阶段 22 csrf 完成并归档）。
+
 ## 1.15.0 - 2026-12-23
 
 ### 新增

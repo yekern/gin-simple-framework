@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T111）
+# 已完成任务归档（T01–T115）
 
 > 状态：已废弃｜日期：2026-12-23
-> 说明：阶段 0–21 全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–22 全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–21，T01–T111）
+（原 `docs/tasks.md` §3；阶段 0–22，T01–T115）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -34,9 +34,11 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 Cookie：   T103 配置/Jar/普通 Cookie → T104 签名/加密与错误 → T105 示例/文档/CHANGELOG
 Session：  T106 配置/数据/MemoryStore → T107 中间件生命周期 → T108 Flash/ID 轮换
           → T109 DatabaseStore → T110 RedisStore → T111 示例/文档/CHANGELOG
+CSRF：     T112 选项/构造/安全请求签发 → T113 非安全校验与表单恢复
+          → T114 Rotate → T115 示例/文档/CHANGELOG
 ```
 
-## 历史任务清单（阶段 0–21）
+## 历史任务清单（阶段 0–22）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -284,12 +286,24 @@ Session：  T106 配置/数据/MemoryStore → T107 中间件生命周期 → T1
 | T110 | `RedisStore`：`NewRedisStore` 复用 `*redis.Client`，key `<连接前缀>session:<id>`，Load（`redis.ErrNotFound` 返回 found=false）、Save 带 TTL、Delete；miniredis 单元测试（含 TTL 过期与连接前缀叠加）+ 集群集成测试按 `TEST_REDIS_CLUSTER_ADDRS` 跳过 | `session/redis.go`、`session/redis_test.go` | T106 | `go test -count=1 -v ./session -run '^TestStoreRedis$'`；`go test -count=1 -v ./session -run '^TestRedisCluster$'`（未设环境变量时 skip 并注明） | 已完成 |
 | T111 | 收尾：`examples/session` 编译通过；`docs/session.md` 状态改 `已实现`；`docs/README.md`、`docs/configuration.md`（新增可选 `SESSION_*` 汇总）、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/session/**`、`docs/session.md`、`docs/README.md`、`docs/configuration.md`、`docs/tasks.md`、`CHANGELOG.md` | T106–T110 | `go test -count=1 -v ./session -run '^(TestConfig\|TestNew\|TestData\|TestStoreMemory\|TestMiddleware\|TestFlash\|TestRegenerate\|TestStoreDatabase\|TestStoreRedis)$'`；`go test -race -count=1 ./session -run '^TestStoreMemory$'`；`go build -o /dev/null ./examples/session`；`go vet ./session ./examples/session`；`test -z "$(gofmt -l session examples/session)"` | 已完成 |
 
+### 阶段 22：csrf（T112–T115，已完成）
+
+> 设计依据：[`csrf.md`](../csrf.md)（`已实现`）。基于 `cookie.Jar` 签名 Cookie 的无状态双提交保护，不依赖 Session；所有非安全方法强制校验 token；失败返回 `40300` 封套与 `X-CSRF-Error: token-mismatch`。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T112 | `csrf.Options`/`Protector`/`New`（默认名与 Lifetime、负数/非法名错误、校验 Jar 可签名，未配置 `COOKIE_KEY` 返回错误）；安全方法 GET/HEAD/OPTIONS/TRACE 签发/复用 `XSRF-TOKEN` 签名 Cookie（HttpOnly=false、属性继承 Jar、过期/篡改重签）；`Token(c)` 读写上下文（未挂载返回空）；错误文本不含 token/Cookie/签名 | `csrf/csrf.go`、`csrf/token.go`、`csrf/options_test.go`、`csrf/issue_test.go` | T104 | `go test -count=1 -v ./csrf -run '^(TestOptions\|TestIssue\|TestErrors)$'` | 已完成 |
+| T113 | 非安全方法校验：`X-CSRF-TOKEN` 原始 token、`X-XSRF-TOKEN` 签名 Cookie 值、表单 `_token`（urlencoded/multipart，读取上限 1 MiB 且完整恢复 body）；query/JSON body token 不接受；常量时间比较；失败写 `X-CSRF-Error: token-mismatch`、`c.Fail(40300)` 并 Abort（handler 不执行）；Cookie 缺失/过期/篡改拒绝 | `csrf/csrf.go`、`csrf/token.go`、`csrf/protect_test.go`、`csrf/form_test.go` | T112 | `go test -count=1 -v ./csrf -run '^(TestProtect\|TestFormBody)$'` | 已完成 |
+| T114 | `Rotate(c)`：生成新 token、立即写新签名 Cookie 并更新上下文 `Token(c)`；旧 token 下一次非安全请求失败；响应写出前生效 | `csrf/csrf.go`、`csrf/csrf_test.go` | T113 | `go test -count=1 -v ./csrf -run '^TestRotate$'` | 已完成 |
+| T115 | 收尾：`examples/csrf` 编译通过；`docs/csrf.md` 状态改 `已实现`；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/csrf/**`、`docs/csrf.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T112–T114 | `go test -count=1 -v ./csrf -run '^(TestOptions\|TestIssue\|TestErrors\|TestProtect\|TestFormBody\|TestRotate)$'`；`go build -o /dev/null ./examples/csrf`；`go vet ./csrf ./examples/csrf`；`test -z "$(gofmt -l csrf examples/csrf)"` | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
 
 - 审查整改计划：阶段 17–18（T87–T99）已追加到 §4；P1 必须修复为 T87–T92（T87–T92 全部已完成），P2 建议修复为 T93–T99（T93–T99 全部已完成）；暂不修改/未来版本项见“审查整改不立项项”表。
 - SQL 方言适配器：`docs/sql-dialect.md` 已实现（Q-01～Q-05 按默认决策确认），阶段 19（T100–T102）已完成；来源为原「第一轮：SQL 方言 helper 分散」不立项项。T100 已完成（`database/dialect.go` 新增 `Dialect`/常量/`ParseDialect`/`DialectorName`/`QuoteIdentifier`/`RebindPlaceholders`/`SupportsDeleteReturning`；`schema.go` 的 `NewSchema`/`validateDialect` 与 `schema_sql.go` 的 `quoteIdentifier` 委托适配器；`TestDialect` 覆盖解析/零值与 nil 安全/引用转义/占位符重写/能力判断）；T101 已完成（cache/queue `resolve` 返回 `database.Dialect` 并删除重复的引用/占位符 helper，auth `Consume` 用 `ParseDialect` + `SupportsDeleteReturning` 分发，`cache/database_test.go` helper 调用改传 `database.Dialect`，SQL 与错误文案不变）；T102 已完成（同步 `docs/database.md`/`schema.md`/`cache.md`/`queue.md`/`auth.md`、`docs/sql-dialect.md` 状态 `已实现`、`docs/README.md`、`AGENTS.md`（20 份模块文档、版本 1.13.0）、`docs/tasks.md` 与 `CHANGELOG.md` 1.13.0）。
 - Session：`docs/session.md` 已实现（阶段 21，T106–T111 已完成）。新增独立 `session` 包（`Config`/`ConfigFromEnv`、`Open`/`New`、`Manager.Middleware`、`Session` 数据/Flash/ID 轮换、`MemoryStore`/`DatabaseStore`/`RedisStore`、`CreateTable`/`DropTable`/`PurgeExpired`）；不进入 `app` 装配；`examples/session` 可编译；`docs/configuration.md` 新增 `SESSION_*` 汇总；`CHANGELOG.md` 1.15.0。
+- CSRF：`docs/csrf.md` 已实现（阶段 22，T112–T115 已完成）。新增独立 `csrf` 包（`Options`/`Protector`/`New`、安全方法签名 Cookie 签发与复用、非安全方法请求头/表单校验与 body 恢复、`Token`/`Rotate`）；不进入 `app` 装配；`examples/csrf` 可编译；`CHANGELOG.md` 1.16.0。
 - 设计文档：20 份模块设计文档与 `utils.md`、`auth.md` 数据库 RefreshStore 均已实现；`make.md` 的 CLI 改版已实现（T65–T67），`scaffold.md` 的默认完整版 + `--mini` 改版已实现（T68–T70；T60–T64 生成器部分与 T53–T55 最小脚手架已实现）；`app.md`、`scaffold.md` 与本文的 T84–T86 框架 `app` 装配改版已全部实现（文档清单：`config.md`、`logging.md`、`i18n.md`、`validation.md`、`web.md`、`routing.md`、`database.md`、`schema.md`、`sql-dialect.md`、`redis.md`、`cache.md`、`queue.md`、`schedule.md`、`auth.md`、`filesystem.md`、`console.md`、`app.md`、`scaffold.md`、`make.md`、`utils.md`）
 - 新需求 `scaffold.md`：按默认决策确认（Q-01～Q-06：命令名 `gsf`、最小可运行模板、`scaffold/_template/app` 内嵌、`--module` 默认目录名、默认 `go mod tidy`、`docs/app.md` 边界已改）；T53–T55 已完成（样板 `examples/scaffold/` 已删除，生成项目 E2E 通过）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](../reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）

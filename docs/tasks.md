@@ -1,10 +1,10 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-23
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；csrf/view 为 `已确认`，T115–T118 待实现）
-> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T111，阶段 0–21，只读）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；view 为 `已确认`，T116–T118 待实现）
+> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T115，阶段 0–22，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**阶段 22（csrf）**进行中（T112–T114 已完成，T115 待开始）；阶段 23（view）已规划待开始；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：**阶段 23（view）**待开始；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -43,36 +43,23 @@
 
 ## 3. 阶段总览
 
-已完成阶段：阶段 0–21（T01–T111），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+已完成阶段：阶段 0–22（T01–T115），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
-当前阶段：阶段 22（csrf）进行中（T112–T114 已完成，T115 待开始）；阶段 23（view）已规划待开始。新阶段按依赖顺序在此登记：
+当前阶段：阶段 23（view）待开始。新阶段按依赖顺序在此登记：
 
 ```text
-阶段 22：csrf    —— T112 选项/构造/安全请求签发 → T113 非安全校验与表单恢复
-                    → T114 Rotate → T115 示例/文档/CHANGELOG
 阶段 23：view    —— T116 配置/扫描/独立编译布局 → T117 Render/Write/并发 → T118 示例/文档/CHANGELOG
 ```
 
 ## 4. 任务清单
 
-当前未完成任务：阶段 22–23（csrf/view，T115–T118）。新阶段在此按顺序追加小节与表格，列固定为：
+当前未完成任务：阶段 23（view，T116–T118）。新阶段在此按顺序追加小节与表格，列固定为：
 
 ```text
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 ```
 
 阶段全部完成后，把该阶段的标题、说明与任务表整段迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，§3 只保留一行完成记录。
-
-### 阶段 22：csrf（已确认，T112–T114 已完成，T115 待开始）
-
-> 设计依据：[`csrf.md`](csrf.md)（`已确认`）。基于 `cookie.Jar` 签名 Cookie 的无状态双提交保护，不依赖 Session；所有非安全方法强制校验 token；失败返回 `40300` 封套与 `X-CSRF-Error: token-mismatch`。
-
-| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
-|---|---|---|---|---|---|
-| T112 | `csrf.Options`/`Protector`/`New`（默认名与 Lifetime、负数/非法名错误、校验 Jar 可签名，未配置 `COOKIE_KEY` 返回错误）；安全方法 GET/HEAD/OPTIONS/TRACE 签发/复用 `XSRF-TOKEN` 签名 Cookie（HttpOnly=false、属性继承 Jar、过期/篡改重签）；`Token(c)` 读写上下文（未挂载返回空）；错误文本不含 token/Cookie/签名 | `csrf/csrf.go`、`csrf/token.go`、`csrf/options_test.go`、`csrf/issue_test.go` | T104 | `go test -count=1 -v ./csrf -run '^(TestOptions\|TestIssue\|TestErrors)$'` | 已完成 |
-| T113 | 非安全方法校验：`X-CSRF-TOKEN` 原始 token、`X-XSRF-TOKEN` 签名 Cookie 值、表单 `_token`（urlencoded/multipart，读取上限 1 MiB 且完整恢复 body）；query/JSON body token 不接受；常量时间比较；失败写 `X-CSRF-Error: token-mismatch`、`c.Fail(40300)` 并 Abort（handler 不执行）；Cookie 缺失/过期/篡改拒绝 | `csrf/csrf.go`、`csrf/token.go`、`csrf/protect_test.go`、`csrf/form_test.go` | T112 | `go test -count=1 -v ./csrf -run '^(TestProtect\|TestFormBody)$'` | 已完成 |
-| T114 | `Rotate(c)`：生成新 token、立即写新签名 Cookie 并更新上下文 `Token(c)`；旧 token 下一次非安全请求失败；响应写出前生效 | `csrf/csrf.go`、`csrf/csrf_test.go` | T113 | `go test -count=1 -v ./csrf -run '^TestRotate$'` | 已完成 |
-| T115 | 收尾：`examples/csrf` 编译通过；`docs/csrf.md` 状态改 `已实现`；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/csrf/**`、`docs/csrf.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T112–T114 | `go test -count=1 -v ./csrf -run '^(TestOptions\|TestIssue\|TestErrors\|TestProtect\|TestFormBody\|TestRotate)$'`；`go build -o /dev/null ./examples/csrf`；`go vet ./csrf ./examples/csrf`；`test -z "$(gofmt -l csrf examples/csrf)"` | 待开始 |
 
 ### 阶段 23：view（已确认，T116–T118 待开始）
 
@@ -131,6 +118,6 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
-- 全部任务（T01–T111，阶段 0–21）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
-- 阶段 21（session）已完成（任务表已迁入归档）；阶段 22（csrf）进行中（T112–T114 已完成，T115 待开始）；阶段 23（view）已规划待开始（T116–T118）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
+- 全部任务（T01–T115，阶段 0–22）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+- 阶段 22（csrf）已完成（任务表已迁入归档）；阶段 23（view）已规划待开始（T116–T118）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 新需求流程：先确认设计文档（`docs/<module>.md`）→ 在本文件追加阶段任务 → 逐任务验收 → 阶段完成后迁入归档。

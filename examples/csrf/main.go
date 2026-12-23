@@ -1,5 +1,4 @@
-// csrf 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 csrf 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// csrf 包用法示例：签名 Cookie 双提交保护、表单 token 与令牌轮换。
 package main
 
 import (
@@ -23,7 +22,7 @@ type SubmitResp struct {
 	Name string `json:"name"`
 }
 
-func showForm(protector *csrf.Protector) web.DataHandlerFunc {
+func showForm() web.DataHandlerFunc {
 	return func(c *web.Context) (any, error) {
 		token := csrf.Token(c) // 安全请求由中间件确保存在
 		form := `<!doctype html>
@@ -44,6 +43,17 @@ func showForm(protector *csrf.Protector) web.DataHandlerFunc {
 func submit(c *web.Context) (any, error) {
 	// CSRF 中间件已校验 _token（或请求头），并恢复了表单请求体
 	return SubmitResp{Name: c.PostForm("name")}, nil
+}
+
+func rotate(protector *csrf.Protector) web.DataHandlerFunc {
+	return func(c *web.Context) (any, error) {
+		if err := protector.Rotate(c); err != nil {
+			return nil, err
+		}
+		return struct {
+			Rotated bool `json:"rotated"`
+		}{Rotated: true}, nil
+	}
 }
 
 func main() {
@@ -84,8 +94,9 @@ func main() {
 
 	// 用命名中间件方便 Without("csrf") 排除 webhook 等路由
 	r.UseNamed("csrf", web.WrapMiddleware(protector.Middleware()))
-	r.GET("/form", showForm(protector))
+	r.GET("/form", showForm())
 	r.POST("/submit", submit)
+	r.POST("/rotate", rotate(protector))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

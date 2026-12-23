@@ -1,7 +1,7 @@
 # csrf 设计（签名 Cookie 双提交保护）
 
-> 状态：已确认｜日期：2026-12-23
-> 用法示例：`examples/csrf/main.go`、`examples/csrf/.env.example`（目标用法，包实现后可编译）
+> 状态：已实现｜日期：2026-12-23
+> 用法示例：`examples/csrf/main.go`、`examples/csrf/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/csrf`
 > 模块装配：不进入 `app` 装配（无 `App.CSRF`）；业务手动 `csrf.New` 并用 `web.WrapMiddleware(protector.Middleware())` 挂到路由/组；不引入 `CSRF_*` 环境变量，选项由代码传入。
 > 关联文档：[cookie.md](cookie.md)、[session.md](session.md)、[web.md](web.md)、[routing.md](routing.md)、[view.md](view.md)
@@ -158,7 +158,7 @@ csrf/
 | 表单与 body 恢复 | `_token` 位于 urlencoded/multipart 时校验通过且 handler 仍能读到完整表单/请求体；超过 1 MiB 不解析表单 token 且原 body 未被消费；错误 token 返回 40300 | `go test -count=1 -v ./csrf -run '^TestFormBody$'` |
 | Rotate 与上下文 | `Rotate` 生成新 token 并立即写新 Cookie，`Token(c)` 更新；旧 token 在下一次非安全请求被拒绝；中间件未挂载时 `Token(c)==""` | `go test -count=1 -v ./csrf -run '^TestRotate$'` |
 | 错误与安全文本 | 失败响应不包含 token 值；错误文本/响应不含 Cookie 值与签名；无效 Cookie 被当作缺失处理 | `go test -count=1 -v ./csrf -run '^TestErrors$'` |
-| 示例构建 | `examples/csrf/main.go` 可编译（包实现后） | `go build -o /dev/null ./examples/csrf` |
+| 示例构建 | `examples/csrf/main.go` 可编译 | `go build -o /dev/null ./examples/csrf` |
 
 ## 默认决策（已确认）
 

@@ -2,123 +2,113 @@
 
 ## Project Overview
 
-`gin-simple-framework` is a Go web/application framework inspired by laravel-go, wrapping gin, GORM, go-redis, and other components behind project-native facades. One deployable binary serves the HTTP server, CLI commands, queue workers, and scheduler.
+`gin-simple-framework` is a Go web/application framework (module `github.com/yekern/gin-simple-framework`, Go 1.27.3, no CGO) that wraps gin, GORM, go-redis, and other components behind project-native facades. One deployable binary serves the HTTP server, CLI commands, queue workers, and scheduler.
 
 This repo is **docs-first**:
 
-- `docs/` contains 19 module design documents, `docs/configuration.md`, and `docs/tasks.md` (T01–T86, 86 tasks, the single source of truth for task status).
-- All framework modules, examples, and generators are implemented; examples and generated projects compile and run. Design docs are marked `已实现`; `docs/tasks.md` is `已确认`.
-- **T01–T86 are complete**; wait for user confirmation before starting new work.
+- `docs/` holds 19 module design documents plus `docs/configuration.md` (all env vars) and `docs/tasks.md` (T01–T86, single source of truth for task status).
+- All framework modules, examples, generators, and scaffolding are implemented; design docs are `已实现`; `docs/tasks.md` is `已确认`. **T01–T86 are complete — wait for user confirmation before starting new work.**
+- Tooling is Go packages only: `cmd/gsf` (cobra CLI) and `scaffold` (embedded templates + generators). No Makefile, CI, lint config, or shell scripts. Root `README.md` is the user-facing entry point; `LICENSE` is MIT.
 
 ## Architecture & Data Flow
 
-- **Explicit wiring, no global singletons**: entry points create `config.Env`, call each component's `ConfigFromEnv(env)`, check `env.Err()` once, then pass component configs/instances explicitly.
-  ```go
-  env := config.NewEnv(".env")
-  webCfg := web.ConfigFromEnv(env)
-  if err := env.Err(); err != nil { ... }
-  r, err := routing.New(webCfg)
-  ```
-- **Config split**: `APP_*` (`APP_NAME`, `APP_ENV`, `APP_DEBUG`, `APP_TIMEZONE` default `Asia/Shanghai`, `APP_LOCALE`, `APP_FALLBACK_LOCALE`) are read through `config.AppFromEnv(env)`. Each subsystem owns a value-type `Config` + `ConfigFromEnv(env)` with its own prefix (`HTTP_*`, `DB_*`, `REDIS_*`, `CACHE_*`, `QUEUE_*`, `SCHEDULE_*`, `FILESYSTEM_*`, `JWT_*`, `LOG_*`). No global all-in-one config struct.
-- **HTTP is two packages**: `web` owns `Context` (embeds `*gin.Context`), handler wrapping, unified `{code, msg, data}` responses, middleware, CORS, and `Server`. `routing` depends on `web` (never the reverse) and owns engine/groups/routes/constraints/resources/fallback. Business code imports `web`; route registration imports `routing`.
-  - Handlers are `func(*web.Context) (any, error)`; an adapter emits the success/error envelope. Raw responses return `(nil, nil)`.
-  - Middleware keeps gin's `gin.HandlerFunc` signature; native gin middleware mounts directly.
-- **Database**: multi-connection `database.Manager`; driver-agnostic `DB_*` fields; SQLite is pure Go (`glebarez/sqlite` + `modernc.org/sqlite`, never cgo). Project-owned schema builder per dialect; migrations are one file with Up/Down; one factory file per model.
-- **Redis/cache/queue**: `redis.Manager` handles standalone/sentinel/cluster and exposes Lua primitives. Cache and queue are driver registries selected by config (no `if/switch` dispatch). Built-in queue drivers are Redis and Database only.
-- **Auth**: single Laravel-style guard; JWT component is opt-in and manually wired. Access token is JWT; refresh token is opaque, hashed server-side, and consumed atomically.
-- **Schedule**: a short-lived process runs every minute and claims due tasks (multi-instance safe). Sync mode changes execution ordering only, not failure handling.
-- **App assembly**: framework `app` package (`app/app.go`, `app/packages.go`) wires `Options` and `Package`/`CommandPackage` values with config-driven built-in modules; feature slices (routes, handlers, jobs, seeders) stay plain packages.
-- **Logging**: all application code and examples use the project logging component (slog-based), never stdlib `log`/`log.Fatal`. Context propagation uses `logging.Into`/`logging.From`.
+- **Explicit wiring, no global singletons/container.** Entry points fill an `app.Options` table and call `app.Run(ctx, args, opts)`; `app.New` reads config, assembles built-ins by config presence, and `Run` selects the process role (default subcommand `serve`).
+- **Config**: `config.NewEnv(files...)` reads real env + `.env` (real env wins; later files beat earlier; missing ignored; explicitly empty counts as set). Each subsystem owns a value-type `Config` + `ConfigFromEnv(env)`. Check `env.Err()` **once** at startup; errors carry keys/reasons, never values.
+- **Activation by config prefix** (`env.HasPrefix`): any `DB_*` enables Database, any `QUEUE_*` enables Queue, any `REDIS_*` or cache/queue selecting `redis` enables Redis. Cache (default `memory`) and Filesystem (default `local`) are always assembled. `Options.Packages` is only for custom extensions (its `Configure(env)` runs before `env.Err()`, `Init` after built-ins). Auth is opt-in and not assembled by `app`.
+- **Package list**: `app` (assembly: `Options`/`App`/`New`/`Run`/`Package`/`CommandPackage`), `config` (`Env`, `AppFromEnv`), `logging` (slog-based: `Into`/`From`, text/JSON, daily/single rotation in `APP_TIMEZONE`), `i18n`, `validation`, `web` (Context embeds `*gin.Context`, `Success`/`Fail` envelope, `Wrap`, middleware, CORS, `Server`), `routing` (depends on `web`, never reverse; `Engine`, groups, named routes, constraints, resources, `Fallback`, `Without`, `Build`), `database` (`Manager` multi-connection, own dialect schema builder, migrations one file per Up/Down, `Faker`/`Factory`/`Seeder`), `redis` (`Manager`, `Client` key-prefix + Lua/locks), `cache`, `queue`, `schedule`, `auth`, `filesystem`, `console`, `str`/`collection`/`cast`/`datetime`.
+- **HTTP is two packages**: business code imports `web`; route registration imports `routing`. Handlers are `func(*web.Context) (any, error)`; the adapter emits `{"code","msg","data"}` on success or error. Raw endpoints write directly and return `(nil, nil)`. Middleware keeps native `gin.HandlerFunc`; business middleware uses `web.WrapMiddleware`, named middleware supports per-route exclusion via `Without`.
+- **Driver registries** in `cache`, `queue`, `filesystem`: package-level `map` + `sync.RWMutex`, `RegisterDriver(name, factory)`; built-ins register from `init()`. Queue built-ins are `redis` and `database` only. Migrations self-register via `database.Register(id, Migration{Up, Down})` in `init()`.
+- **Error conventions**: wrap with `fmt.Errorf("component: ...: %w", err)`; aggregate with `errors.Join` or `Unwrap() []error`. Sentinel errors per package. Config/errors never leak secrets.
+- **Logging**: all application code and examples use `*slog.Logger` via the project `logging` component (`logging.Into`/`From`); stdlib `log`/`log.Fatal` is forbidden.
+- **Config behavior**: `APP_*` (`APP_NAME`, `APP_ENV`, `APP_DEBUG` sole debug switch, `APP_TIMEZONE` default `Asia/Shanghai`/`PRC`, `APP_LOCALE`, `APP_FALLBACK_LOCALE`); subsystem prefixes `HTTP_*`, `CORS_*`, `DB_*`, `REDIS_*`, `CACHE_*`, `QUEUE_*`, `SCHEDULE_*`, `FILESYSTEM_*`, `LOG_*` (`LOG_LEVEL` independent of `APP_DEBUG`), `JWT_*`. `.env.example` stays minimal; `.env*` is gitignored.
 
 ## Key Directories
 
 ```text
 app/             Framework application assembly (Options/App/New/Run/Package/CommandPackage)
-cmd/gsf/         Scaffold and make CLI (cobra)
-config/ logging/ i18n/ validation/ web/ routing/ database/
-redis/ cache/ queue/ schedule/ auth/ filesystem/ console/   Framework packages
-str/ collection/ cast/ datetime/  Utility packages
-scaffold/        Project generator + embedded templates
-docs/            docs/README.md index; module designs; docs/tasks.md (T01–T86)
-docs/reviews/    Read-only dated review snapshots (never edited)
-examples/        Runnable examples per module; examples/app is the single-binary skeleton
-go.mod, go.sum   Module definition and dependency hashes
+config/ logging/ i18n/ validation/ web/ routing/ database/ redis/ cache/ queue/ schedule/ auth/ filesystem/ console/
+str/ collection/ cast/ datetime/    Utility packages
+cmd/gsf/         Cobra CLI: gsf new, gsf make (11 generator kinds)
+scaffold/        Project generator + embedded templates (_template/app full, _template/mini, _template/make)
+docs/            docs/README.md index; module design docs; configuration.md; tasks.md; reviews/ (read-only snapshots)
+examples/        Runnable per-module examples; examples/app is the single-binary skeleton
+go.mod, go.sum   Module definition and dependencies
 ```
-
-All packages above are implemented and documented in their module design files.
 
 ## Development Commands
 
-No Makefile, CI, or build scripts exist; acceptance commands live in `docs/tasks.md`.
+No Makefile, CI, or build scripts; acceptance commands live in `docs/tasks.md` §6.
 
 ```bash
 # Package tests
 go test -count=1 -v ./<pkg>
 go test -race -count=1 ./<pkg>        # required for concurrency tests
 
-# Example builds
+# Example / CLI builds
 go build ./examples/...
+go build -o /dev/null ./cmd/gsf
 
 # Static checks
-go vet ./<pkg>
-gofmt -l .
+go vet ./...
+test -z "$(gofmt -l .)"
 
-# Full acceptance (docs/tasks.md §6)
+# Full acceptance gate (docs/tasks.md §6)
 go test -count=1 ./...
 go test -race -count=1 ./logging ./i18n ./redis ./cache ./queue ./schedule ./auth
 CGO_ENABLED=0 go test -count=1 ./database ./queue ./auth
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...
-go vet ./...
-test -z "$(gofmt -l .)"
+test -s CHANGELOG.md
 ```
 
 ## Code Conventions & Common Patterns
 
-- **Go style**: modern idiomatic Go (generics, small single-capability interfaces, value configs, embedding) over Java-style layering. No interface+impl boilerplate, no container-managed lifecycle, no global driver registries.
+- **Go style**: modern idiomatic Go (generics, small single-capability interfaces, value configs, embedding). No interface+impl layering, no container lifecycle, no global driver registries by hand.
+- **Constructors/options**: `NewX(...) *X`; config functions return values (`XxxConfigFromEnv(env *config.Env) XxxConfig`); functional options where designs specify (`WithTranslator`, `WithDefaultLocale`, ...).
+- **HTTP context**: `*web.Context` exposes business helpers (`Success`, `Fail`, `BindAndValid`, `UserID`); binding uses native gin `ShouldBindJSON` in controllers.
+- **Concurrency**: guard shared mutable state (`sync.Mutex`/`RWMutex`); managers' `Close` must be idempotent.
+- **DB/Redis**: multi-connection managers; `*_CONNECTIONS` list (first = default), named connections inherit unprefixed `*_*` then `<PREFIX>_<NAME>_*`. MySQL/Postgres/Redis connections are lazy (no startup ping); **SQLite is the exception** (opening touches the file / runs a version query). SQLite is pure Go: `glebarez/sqlite` + `modernc.org/sqlite`; never `mattn/go-sqlite3` or `gorm.io/driver/sqlite`.
+- **Schema/migrations**: project-owned schema builder per dialect (comments emitted in all dialects); one file declares both Up/Down; migrations target whole tables or individual columns.
+- **Queue**: `Queue` mints job IDs before encoding; envelope fields `id`, `job`, `data`, `dispatched_at`; retry/DLQ policy lives in the worker.
+- **Cache**: payload cap 65535 bytes (DB driver), key hashes fixed-size, case-sensitive prefix clear; TTL rounded up to ms.
+- **CLI**: `gsf new [--module][--no-tidy][--mini] <dir>` (default full template; `--mini` minimal); `gsf make <kind> <Name>` with kinds `model, migration, repo, service, handler, job, task, command, factory, seeder, middleware`, optional subpackage path (`admin/user`), migration `--create`/`--table` mutually exclusive. Generators only create new files, never patch existing ones, fail on existing targets, no force flag; project root found by walking up to `go.mod`.
 - **Task workflow (mandatory)**:
-  - Do one task from `docs/tasks.md` at a time; after completing and verifying it, stop and wait for confirmation.
-  - Before a module's first task, confirm its `docs/<module>.md` status to `已确认`; set `已实现` when the module is done. Design docs own defaults, env keys, file layouts, and acceptance test names.
-  - If implementation conflicts with a design doc, fix/confirm the doc first; never silently change contracts.
-  - Update the task row to `已完成` only after the exact acceptance command passes. Statuses: `待开始` / `进行中` / `已完成` / `阻塞` / `取消`.
-  - Do not commit, push, create/delete branches, or run destructive git commands unless the user explicitly asks. Do not refactor unrelated code or upgrade deps as part of a task.
-  - Test names are defined in the module design's acceptance table; do not invent or rename them in `docs/tasks.md`.
-- **Constructors and options**: constructors are `NewX(...) *X`; component config functions return values (`XxxConfigFromEnv(env *config.Env) XxxConfig`). Functional options (`WithTranslator`, `WithDefaultLocale`, etc.) are used where designs specify them.
-- **Config behavior**: real env vars beat `.env`; later files beat earlier files; missing files are ignored; explicitly set empty strings count as set (typed parsing fails and records an error). Keys are uppercase snake case. `APP_DEBUG` is the only debug switch; `LOG_LEVEL` is independent. `.env.example` stays minimal (required keys + deployment overrides) with comments pointing to module docs; `.env` is gitignored.
-- **Error handling**: wrap causes with `fmt.Errorf("...: %w", err)`; aggregate with `errors.Join` or custom multi-errors implementing `Unwrap() []error` (see `config/env.go`). `config.Env` errors never include config values. Check aggregated `env.Err()` once at startup.
-- **Concurrency**: shared mutable state must be guarded (e.g. `config.Env` error state uses `sync.Mutex`). Tests for concurrency requirements must run with `-race`.
-- **Docs**: design docs start with `> 状态：草稿|评审中|已确认|已实现|已废弃｜日期：YYYY-MM-DD`; filenames are lowercase kebab-case with no numeric prefixes. One fact lives in one place: defaults/keys in module docs, task status only in `docs/tasks.md`. New docs must be added to `docs/README.md`.
+  - Do one task from `docs/tasks.md` at a time; after verifying it, stop and wait for confirmation.
+  - Before a module's first task, confirm its `docs/<module>.md` status to `已确认`; set `已实现` when the module is done. Design docs own defaults, env keys, file layouts, and acceptance names; if implementation conflicts with a design doc, fix/confirm the doc first.
+  - Flip a task row to `已完成` only after the exact acceptance command passes. Statuses: `待开始` / `进行中` / `已完成` / `阻塞` / `取消`.
+  - Do not commit, push, create/delete branches, or run destructive git commands unless explicitly asked. Do not refactor unrelated code or upgrade deps inside a task.
+- **Docs**: design docs start with `> 状态：草稿|评审中|已确认|已实现|已废弃｜日期：YYYY-MM-DD`; filenames lowercase kebab-case, no numeric prefixes; new docs must be linked in `docs/README.md`; one fact in one place (task status only in `docs/tasks.md`; config keys/defaults in module docs). `CHANGELOG.md` records only landed work, with a version bump at closeout tasks; current version `1.12.0`.
 
 ## Important Files
 
-- `go.mod`, `go.sum` — module `github.com/yekern/gin-simple-framework`, Go 1.27.3; key direct deps include gin, GORM + pure-Go SQLite, go-redis, AWS SDK v2, validator/v10, godotenv, JWT, cobra
-- `config/env.go` — `Env` API; `config/env_test.go` — env config tests and helper patterns
-- `docs/README.md` — documentation index
-- `docs/tasks.md` — task list, dependencies, acceptance commands, status (T01–T86 complete)
-- `docs/*.md` — module design docs (all `已实现`); `docs/config.md` owns env config design
-- `examples/config/main.go`, `examples/config/.env.example` — config example usage
-- `examples/app/cmd/app/main.go` — single-binary example entry
-- `app/app.go`, `app/packages.go` — framework application assembly (`Options`/`App`/`New`/`Run`/`Package`/`CommandPackage`)
-- `examples/app/internal/routes/routes.go`, `handler/user.go` — route/handler conventions
-- `.gitignore` — ignores `.env*` (except `.env.example`), `storage/`, logs, SQLite files, test/build artifacts
+- `go.mod`, `go.sum` — module `github.com/yekern/gin-simple-framework`, Go 1.27.3; direct deps gin, gin-contrib/cors, GORM + MySQL/Postgres drivers + `glebarez/sqlite`, go-redis v9, AWS SDK v2 S3, validator/v10, godotenv, JWT v5, cobra, `x/crypto` (bcrypt), `x/sync` (singleflight), `gofrs/flock`, `miniredis` (tests only)
+- `app/app.go`, `app/packages.go` — application assembly (`Options`, `App`, `New`, `Run`)
+- `config/env.go` — `Env` API and `AppFromEnv`; `config/env_test.go` — env test helpers (`unsetEnv`, etc.)
+- `web/context.go`, `web/handler.go`, `web/error.go`, `web/server.go`; `routing/engine.go`, `routing/route.go`, `routing/group.go`
+- `database/config.go`, `database/open.go`, `database/schema.go`, `database/migrate.go`
+- `logging/logging.go`, `logging/config.go`, `logging/writer.go`
+- `console/console.go`, `console/commands/`
+- `cmd/gsf/main.go`, `cmd/gsf/new.go`, `cmd/gsf/make.go`; `scaffold/scaffold.go`, `scaffold/make.go`
+- `examples/app/cmd/app/main.go`, `examples/app/internal/routes/routes.go`, `examples/app/internal/handler/user.go`
+- `README.md`, `LICENSE` (MIT); `docs/README.md` (index), `docs/tasks.md` (task status), `docs/configuration.md` (env summary), `docs/app.md`, `docs/config.md`, `docs/database.md`, and the remaining module design docs in `docs/*.md`
+- `.gitignore` — ignores `.env*` except `.env.example`, `storage/`, logs, SQLite files, artifacts
 
 ## Runtime/Tooling Preferences
 
-- **Go 1.27.3**, module `github.com/yekern/gin-simple-framework`. Standard Go toolchain only; no Makefile, linter config, or CI.
-- **Dependencies**: keep third-party surface minimal; direct deps cover gin, GORM, pure-Go SQLite, go-redis, AWS SDK v2, validator/v10, godotenv (via `godotenv.Parse` per file), JWT, cobra, and utility libs. Third-party libraries are wrapped behind project facades so business code uses project types. Mentioned native exception: gin middleware mounts directly.
-- **No CGO**: SQLite tests/builds run with `CGO_ENABLED=0`; do not use `mattn/go-sqlite3` or `gorm.io/driver/sqlite`.
-- **Test doubles**: unit tests use pure-Go SQLite, miniredis, `httptest`, in-memory/fake drivers; real service integration tests only run when env vars such as `TEST_MYSQL_DSN`, `TEST_POSTGRES_DSN`, or `TEST_S3_*` are set.
-- **Single artifact**: HTTP/CLI/queue/scheduler all live in one binary; examples under `examples/` compile against the implemented project packages.
+- **Go 1.27.3**, standard toolchain only, no vendoring; `go mod tidy` only from scaffold E2E.
+- **No CGO**: SQLite tests/builds run with `CGO_ENABLED=0`; cross-compile must pass `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...`.
+- **Third-party surface**: keep minimal; wrap libraries behind project facades. Native gin middleware is the deliberate exception (mounts directly). Cobra is scoped to `cmd/gsf`; `console` keeps its own stdlib-`flag` implementation.
+- **Tests need no external services** by default: pure-Go SQLite, miniredis, `httptest`, fake drivers. Real service tests run only when env vars are set (see below).
+- **Single artifact**: HTTP/CLI/queue/scheduler all share one binary; `examples/app` and the full scaffold default to SQLite + memory cache + database queue + local filesystem (no Redis required).
 
 ## Testing & QA
 
-- **Framework**: stdlib `testing` only (no testify). Tests live next to code in package-internal files (`package config`), allowing access to unexported behavior.
-- **Existing patterns** (`config/env_test.go`):
-  - `Test<Feature>` names must match design-doc acceptance names; group cases with `t.Run("lowercase phrase", ...)`.
-  - Helpers use `t.Helper()`. `unsetEnv(t, keys...)` saves/unsets/restores in `t.Cleanup` to isolate host env; use namespaced keys like `GOFRAMEWORK_T01_*`. Also use `t.Setenv`, `t.TempDir()`, `t.Chdir`.
-  - Assert error key presence, absence of secret/value leakage, `errors.Is`/`errors.As` reachability, and idempotence of repeated checks.
+- **Framework**: stdlib `testing` only (no testify). Tests live beside code (`*_test.go`, internal package) except two `database_test` files.
+- **Naming**: top-level `Test<Feature>` names must match the module design's acceptance table and `docs/tasks.md`; group cases with `t.Run("lowercase phrase", ...)`, commonly via table loops.
 - **Acceptance rules**:
-  - Every listed test must actually run: use `go test -count=1 -v ... -run '...'` and verify `=== RUN` + `PASS`; **0 matching tests is a failure even if exit code is 0**.
-  - External integration tests must remain in acceptance commands, `t.Skip` when env is unset, and be reported as skipped.
-  - Example build checks are assigned to specific tasks (see `docs/tasks.md`); T47/T48 are final build checks only and should not require code edits.
-  - Tasks with concurrency requirements must run `go test -race -count=1` in that task.
-- **Final gate (T52)**: full test suite, race subset, `CGO_ENABLED=0` tests/build, `go vet ./...`, `gofmt` clean, non-empty `CHANGELOG.md`, no `草稿` status in design docs, and valid relative links in `docs/`.
+  - Commands carry `-count=1 -v` and a `-run` regex; verify `=== RUN` + `PASS`; **0 matching tests is a failure even if exit code is 0**.
+  - External integration tests (`TEST_MYSQL_DSN`, `TEST_POSTGRES_DSN`, `TEST_REDIS_SENTINEL_ADDRS`/`TEST_REDIS_CLUSTER_ADDRS`, `TEST_S3_*`) stay in acceptance commands, `t.Skip` when unset, and are reported as skipped.
+  - Concurrency requirements run `go test -race -count=1` in the task's acceptance.
+  - Example builds are assigned to tasks (T05/T06/T12/.../T53/T59); full examples build also at the gate.
+- **Helpers/isolation**: `t.Helper()`; cleanup via `t.Cleanup`; `unsetEnv(t, keys...)` saves/unsets/restores host env; `t.Setenv`, `t.TempDir`, `t.Chdir`; restore global state (`slog.SetDefault`, registries, test drivers) in cleanup; namespaced keys like `GOFRAMEWORK_T01_*`.
+- **Test doubles**: pure-Go SQLite (`:memory:`/temp file), `miniredis.RunT(t)`, `httptest.NewRecorder`, in-process S3 stub, fake queue/cache drivers registered via `RegisterDriver`, GORM DryRun SQL recorder for schema tests, `fakePackage`/`fakeCommandPackage` in `app/app_test`.
+- **Coverage**: no thresholds or coverage tooling defined.

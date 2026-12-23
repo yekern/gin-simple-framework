@@ -320,6 +320,7 @@ examples/make/
 - 模板是骨架：路由/业务字段/列定义由使用者填写；生成的 `handler.Get` 直接返回 model 值，需要响应 DTO 时自行改。
 - `seeder` 依赖 `factory`、`factory` 依赖 `model`；缺前置按上表报错并提示先运行的 `gsf make <kind>` 命令，不自动补生成。
 - 名字大小写不折叠到已有文件：`User` 与 `user` 归一为同一文件 `user.go`，第二次生成返回已存在错误。
+- 默认完整版脚手架（`gsf new`，A 方案）已包含 `user` 示例（model/handler/factory/seeder/job/migration）；`make` 只创建新文件、不覆盖，使用同名时返回已存在错误。需要生成自己的用户层时请换名或先移除示例文件；`gsf new --mini` 无这些示例文件。
 - 子包只在生成的文件自身目录内生效；不自动创建或修改父包的 `All()`/路由注册。
 - `next` 规则：
   - handler：提示在 `internal/routes/routes.go` 注册；

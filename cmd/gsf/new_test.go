@@ -91,8 +91,8 @@ func TestNewCommand(t *testing.T) {
 		if strings.Contains(mainGo, "examples/app/internal") {
 			t.Errorf("main.go kept template module prefix:\n%s", mainGo)
 		}
-		if !strings.Contains(mainGo, "application.Database()") {
-			t.Errorf("main.go should be the full template:\n%s", mainGo)
+		if !strings.Contains(mainGo, "jobs.All()") || strings.Contains(mainGo, "Packages:") {
+			t.Errorf("main.go should be the config-driven full template:\n%s", mainGo)
 		}
 	})
 

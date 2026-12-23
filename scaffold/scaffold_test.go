@@ -354,6 +354,18 @@ func TestTemplate(t *testing.T) {
 				t.Errorf("full .gitignore missing %q:\n%s", want, gitignore)
 			}
 		}
+
+		mainGo := readTemplate(t, templateRootApp, "cmd/app/main.go")
+		if code := stripLineComments(mainGo); strings.Contains(code, "Packages:") || strings.Contains(code, "application.Database()") {
+			t.Errorf("full template main.go must not list built-in Packages:\n%s", code)
+		}
+		if !strings.Contains(mainGo, "内置模块按配置自动装配") {
+			t.Errorf("full template main.go missing config-driven assembly comment:\n%s", mainGo)
+		}
+		packagesGo := readTemplate(t, templateRootApp, "internal/application/packages.go")
+		if !strings.Contains(packagesGo, "type Package interface") || strings.Contains(packagesGo, "func Database() Package") {
+			t.Errorf("full template packages.go must keep custom Package interface only:\n%s", packagesGo)
+		}
 	})
 
 	t.Run("embedded mini template contains minimal skeleton", func(t *testing.T) {
@@ -417,8 +429,10 @@ func TestTemplate(t *testing.T) {
 			t.Errorf("mini app.go missing application assembly API:\n%s", appGo)
 		}
 		packagesGo := readTemplate(t, templateRootMini, "internal/application/packages.go")
-		if !strings.Contains(packagesGo, "type Package interface") || !strings.Contains(packagesGo, "func Database() Package") {
-			t.Errorf("mini packages.go missing package definitions:\n%s", packagesGo)
+		if !strings.Contains(packagesGo, "type Package interface") ||
+			!strings.Contains(packagesGo, "type CommandPackage interface") ||
+			strings.Contains(packagesGo, "func Database() Package") {
+			t.Errorf("mini packages.go must expose custom Package interfaces only:\n%s", packagesGo)
 		}
 	})
 

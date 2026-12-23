@@ -19,8 +19,8 @@ import (
 // 校验并注入路由组；不需要用户/认证的项目可以删除本文件里的 auth 相关代码和 import
 // （示例的 handler/model 也含用户演示代码，可按需一并删除）。
 func Register(r *routing.Engine, a *application.App) error {
-	if a.DB == nil || a.Cache == nil || a.Queue == nil {
-		return errors.New("示例的用户路由需要启用 Database/Cache/Queue Package")
+	if a.DB == nil || a.Queue == nil {
+		return errors.New("示例的用户路由需要配置 Database 与 Queue（DB_* 与 QUEUE_* 环境变量）")
 	}
 	h := handler.New(a.DB.Default(), a.Cache, a.Queue, a.Filesystem, a.Translator)
 

@@ -121,6 +121,7 @@ type RouteInfo struct {
   - 路由级 `.Where` 的 param 不在该路由的 `:param`/`*param` 中；`Matches` 正则非法（组级 `Where` 只作用于包含该参数的路由，缺少该参数的子路由忽略该组约束，不报错）；
   - `UseNamed`/`Without` 的 name 为空、格式非法（约定 `[a-z0-9][a-z0-9._-]*`）或同一最终路由链出现重名；
   - gin 自身注册 panic（如参数冲突、静态/通配冲突）转换为 error；
+  - 路由 handler 为 nil（`handler == nil && rawHandler == nil`，含 `GET(..., nil)` 与 `Handle(..., nil)`）；
   - `Route.Timeout`/组 `Timeout` 为负。
 - `Handle(method, path, h)` 的 raw handler 仍经过组/路由中间件和参数约束，但不套 `Wrap` 封套，响应由 `http.Handler` 自己写（适合 metrics、webhook、pprof）；`Match` 的 methods 去重并大小写不敏感。
 

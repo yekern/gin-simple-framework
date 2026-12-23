@@ -3,7 +3,7 @@
 > 状态：已确认｜日期：2026-12-23
 > 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（16 份模块文档 + [`utils.md`](utils.md) 均已实现；[`make.md`](make.md) 的 CLI 改版已实现（T65–T67）；[`scaffold.md`](scaffold.md) 的默认完整版 + `--mini` 改版已实现（T68–T70）；[`auth.md`](auth.md) 的数据库 RefreshStore 改版已实现）；框架 `app` 装配改版设计见 [`docs/app.md`](app.md)「装配：框架 `app` 包」与 [`docs/scaffold.md`](scaffold.md)（Q-16～Q-18）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**T01–T93 全部任务已完成；T94–T99 审查整改任务待开始**；任务状态以本文总表为唯一来源
+> 当前阶段：**T01–T94 全部任务已完成；T95–T99 审查整改任务待开始**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -275,7 +275,7 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 |---|---|---|---|---|---|
 | T93 | **【建议修复】** Web HTTP 时长校验（C8/D4）：`ServerConfigFromEnv` 对 `HTTP_READ_HEADER_TIMEOUT`、`HTTP_IDLE_TIMEOUT`、`HTTP_SHUTDOWN_TIMEOUT` 的负值记录 `env.Err()` 并回退默认，行为与 `docs/web.md:288` 对齐；回归测试：`TestServerConfigRejectsNegativeTimeouts` | `web/server.go`、`web/server_test.go` | T86 | `go test -count=1 -v ./web -run '^(TestServerConfigRejectsNegativeTimeouts\|TestServer)$'` | 已完成 |
-| T94 | **【建议修复】** Routing nil handler 校验（C6）：`Build()` 对 `handler == nil && rawHandler == nil` 的路由返回错误，不静默忽略；同步 `docs/routing.md` 校验项；回归测试：`TestBuildRejectsNilHandler`（`GET(..., nil)` 与 `Handle(..., nil)`） | `routing/engine.go`、`routing/engine_test.go`、`docs/routing.md` | T86 | `go test -count=1 -v ./routing -run '^(TestBuildRejectsNilHandler\|TestBuild)$'` | 待开始 |
+| T94 | **【建议修复】** Routing nil handler 校验（C6）：`Build()` 对 `handler == nil && rawHandler == nil` 的路由返回错误，不静默忽略；同步 `docs/routing.md` 校验项；回归测试：`TestBuildRejectsNilHandler`（`GET(..., nil)` 与 `Handle(..., nil)`） | `routing/engine.go`、`routing/engine_test.go`、`docs/routing.md` | T86 | `go test -count=1 -v ./routing -run '^(TestBuildRejectsNilHandler\|TestBuild)$'` | 已完成 |
 | T95 | **【建议修复】** Cache `Remember[T]` 同 key 不同类型并发（C7）：singleflight 共享原始 JSON 字节或按类型隔离，避免 `unexpected remember result type`；回归测试：`TestRememberSameKeyDifferentTypes`（并行 `Remember[map[string]int]` 与 `Remember[[]string]`） | `cache/cache.go`、`cache/cache_test.go` | T91 | `go test -count=1 -v ./cache -run '^(TestRememberSameKeyDifferentTypes\|TestRemember)$'`；`go test -race -count=1 ./cache -run '^TestRememberSameKeyDifferentTypes$'` | 待开始 |
 | T96 | **【建议修复】** 日志契约文档对齐（D1，不改变运行行为）：按实际实现更新 `docs/logging.md`（queue 字段 `job`/`id`、schedule `component=schedule`/`task`、gorm 无 `table` 字段、auth 无内置日志、console 不记录错误/不 recover panic）及 `docs/app.md`（移除不存在的 `component=app` 约定）；不新增 auth/console 日志 API；回归校验：logging/queue/schedule 现有测试 + 文档关键字检查 | `docs/logging.md`、`docs/app.md` | T87 | `go test -count=1 -v ./logging -run '^(TestConfig\|TestFormat)$'`；`go test -count=1 -v ./queue -run '^TestLogging$'`；`go test -count=1 -v ./schedule -run '^TestRun$'`；`! rg -n 'job_name\|job_id\|task_name\|component=scheduler\|component=auth\|component=app' docs/logging.md docs/app.md` | 待开始 |
 | T97 | **【建议修复】** S3 自定义 Endpoint 路径保留（P5）：`URL()` 使用 endpoint 的 scheme/host/path 生成公开地址，避免 `https://host/minio` 丢失 `/minio`；回归测试：`TestS3URLEndpointPath`（path-style 与虚拟主机需明确路径语义） | `filesystem/s3.go`、`filesystem/s3_test.go` | T86 | `go test -count=1 -v ./filesystem -run '^(TestS3URLEndpointPath\|TestS3Unit)$'` | 待开始 |
@@ -328,7 +328,7 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
-- 审查整改计划：阶段 17–18（T87–T99）已追加到 §4；P1 必须修复为 T87–T92（T87–T92 全部已完成），P2 建议修复为 T93–T99（T93 已完成，T94–T99 待开始）；暂不修改/未来版本项见“审查整改不立项项”表。
+- 审查整改计划：阶段 17–18（T87–T99）已追加到 §4；P1 必须修复为 T87–T92（T87–T92 全部已完成），P2 建议修复为 T93–T99（T93–T94 已完成，T95–T99 待开始）；暂不修改/未来版本项见“审查整改不立项项”表。
 - 设计文档：16 份模块文档与 `utils.md`、`auth.md` 数据库 RefreshStore 均已实现；`make.md` 的 CLI 改版已实现（T65–T67），`scaffold.md` 的默认完整版 + `--mini` 改版已实现（T68–T70；T60–T64 生成器部分与 T53–T55 最小脚手架已实现）；`app.md`、`scaffold.md` 与本文的 T84–T86 框架 `app` 装配改版已全部实现（其余文档：`config.md`、`logging.md`、`i18n.md`、`validation.md`、`web.md`、`routing.md`、`database.md`、`schema.md`、`redis.md`、`cache.md`、`queue.md`、`schedule.md`、`auth.md`、`filesystem.md`、`console.md`、`make.md`、`utils.md`）
 - 新需求 `scaffold.md`：按默认决策确认（Q-01～Q-06：命令名 `gsf`、最小可运行模板、`scaffold/_template/app` 内嵌、`--module` 默认目录名、默认 `go mod tidy`、`docs/app.md` 边界已改）；T53–T55 已完成（样板 `examples/scaffold/` 已删除，生成项目 E2E 通过）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）
@@ -362,3 +362,4 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 - 已完成（T91）：**Cache DatabaseStore 原子递增错误处理**（C4/D3）：`Increment` 仅在 INSERT 返回唯一约束冲突时重试；只读/权限/磁盘/触发器注入等非唯一错误立即返回原错误，不忙等；`isCacheUniqueViolation` 覆盖 SQLite/MySQL/PostgreSQL 方言；新增 `TestDatabaseIncrementNonUniqueError`（SQLite 触发器注入非唯一 INSERT 错误，断言快速返回原错误且非 `context.DeadlineExceeded`）；`docs/cache.md` 同步；验收命令与 `go vet ./cache`、`gofmt -l cache` 通过。
 - 已完成（T92）：**Queue DatabaseDriver Reserve 并发一致性**（C5）：Reserve 的 `UPDATE` 条件同时匹配读取到的 `attempts` 与 `available_at <= now`，防止并发 Reserve+Release 后返回过期 attempts 或绕过退避；新增测试 seam `afterReserveSelect` 与 `TestDatabaseReserveReleaseInterleaving`（覆盖立即 Release 后重新领取 attempts 与数据库一致、带延迟 Release 不被提前领取）；`docs/queue.md` 同步；验收命令与 `go vet ./queue`、`gofmt -l queue` 通过。
 - 已完成（T93）：**Web HTTP 时长校验**（C8/D4）：`ServerConfigFromEnv` 对 `HTTP_READ_HEADER_TIMEOUT`/`HTTP_IDLE_TIMEOUT`/`HTTP_SHUTDOWN_TIMEOUT` 的负值记录 `env.Err()` 并回退默认（与 `docs/web.md` 一致）；新增 `TestServerConfigRejectsNegativeTimeouts` 覆盖各键与组合负值；验收命令、`go vet ./web`、`gofmt -l web` 通过。
+- 已完成（T94）：**Routing nil handler 校验**（C6）：`validateRoutes` 对 `handler == nil && rawHandler == nil` 的路由报 `routing: <label> has nil handler`，不再在 `Build()` 中静默跳过；`docs/routing.md` 校验项同步；新增 `TestBuildRejectsNilHandler`（`GET(..., nil)`、`Handle(..., nil)` 与正常 handler 仍可构建）；验收命令、完整 `./routing` 测试、`go vet ./routing`、`gofmt -l routing` 通过。

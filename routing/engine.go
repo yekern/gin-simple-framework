@@ -309,6 +309,9 @@ func (e *Engine) validateRoutes() []error {
 
 	for _, route := range e.routes {
 		label := routeLabel(route)
+		if route.handler == nil && route.rawHandler == nil {
+			errs = append(errs, fmt.Errorf("routing: %s has nil handler", label))
+		}
 		if route.timeoutSet && route.timeout < 0 {
 			errs = append(errs, fmt.Errorf("routing: %s has negative timeout %s", label, route.timeout))
 		}

@@ -360,6 +360,46 @@ func TestNamedRoutes(t *testing.T) {
 	}
 }
 
+func TestBuildRejectsNilHandler(t *testing.T) {
+	savedMode := gin.Mode()
+	t.Cleanup(func() { gin.SetMode(savedMode) })
+
+	t.Run("data handler func nil", func(t *testing.T) {
+		r, err := New(web.Config{})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		r.GET("/nil", nil)
+		err = r.Build()
+		if err == nil || !strings.Contains(err.Error(), "nil handler") || !strings.Contains(err.Error(), "/nil") {
+			t.Fatalf("Build error = %v, want nil handler for /nil", err)
+		}
+	})
+
+	t.Run("raw handler nil", func(t *testing.T) {
+		r, err := New(web.Config{})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		r.Handle(http.MethodPost, "/raw-nil", nil)
+		err = r.Build()
+		if err == nil || !strings.Contains(err.Error(), "nil handler") || !strings.Contains(err.Error(), "/raw-nil") {
+			t.Fatalf("Build error = %v, want nil handler for /raw-nil", err)
+		}
+	})
+
+	t.Run("valid handler still builds", func(t *testing.T) {
+		r, err := New(web.Config{})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		r.GET("/ok", func(*web.Context) (any, error) { return "ok", nil })
+		if err := r.Build(); err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+	})
+}
+
 func TestBuild(t *testing.T) {
 	savedMode := gin.Mode()
 	t.Cleanup(func() { gin.SetMode(savedMode) })

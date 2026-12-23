@@ -1,7 +1,7 @@
 # view 设计（html/template 视图引擎）
 
-> 状态：已确认｜日期：2026-12-23
-> 用法示例：`examples/view/main.go`、`examples/view/.env.example`、`examples/view/templates/`（目标用法，包实现后可编译）
+> 状态：已实现｜日期：2026-12-23
+> 用法示例：`examples/view/main.go`、`examples/view/.env.example`、`examples/view/templates/`
 > 包路径：`github.com/yekern/gin-simple-framework/view`
 > 模块装配：不进入 `app` 装配（无 `App.View`）；业务手动 `view.New` 构造 `*Engine` 并注入 handler；模板目录/文件可来自本地磁盘或 `fs.FS`（`go:embed`）。
 > 关联文档：[web.md](web.md)、[routing.md](routing.md)、[csrf.md](csrf.md)、[session.md](session.md)
@@ -201,7 +201,7 @@ view/
 | 布局与独立编译 | 布局 `{{block "content"}}` 默认内容与页面 `{{define "content"}}` 覆盖正确；多个页面定义同名 block 互不泄漏；嵌套包含部分模板；缺失引用与循环引用处理；`Exists` 正确 | `go test -count=1 -v ./view -run '^TestLayouts$'` |
 | HTTP 写出 | `Write` 写 200 + `text/html; charset=utf-8`；`WriteStatus` 写指定状态码；渲染失败时不写响应体并返回错误；视图不存在返回 `ErrNotFound`；handler 直接写响应后返回 `(nil,nil)` 不再输出封套 | `go test -count=1 -v ./view -run '^TestWrite$'` |
 | 错误与并发 | 渲染错误文本含视图名/模板错误且不转储数据值；并发 `Render`/`Write`（`go test -race ./view`）通过 | `go test -count=1 -v ./view -run '^TestErrors$'`；`go test -race -count=1 ./view -run '^TestRender$'` |
-| 示例构建 | `examples/view/main.go` 可编译并能渲染模板目录（包实现后） | `go build -o /dev/null ./examples/view` |
+| 示例构建 | `examples/view/main.go` 可编译并能渲染模板目录 | `go build -o /dev/null ./examples/view` |
 
 ## 默认决策（已确认）
 

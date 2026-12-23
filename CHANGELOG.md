@@ -2,6 +2,22 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.17.0 - 2026-12-23
+
+### 新增
+
+- **独立 `view` 包**：新增 `github.com/yekern/gin-simple-framework/view`，基于 `html/template` 的可选视图引擎；不进入 `app` 装配，由业务手动 `view.New` 构造 `*Engine` 并注入 handler；模板可来自本地磁盘或 `fs.FS`（`go:embed`）。
+- `view.Config`/`ConfigFromEnv` 读取 `VIEW_PATH`（默认 `resources/views`，显式空串归一默认）；`FS` 非 nil 时 `Root` 为 FS 内前缀；`Funcs` 在解析前注册自定义模板函数。
+- `view.New` 递归扫描 `.html`，按相对路径映射点分视图名（`users/index.html` → `users.index`），拒绝非法名称/重名/语法错误；为每个视图独立编译其 `{{template}}`/`{{block}}`/`{{define}}` 引用闭包，布局 block 默认内容可被页面覆盖且不同页面 block 互不泄漏；缺失引用启动时报错，循环引用按已访问集合终止。
+- `Engine.Render`（缓冲返回字节，失败返回 `nil+err`；自动转义、`template.HTML` 原样、struct/map/nil 数据）、`Engine.Write`/`WriteStatus`（200/指定状态 + `text/html; charset=utf-8`，渲染失败不写响应体）、`Engine.Exists` 与 `ErrNotFound`；错误文本包含视图名且不转储渲染数据。
+- 新示例 `examples/view`（`go:embed` 加载 `templates/`、`layouts/base.html` 与 `home.html` 布局）与 `.env.example`。
+
+### 验证
+
+- `go test -count=1 -v ./view -run '^(TestNew|TestLayouts|TestRender|TestWrite|TestErrors)$'`；`go test -race -count=1 ./view -run '^TestRender$'`；`go test -count=1 ./view`。
+- `go test -count=1 -v ./examples/view`；`go build -o /dev/null ./examples/view`；`go vet ./view ./examples/view`；`test -z "$(gofmt -l view examples/view)"`。
+- 文档同步：`docs/view.md` 状态改为 `已实现`，`docs/README.md`、`docs/configuration.md`（新增 `VIEW_PATH` 汇总）、`docs/tasks.md`、`docs/archive/tasks-completed.md` 更新（阶段 23 view 完成并归档）。
+
 ## 1.16.0 - 2026-12-23
 
 ### 新增

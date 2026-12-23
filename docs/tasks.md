@@ -1,10 +1,10 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-23
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；view 为 `已确认`，T116–T117 已完成，T118 待实现）
-> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T115，阶段 0–22，只读）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；T01–T118 全部完成）
+> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T118，阶段 0–23，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**阶段 23（view）**进行中（T116–T117 已完成，T118 待开始）；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：无（阶段 0–23 全部完成）；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -43,33 +43,17 @@
 
 ## 3. 阶段总览
 
-已完成阶段：阶段 0–22（T01–T115），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
-
-当前阶段：阶段 23（view）进行中（T116–T117 已完成，T118 待开始）。新阶段按依赖顺序在此登记：
-
-```text
-阶段 23：view    —— T116 配置/扫描/独立编译布局 → T117 Render/Write/并发 → T118 示例/文档/CHANGELOG
-```
+已完成阶段：阶段 0–23（T01–T118），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
 ## 4. 任务清单
 
-当前未完成任务：阶段 23（view，T118）。新阶段在此按顺序追加小节与表格，列固定为：
+当前无未完成任务。新阶段在此按顺序追加小节与表格，列固定为：
 
 ```text
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 ```
 
 阶段全部完成后，把该阶段的标题、说明与任务表整段迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，§3 只保留一行完成记录。
-
-### 阶段 23：view（已确认，T116–T117 已完成，T118 待开始）
-
-> 设计依据：[`view.md`](view.md)（`已确认`）。基于 `html/template`；点分视图名；每个视图独立编译其引用闭包，布局 block 互不泄漏；不内置业务/请求 helper。
-
-| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
-|---|---|---|---|---|---|
-| T116 | `view.Config`/`ConfigFromEnv`（`VIEW_PATH` 默认 `resources/views`、空串归一）、`FS` 模式（`Root` 为 FS 内前缀）、`New`：`.html` 递归扫描、点分视图名映射与冲突检查、`Funcs` 注册、每视图独立编译引用闭包（`{{template}}`/`{{block}}`/`{{define}}` 布局覆盖与页面 block 隔离、缺失引用报错、循环引用终止）、`Exists`/`ErrNotFound` 与含文件名的解析错误 | `view/config.go`、`view/view.go`、`view/compile.go`、`view/view_test.go` | 无 | `go test -count=1 -v ./view -run '^(TestNew\|TestLayouts)$'` | 已完成 |
-| T117 | `Render`（缓冲返回字节、自动转义、`template.HTML` 原样、struct/map/nil 数据、自定义 Funcs 及错误传播、失败返回 nil+err）、`Write`/`WriteStatus`（200/指定状态 + `text/html; charset=utf-8`、渲染失败不写 body）、缺失视图 `ErrNotFound`、错误文本含视图名且不转储数据、并发 `Render`/`Write` 安全 | `view/view.go`、`view/view_test.go` | T116 | `go test -count=1 -v ./view -run '^(TestRender\|TestWrite\|TestErrors)$'`；`go test -race -count=1 ./view -run '^TestRender$'` | 已完成 |
-| T118 | 收尾：`examples/view` 编译通过并可渲染 `templates/`（含 `layouts/base.html` 与 `home.html` 布局）；`docs/view.md` 状态改 `已实现`；`docs/README.md`、`docs/configuration.md`（新增可选 `VIEW_PATH` 汇总）、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/view/**`、`docs/view.md`、`docs/README.md`、`docs/configuration.md`、`docs/tasks.md`、`CHANGELOG.md` | T116、T117 | `go test -count=1 -v ./view -run '^(TestNew\|TestLayouts\|TestRender\|TestWrite\|TestErrors)$'`；`go test -race -count=1 ./view -run '^TestRender$'`；`go build -o /dev/null ./examples/view`；`go vet ./view ./examples/view`；`test -z "$(gofmt -l view examples/view)"` | 待开始 |
 
 ### 审查整改不立项项（暂不修改 / 未来版本再考虑）
 
@@ -118,6 +102,6 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
-- 全部任务（T01–T115，阶段 0–22）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
-- 阶段 22（csrf）已完成（任务表已迁入归档）；阶段 23（view）进行中（T116–T117 已完成，T118 待开始）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
+- 全部任务（T01–T118，阶段 0–23）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+- 阶段 23（view）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 新需求流程：先确认设计文档（`docs/<module>.md`）→ 在本文件追加阶段任务 → 逐任务验收 → 阶段完成后迁入归档。

@@ -1,5 +1,4 @@
-// view 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 view 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// view 用法示例：go:embed 加载模板、独立编译布局视图，并通过 Write 直接输出 HTML。
 package main
 
 import (

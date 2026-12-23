@@ -27,7 +27,8 @@ import (
 	"github.com/yekern/gin-simple-framework/schedule"
 )
 
-const version = "1.0.0"
+// version 由构建时 -ldflags "-X main.version=..." 注入；未注入时为默认值。
+var version = "1.0.0"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

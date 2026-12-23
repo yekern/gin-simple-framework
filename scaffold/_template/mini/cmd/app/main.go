@@ -16,6 +16,9 @@ import (
 	"github.com/yekern/gin-simple-framework/examples/app/internal/routes"
 )
 
+// version 由构建时 -ldflags "-X main.version=..." 注入；未注入时为默认值。
+var version = "0.1.0"
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -23,7 +26,7 @@ func main() {
 	// 内置模块按配置自动装配：未配置 DB_*/QUEUE_* 时只装配核心 + 默认 memory cache/local filesystem；
 	// 需要数据库/Redis/队列时配置对应 DB_*/QUEUE_*/REDIS_* 环境变量即可。
 	os.Exit(app.Run(ctx, os.Args[1:], app.Options{
-		Version: "0.1.0",
+		Version: version,
 		Routes:  routes.Register,
 	}))
 }

@@ -58,7 +58,7 @@
 - **FR-04 产物与命名**：
   - 默认输出目录 `<项目根>/build/`，不存在时自动创建；`-o/--output` 指定输出路径（相对项目根解析，绝对路径保持；父目录不存在时自动创建；`-o` 指向已存在目录为运行错误）。
   - `-o` 只允许单目标；多目标加 `-o` 为用法错误（退出码 2）。
-  - 默认二进制名取项目 `go.mod` 的 `module` 路径最后一段；取不到合法名称时回退项目根目录名。
+  - 默认二进制名取项目 `go.mod` 的 `module` 路径最后一段；`go.mod` 读不到或没有 `module` 行返回运行错误；`module` 路径最后一段无法作为文件名时回退项目根目录名。
   - 命名规则：
     - 单目标且等于宿主平台：`build/<name>`（Windows 宿主加 `.exe`）；
     - 其它情况（单目标跨平台，或多目标——含其中一个是宿主）：每个目标都带平台后缀 `build/<name>-<os>-<arch>`（Windows 目标加 `.exe`）。
@@ -125,10 +125,10 @@ gsf
 ### 6.2 规划与执行流程
 
 1. `findProjectRoot(".")` 得到项目根；后续 `go`, `git` 子进程均以项目根为工作目录。
-2. 读取 `<root>/go.mod` 的 `module` 行取最后一段作为二进制名；解析失败回退 `filepath.Base(root)`；读不到 module 行返回运行错误。
+2. 读取 `<root>/go.mod` 的 `module` 行取最后一段作为二进制名；最后一段无法作为文件名时回退 `filepath.Base(root)`；读不到 `go.mod` 或没有 `module` 行返回运行错误。
 3. 解析目标：`--target` 列表（去重校验）；否则 `--os`/`--arch`（缺省宿主）；最终至少一个目标，保持给出顺序。
 4. 解析版本：`--version` > `git describe --tags --always --dirty`（`exec.CommandContext`，失败静默回退）> `dev`；校验非空且不含空白/换行。
-5. 解析产物路径：`-o`（单目标，`filepath.Join(root, o)`；已存在目录报运行错误）或按 §6.3 默认命名；`os.MkdirAll(filepath.Dir(out), 0o755)`。
+5. 解析产物路径：`-o`（单目标；绝对路径保持，相对路径用 `filepath.Join(root, o)` 解析到项目根；已存在目录报运行错误）或按 §6.3 默认命名；`os.MkdirAll(filepath.Dir(out), 0o755)`。
 6. 逐目标执行：先向 stdout 打印 `build <os>/<arch>: go build -ldflags "-X main.version=<v>" -o <显示路径> <package>`；再执行 `go build -ldflags "-X main.version=<v>" -o <绝对路径> <package>`（`cmd.Dir = root`，`cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+os, "GOARCH="+arch)`，stdin 不接，stdout/stderr 转发到 gsf 的流）；成功后打印 `built <显示路径>`。任一目标失败即返回 `构建 <os>/<arch> 失败: <err>`（运行错误，退出码 1）。
 - 展示路径：位于项目根内时显示相对路径（`/` 分隔），否则显示绝对路径；展示命令对含空白参数加引号（实际执行始终用独立 argv）。
 - 内部把 `git describe` 与 `go build` 执行封装成函数变量（`detectVersion`、`goBuild`），单元测试可替换；真实构建由 E2E 测试执行。
@@ -179,7 +179,7 @@ built build/myapp
 | 情况 | 输出 | 退出码 |
 |---|---|---|
 | 成功 | stdout：每目标 `build ...` + `built ...`；go 输出原样转发 | 0 |
-| 用法错误（位置参数、flag 冲突/非法/重复、空版本、位置参数、`-o` 多目标） | stderr：`error: <消息>` + build usage | 2 |
+| 用法错误（位置参数、flag 冲突/非法/重复、空版本、`-o` 多目标） | stderr：`error: <消息>` + build usage | 2 |
 | 运行错误（无 `go.mod`、go 缺失、编译失败、目录错误、上下文取消） | stderr：`error: <消息>`（不打印 usage）；go 自身错误已转发 | 1 |
 
 ### 6.6 文件布局

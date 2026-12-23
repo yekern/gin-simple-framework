@@ -85,27 +85,45 @@ func normalizeOptions(opts Options) Options {
 }
 
 // Middleware verifies the signed token cookie, issuing a new one for safe
-// methods when it is missing or invalid, and exposes the raw token through
-// Token.
+// methods when it is missing or invalid, and validates the request token for
+// all other methods.
 func (p *Protector) Middleware() web.MiddlewareFunc {
 	return func(c *web.Context) {
 		if c == nil || c.Context == nil || c.Request == nil {
 			return
 		}
-		token, err := p.jar.GetSigned(c, p.opts.Cookie)
-		if err == nil && token != "" {
-			c.Set(tokenContextKey, token)
-		} else if isSafeMethod(c.Request.Method) {
-			token, err := p.issue(c)
-			if err != nil {
-				c.Fail(err)
-				c.Abort()
-				return
+		rawToken, err := p.jar.GetSigned(c, p.opts.Cookie)
+		if err == nil && rawToken != "" {
+			c.Set(tokenContextKey, rawToken)
+			if !isSafeMethod(c.Request.Method) {
+				cookieValue, getErr := p.jar.Get(c, p.opts.Cookie)
+				if getErr != nil || cookieValue == "" || !p.requestTokenMatches(c, rawToken, cookieValue) {
+					p.reject(c)
+					return
+				}
 			}
-			c.Set(tokenContextKey, token)
+			c.Next()
+			return
 		}
+		if !isSafeMethod(c.Request.Method) {
+			p.reject(c)
+			return
+		}
+		token, err := p.issue(c)
+		if err != nil {
+			c.Fail(err)
+			c.Abort()
+			return
+		}
+		c.Set(tokenContextKey, token)
 		c.Next()
 	}
+}
+
+func (p *Protector) reject(c *web.Context) {
+	c.Header("X-CSRF-Error", "token-mismatch")
+	c.Fail(web.NewBizError(40300, "CSRF token 校验失败"))
+	c.Abort()
 }
 
 // Token returns the raw CSRF token stored in the request context, or "" when

@@ -22,8 +22,6 @@ var expectedFiles = []string{
 	"commands/user_count.go",
 	"factories/user_factory.go",
 	"go.mod",
-	"internal/application/app.go",
-	"internal/application/packages.go",
 	"internal/handler/user.go",
 	"internal/model/user.go",
 	"internal/routes/routes.go",
@@ -45,8 +43,6 @@ var expectedMiniFiles = []string{
 	".gitignore",
 	"cmd/app/main.go",
 	"go.mod",
-	"internal/application/app.go",
-	"internal/application/packages.go",
 	"internal/routes/routes.go",
 }
 
@@ -85,8 +81,9 @@ func TestGenerate(t *testing.T) {
 		}
 
 		assertNoTemplatePrefix(t, dir)
-		if got := readFile(t, filepath.Join(dir, "cmd/app/main.go")); !strings.Contains(got, `"demo-app/internal/application"`) {
-			t.Errorf("main.go missing rewritten application import:\n%s", got)
+		mainGo := readFile(t, filepath.Join(dir, "cmd/app/main.go"))
+		if !strings.Contains(mainGo, `"github.com/yekern/gin-simple-framework/app"`) || !strings.Contains(mainGo, "app.Run(") {
+			t.Errorf("main.go should import framework app and call app.Run:\n%s", mainGo)
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".env")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf(".env should not be auto-created: stat err = %v", err)
@@ -188,11 +185,18 @@ func TestGenerate(t *testing.T) {
 		}
 		assertNoTemplatePrefix(t, dir)
 		mainGo := readFile(t, filepath.Join(dir, "cmd/app/main.go"))
-		if !strings.Contains(mainGo, `"github.com/acme/mini/internal/application"`) {
-			t.Errorf("mini main.go missing rewritten import:\n%s", mainGo)
+		if !strings.Contains(mainGo, `"github.com/yekern/gin-simple-framework/app"`) ||
+			!strings.Contains(mainGo, `"github.com/acme/mini/internal/routes"`) ||
+			!strings.Contains(mainGo, "app.Run(") {
+			t.Errorf("mini main.go should use framework app and rewritten routes import:\n%s", mainGo)
 		}
-		if code := stripLineComments(mainGo); strings.Contains(code, "Packages:") || strings.Contains(code, "application.Database()") {
+		if code := stripLineComments(mainGo); strings.Contains(code, "Packages:") || strings.Contains(code, "app.Database()") {
 			t.Errorf("mini main.go must leave Packages empty:\n%s", code)
+		}
+		routesGo := readFile(t, filepath.Join(dir, "internal/routes/routes.go"))
+		if !strings.Contains(routesGo, `"github.com/yekern/gin-simple-framework/app"`) ||
+			!strings.Contains(routesGo, "*app.App") {
+			t.Errorf("mini routes.go missing framework app import:\n%s", routesGo)
 		}
 	})
 
@@ -322,8 +326,8 @@ func TestTemplate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("walk example app: %v", err)
 		}
-		if len(shared) != 21 {
-			t.Fatalf("examples/app non-test files = %d, want 21", len(shared))
+		if len(shared) != 19 {
+			t.Fatalf("examples/app non-test files = %d, want 19", len(shared))
 		}
 
 		var got []string
@@ -356,15 +360,20 @@ func TestTemplate(t *testing.T) {
 		}
 
 		mainGo := readTemplate(t, templateRootApp, "cmd/app/main.go")
-		if code := stripLineComments(mainGo); strings.Contains(code, "Packages:") || strings.Contains(code, "application.Database()") {
+		if code := stripLineComments(mainGo); strings.Contains(code, "Packages:") || strings.Contains(code, "app.Database()") {
 			t.Errorf("full template main.go must not list built-in Packages:\n%s", code)
 		}
 		if !strings.Contains(mainGo, "内置模块按配置自动装配") {
 			t.Errorf("full template main.go missing config-driven assembly comment:\n%s", mainGo)
 		}
-		packagesGo := readTemplate(t, templateRootApp, "internal/application/packages.go")
-		if !strings.Contains(packagesGo, "type Package interface") || strings.Contains(packagesGo, "func Database() Package") {
-			t.Errorf("full template packages.go must keep custom Package interface only:\n%s", packagesGo)
+		if !strings.Contains(mainGo, `"github.com/yekern/gin-simple-framework/app"`) ||
+			!strings.Contains(mainGo, "app.Run(") {
+			t.Errorf("full template main.go should import framework app and call app.Run:\n%s", mainGo)
+		}
+		routesGo := readTemplate(t, templateRootApp, "internal/routes/routes.go")
+		if !strings.Contains(routesGo, `"github.com/yekern/gin-simple-framework/app"`) ||
+			!strings.Contains(routesGo, "*app.App") {
+			t.Errorf("full template routes.go should use framework app.App:\n%s", routesGo)
 		}
 	})
 
@@ -408,11 +417,12 @@ func TestTemplate(t *testing.T) {
 		}
 
 		mainGo := readTemplate(t, templateRootMini, "cmd/app/main.go")
-		if !strings.Contains(mainGo, `"`+templateModule+`/internal/application"`) ||
-			!strings.Contains(mainGo, `"`+templateModule+`/internal/routes"`) {
-			t.Errorf("mini main.go should use template module prefix:\n%s", mainGo)
+		if !strings.Contains(mainGo, `"github.com/yekern/gin-simple-framework/app"`) ||
+			!strings.Contains(mainGo, `"`+templateModule+`/internal/routes"`) ||
+			!strings.Contains(mainGo, "app.Run(") {
+			t.Errorf("mini main.go should import framework app and use template module routes prefix:\n%s", mainGo)
 		}
-		if code := stripLineComments(mainGo); strings.Contains(code, "Packages:") || strings.Contains(code, "application.Database()") {
+		if code := stripLineComments(mainGo); strings.Contains(code, "Packages:") || strings.Contains(code, "app.Database()") {
 			t.Errorf("mini template main.go must leave Packages empty:\n%s", code)
 		}
 
@@ -420,19 +430,9 @@ func TestTemplate(t *testing.T) {
 		if !strings.Contains(routesGo, `r.GET("/ping"`) || !strings.Contains(routesGo, `"message": "pong"`) {
 			t.Errorf("mini routes.go missing /ping handler:\n%s", routesGo)
 		}
-		if !strings.Contains(routesGo, `"`+templateModule+`/internal/application"`) {
-			t.Errorf("mini routes.go should use template module prefix:\n%s", routesGo)
-		}
-
-		appGo := readTemplate(t, templateRootMini, "internal/application/app.go")
-		if !strings.Contains(appGo, "type Options struct") || !strings.Contains(appGo, "func Run(") {
-			t.Errorf("mini app.go missing application assembly API:\n%s", appGo)
-		}
-		packagesGo := readTemplate(t, templateRootMini, "internal/application/packages.go")
-		if !strings.Contains(packagesGo, "type Package interface") ||
-			!strings.Contains(packagesGo, "type CommandPackage interface") ||
-			strings.Contains(packagesGo, "func Database() Package") {
-			t.Errorf("mini packages.go must expose custom Package interfaces only:\n%s", packagesGo)
+		if !strings.Contains(routesGo, `"github.com/yekern/gin-simple-framework/app"`) ||
+			!strings.Contains(routesGo, "*app.App") {
+			t.Errorf("mini routes.go should use framework app.App:\n%s", routesGo)
 		}
 	})
 

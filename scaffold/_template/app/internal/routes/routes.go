@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/yekern/gin-simple-framework/app"
 	"github.com/yekern/gin-simple-framework/auth"
-	"github.com/yekern/gin-simple-framework/examples/app/internal/application"
 	"github.com/yekern/gin-simple-framework/examples/app/internal/handler"
 	"github.com/yekern/gin-simple-framework/examples/app/internal/model"
 	"github.com/yekern/gin-simple-framework/routing"
@@ -13,12 +13,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// Register 由 application.Options.Routes 调用；依赖从 App 取，main 不再逐个传。
+// Register 由 app.Options.Routes 调用；依赖从 App 取，main 不再逐个传。
 //
 // 认证（JWT）不是应用骨架的一部分：这里只在业务需要用户路由时手动构造 guard、
 // 校验并注入路由组；不需要用户/认证的项目可以删除本文件里的 auth 相关代码和 import
 // （示例的 handler/model 也含用户演示代码，可按需一并删除）。
-func Register(r *routing.Engine, a *application.App) error {
+func Register(r *routing.Engine, a *app.App) error {
 	if a.DB == nil || a.Queue == nil {
 		return errors.New("示例的用户路由需要配置 Database 与 Queue（DB_* 与 QUEUE_* 环境变量）")
 	}

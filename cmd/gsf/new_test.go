@@ -34,7 +34,7 @@ func TestNewCommand(t *testing.T) {
 		if errOut != "" {
 			t.Fatalf("stderr = %q, want empty", errOut)
 		}
-		want := fmt.Sprintf("created %s (23 files)\nnext: cd %s && cp .env.example .env && go run ./cmd/app\n", dir, dir)
+		want := fmt.Sprintf("created %s (21 files)\nnext: cd %s && cp .env.example .env && go run ./cmd/app\n", dir, dir)
 		if out != want {
 			t.Fatalf("stdout = %q, want %q", out, want)
 		}
@@ -51,8 +51,6 @@ func TestNewCommand(t *testing.T) {
 			"cmd/app/main.go",
 			"commands/commands.go",
 			"factories/user_factory.go",
-			"internal/application/app.go",
-			"internal/application/packages.go",
 			"internal/handler/user.go",
 			"internal/model/user.go",
 			"internal/routes/routes.go",
@@ -78,15 +76,17 @@ func TestNewCommand(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 		}
-		if !strings.Contains(out, "created "+dir+" (23 files)\n") || !strings.Contains(out, "cp .env.example .env") {
+		if !strings.Contains(out, "created "+dir+" (21 files)\n") || !strings.Contains(out, "cp .env.example .env") {
 			t.Errorf("stdout = %q", out)
 		}
 		if got := readFile(t, filepath.Join(dir, "go.mod")); !strings.Contains(got, "module github.com/acme/demo\n") {
 			t.Errorf("go.mod missing --module value:\n%s", got)
 		}
 		mainGo := readFile(t, filepath.Join(dir, "cmd/app/main.go"))
-		if !strings.Contains(mainGo, `"github.com/acme/demo/internal/application"`) {
-			t.Errorf("main.go missing rewritten module import:\n%s", mainGo)
+		if !strings.Contains(mainGo, `"github.com/yekern/gin-simple-framework/app"`) ||
+			!strings.Contains(mainGo, `"github.com/acme/demo/internal/routes"`) ||
+			!strings.Contains(mainGo, "app.Run(") {
+			t.Errorf("main.go should use framework app and rewritten module import:\n%s", mainGo)
 		}
 		if strings.Contains(mainGo, "examples/app/internal") {
 			t.Errorf("main.go kept template module prefix:\n%s", mainGo)
@@ -102,7 +102,7 @@ func TestNewCommand(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 		}
-		if !strings.Contains(out, "created "+dir+" (23 files)\n") || !strings.Contains(out, "cp .env.example .env") {
+		if !strings.Contains(out, "created "+dir+" (21 files)\n") || !strings.Contains(out, "cp .env.example .env") {
 			t.Errorf("stdout = %q", out)
 		}
 		if got := readFile(t, filepath.Join(dir, "go.mod")); !strings.Contains(got, "module github.com/acme/after\n") {
@@ -119,7 +119,7 @@ func TestNewCommand(t *testing.T) {
 		if errOut != "" {
 			t.Fatalf("stderr = %q, want empty", errOut)
 		}
-		want := fmt.Sprintf("created %s (7 files)\nnext: cd %s && go run ./cmd/app\n", dir, dir)
+		want := fmt.Sprintf("created %s (5 files)\nnext: cd %s && go run ./cmd/app\n", dir, dir)
 		if out != want {
 			t.Fatalf("stdout = %q, want %q", out, want)
 		}
@@ -131,8 +131,6 @@ func TestNewCommand(t *testing.T) {
 			".gitignore",
 			"go.mod",
 			"cmd/app/main.go",
-			"internal/application/app.go",
-			"internal/application/packages.go",
 			"internal/routes/routes.go",
 		} {
 			if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
@@ -150,7 +148,7 @@ func TestNewCommand(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code = %d, stderr = %q", code, errOut)
 		}
-		want := fmt.Sprintf("created %s (7 files)\nnext: cd %s && go run ./cmd/app\n", dir, dir)
+		want := fmt.Sprintf("created %s (5 files)\nnext: cd %s && go run ./cmd/app\n", dir, dir)
 		if out != want {
 			t.Errorf("stdout = %q, want %q", out, want)
 		}
@@ -276,7 +274,7 @@ func TestNewErrors(t *testing.T) {
 		if !strings.Contains(errOut, "go mod tidy") || strings.Contains(errOut, "Usage:") {
 			t.Errorf("stderr = %q, want go mod tidy error without usage", errOut)
 		}
-		for _, rel := range []string{"go.mod", ".env.example", "cmd/app/main.go", "internal/application/app.go", "internal/handler/user.go"} {
+		for _, rel := range []string{"go.mod", ".env.example", "cmd/app/main.go", "internal/routes/routes.go", "internal/handler/user.go"} {
 			if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
 				t.Errorf("generated file %s not retained: %v", rel, err)
 			}

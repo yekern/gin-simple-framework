@@ -41,8 +41,15 @@ func TestGeneratedProject(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Generate: %v", err)
 		}
-		if len(res.Files) != 23 {
-			t.Fatalf("generated files = %v, want 23 files", res.Files)
+		if len(res.Files) != 21 {
+			t.Fatalf("generated files = %v, want 21 files", res.Files)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "internal", "application")); !os.IsNotExist(err) {
+			t.Fatalf("full project must not contain internal/application: %v", err)
+		}
+		mainGo := readFile(t, filepath.Join(dir, "cmd", "app", "main.go"))
+		if !strings.Contains(mainGo, `"github.com/yekern/gin-simple-framework/app"`) || !strings.Contains(mainGo, "app.Run(") {
+			t.Fatalf("full project main.go must use framework app.Run:\n%s", mainGo)
 		}
 
 		runGo(t, dir, "mod", "edit",
@@ -210,8 +217,15 @@ func TestGeneratedProject(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Generate: %v", err)
 		}
-		if len(res.Files) != 7 {
-			t.Fatalf("generated files = %v, want 7 files", res.Files)
+		if len(res.Files) != 5 {
+			t.Fatalf("generated files = %v, want 5 files", res.Files)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "internal", "application")); !os.IsNotExist(err) {
+			t.Fatalf("mini project must not contain internal/application: %v", err)
+		}
+		mainGo := readFile(t, filepath.Join(dir, "cmd", "app", "main.go"))
+		if !strings.Contains(mainGo, `"github.com/yekern/gin-simple-framework/app"`) || !strings.Contains(mainGo, "app.Run(") {
+			t.Fatalf("mini project main.go must use framework app.Run:\n%s", mainGo)
 		}
 
 		runGo(t, dir, "mod", "edit",

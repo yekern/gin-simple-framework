@@ -12,7 +12,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/yekern/gin-simple-framework/examples/app/internal/application"
+	"github.com/yekern/gin-simple-framework/app"
 	"github.com/yekern/gin-simple-framework/examples/app/internal/routes"
 )
 
@@ -22,7 +22,7 @@ func main() {
 
 	// 内置模块按配置自动装配：未配置 DB_*/QUEUE_* 时只装配核心 + 默认 memory cache/local filesystem；
 	// 需要数据库/Redis/队列时配置对应 DB_*/QUEUE_*/REDIS_* 环境变量即可。
-	os.Exit(application.Run(ctx, os.Args[1:], application.Options{
+	os.Exit(app.Run(ctx, os.Args[1:], app.Options{
 		Version: "0.1.0",
 		Routes:  routes.Register,
 	}))

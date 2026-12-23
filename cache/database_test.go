@@ -132,6 +132,36 @@ func cacheRowCount(t *testing.T, db *gorm.DB, table string) int64 {
 	return n
 }
 
+func TestDatabaseIncrementNonUniqueError(t *testing.T) {
+	store, db := openTestDatabaseStore(t)
+	if err := db.Exec(`CREATE TRIGGER fail_cache_insert BEFORE INSERT ON cache_entries
+BEGIN
+	SELECT RAISE(ABORT, 'forced insert failure');
+END`).Error; err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+
+	const timeout = time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	start := time.Now()
+	_, err := store.Increment(ctx, "app:forced-failure", 1, 0)
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("Increment succeeded despite insert trigger")
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Increment returned DeadlineExceeded instead of insert error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "forced insert failure") {
+		t.Fatalf("Increment error = %v, want forced insert failure", err)
+	}
+	if elapsed >= timeout {
+		t.Fatalf("Increment took %v, want prompt failure", elapsed)
+	}
+}
+
 func TestDatabase(t *testing.T) {
 	ctx := context.Background()
 

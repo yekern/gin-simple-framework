@@ -3,7 +3,7 @@
 > 状态：已确认｜日期：2026-12-23
 > 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（16 份模块文档 + [`utils.md`](utils.md) 均已实现；[`make.md`](make.md) 的 CLI 改版已实现（T65–T67）；[`scaffold.md`](scaffold.md) 的默认完整版 + `--mini` 改版已实现（T68–T70）；[`auth.md`](auth.md) 的数据库 RefreshStore 改版已实现）；框架 `app` 装配改版设计见 [`docs/app.md`](app.md)「装配：框架 `app` 包」与 [`docs/scaffold.md`](scaffold.md)（Q-16～Q-18）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：**T01–T90 全部任务已完成；T91–T99 审查整改任务待开始**；任务状态以本文总表为唯一来源
+> 当前阶段：**T01–T91 全部任务已完成；T92–T99 审查整改任务待开始**；任务状态以本文总表为唯一来源
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -265,7 +265,7 @@ CLI 改版：T65 scaffold/make.go 按职责拆分（行为不变） → T66 cmd/
 | T88 | **【必须修复】** Cache 多连接默认选择（C2）：`CACHE_REDIS_CONNECTION`/`CACHE_DB_CONNECTION` 未设置或为空时，不再写死 `"default"`，交由 `redis.Manager.Client("")`/`database.Manager.DB("")` 选择管理器默认连接；显式非空名称继续按名称解析；同步 `docs/cache.md` 默认值说明；回归测试：`TestMultiConnectionDefaults`（Cache） | `cache/config.go`、`cache/redis.go`、`cache/database.go`、`cache/config_test.go`、`cache/cache_test.go`、`cache/redis_test.go`、`cache/database_test.go`、`docs/cache.md`、`docs/configuration.md` | T86 | `go test -count=1 -v ./cache -run '^(TestMultiConnectionDefaults\|TestConfig\|TestRedis\|TestDatabase)$'` | 已完成 |
 | T89 | **【必须修复】** Queue 多连接默认选择（C2）：`QUEUE_REDIS_CONNECTION`/`QUEUE_DB_CONNECTION` 未设置或为空时选择管理器默认连接；显式非空名称按名称解析；同步 `docs/queue.md`；回归测试：`TestMultiConnectionDefaults`（Queue） | `queue/config.go`、`queue/redis.go`、`queue/database.go`、`queue/config_test.go`、`queue/redis_test.go`、`queue/database_test.go`、`docs/queue.md`、`docs/configuration.md` | T86 | `go test -count=1 -v ./queue -run '^(TestMultiConnectionDefaults\|TestConfig\|TestRedisDriver\|TestDatabaseDriver)$'` | 已完成 |
 | T90 | **【必须修复】** Redis key 前缀语义（C3/D2）：移除 `Client.Key` 的“已带前缀不重复”字符串启发式，封装命令（含 Lock、Eval、Script、Scan 外部调用）始终按连接前缀叠加；更新 `docs/redis.md`；在 Cache 层增加前缀叠加回归测试 `TestRedisPrefixLayering`（Cache 前缀与 Redis 前缀同名时仍形成两层） | `redis/client.go`、`redis/client_test.go`、`docs/redis.md`、`cache/redis_test.go`（仅新增跨模块回归断言） | T88 | `go test -count=1 -v ./redis -run '^TestPrefix$'`；`go test -count=1 -v ./cache -run '^TestRedisPrefixLayering$'`；`go test -count=1 -v ./queue -run '^TestRedisDriver$'` | 已完成 |
-| T91 | **【必须修复】** Cache DatabaseStore 原子递增错误处理（C4/D3）：仅对唯一约束冲突重试；只读/权限/磁盘等非唯一 INSERT 错误立即返回原错误，不忙等；回归测试：`TestDatabaseIncrementNonUniqueError`（只读 SQLite 或触发器注入，断言快速返回原错误而非 `context.DeadlineExceeded`） | `cache/database.go`、`cache/database_test.go` | T88 | `go test -count=1 -v ./cache -run '^(TestDatabaseIncrementNonUniqueError\|TestAtomic\|TestDatabase)$'`；`go test -race -count=1 ./cache -run '^TestAtomic$'` | 待开始 |
+| T91 | **【必须修复】** Cache DatabaseStore 原子递增错误处理（C4/D3）：仅对唯一约束冲突重试；只读/权限/磁盘等非唯一 INSERT 错误立即返回原错误，不忙等；回归测试：`TestDatabaseIncrementNonUniqueError`（只读 SQLite 或触发器注入，断言快速返回原错误而非 `context.DeadlineExceeded`） | `cache/database.go`、`cache/database_test.go`、`docs/cache.md` | T88 | `go test -count=1 -v ./cache -run '^(TestDatabaseIncrementNonUniqueError\|TestAtomic\|TestDatabase)$'`；`go test -race -count=1 ./cache -run '^TestAtomic$'` | 已完成 |
 | T92 | **【必须修复】** Queue DatabaseDriver Reserve 并发一致性（C5）：`UPDATE` 条件同时匹配读取到的 `attempts`（并确保不绕过 `available_at` 退避语义），返回句柄的 `Attempts()` 与数据库一致；回归测试：`TestDatabaseReserveReleaseInterleaving`（在 SELECT 与 UPDATE 之间插入另一次 Reserve+Release） | `queue/database.go`、`queue/database_test.go` | T89 | `go test -count=1 -v ./queue -run '^(TestDatabaseReserveReleaseInterleaving\|TestDatabaseDriver)$'`；`go test -race -count=1 ./queue -run '^TestDatabaseReserveReleaseInterleaving$'` | 待开始 |
 
 ### 阶段 18：架构审查整改（T93–T99，P2 建议修复）
@@ -328,7 +328,7 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
-- 审查整改计划：阶段 17–18（T87–T99）已追加到 §4；P1 必须修复为 T87–T92（T87 已完成、T88 已完成、T89 已完成、T90 已完成、T91–T92 待开始），P2 建议修复为 T93–T99（待开始）；暂不修改/未来版本项见“审查整改不立项项”表。
+- 审查整改计划：阶段 17–18（T87–T99）已追加到 §4；P1 必须修复为 T87–T92（T87 已完成、T88 已完成、T89 已完成、T90 已完成、T91 已完成、T92 待开始），P2 建议修复为 T93–T99（待开始）；暂不修改/未来版本项见“审查整改不立项项”表。
 - 设计文档：16 份模块文档与 `utils.md`、`auth.md` 数据库 RefreshStore 均已实现；`make.md` 的 CLI 改版已实现（T65–T67），`scaffold.md` 的默认完整版 + `--mini` 改版已实现（T68–T70；T60–T64 生成器部分与 T53–T55 最小脚手架已实现）；`app.md`、`scaffold.md` 与本文的 T84–T86 框架 `app` 装配改版已全部实现（其余文档：`config.md`、`logging.md`、`i18n.md`、`validation.md`、`web.md`、`routing.md`、`database.md`、`schema.md`、`redis.md`、`cache.md`、`queue.md`、`schedule.md`、`auth.md`、`filesystem.md`、`console.md`、`make.md`、`utils.md`）
 - 新需求 `scaffold.md`：按默认决策确认（Q-01～Q-06：命令名 `gsf`、最小可运行模板、`scaffold/_template/app` 内嵌、`--module` 默认目录名、默认 `go mod tidy`、`docs/app.md` 边界已改）；T53–T55 已完成（样板 `examples/scaffold/` 已删除，生成项目 E2E 通过）
 - 审查修订：已按 [`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md) 修订任务表（依赖、验收测试名、文件布局、示例收口、验收命令）
@@ -359,3 +359,4 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 - 已完成（T88）：**Cache 多连接默认选择**（C2）：`CACHE_REDIS_CONNECTION`/`CACHE_DB_CONNECTION` 未设置或为空时保持空串，`Open` 直接把空名交给 `redis.Manager.Client("")`/`database.Manager.DB("")` 选择管理器默认连接，显式非空名称仍按名称解析；`docs/cache.md` 默认值/配置说明同步；新增 `TestMultiConnectionDefaults` 覆盖 redis/database 未设置、空串与显式命名连接；验收命令与 `go vet ./cache`、`gofmt -l cache` 通过。
 - 已完成（T89）：**Queue 多连接默认选择**（C2）：`QUEUE_REDIS_CONNECTION`/`QUEUE_DB_CONNECTION` 未设置或为空时保持空串，`Open` 直接把空名交给 `redis.Manager.Client("")`/`database.Manager.DB("")` 选择管理器默认连接，显式非空名称仍按名称解析；`docs/queue.md`、`docs/configuration.md`、`examples/queue/.env.example` 同步；新增 `TestMultiConnectionDefaults` 覆盖 redis/database 未设置、空串与显式命名连接；验收命令与 `go vet ./queue`、`gofmt -l queue` 通过。
 - 已完成（T90）：**Redis key 前缀语义**（C3/D2）：`Client.Key` 始终按连接前缀叠加一层，移除“已带前缀不重复”启发式；`Lock`/`Eval`/`RunScript`/`Scan` 与封装命令统一使用始终叠加语义；`docs/redis.md` 同步；Cache 新增 `TestRedisPrefixLayering`（Cache 前缀与 Redis 前缀同名仍形成两层，覆盖 Put/Get/Increment/Forget/ClearPrefix）；验收命令与 `go vet ./redis ./cache`、`gofmt -l redis cache` 通过。
+- 已完成（T91）：**Cache DatabaseStore 原子递增错误处理**（C4/D3）：`Increment` 仅在 INSERT 返回唯一约束冲突时重试；只读/权限/磁盘/触发器注入等非唯一错误立即返回原错误，不忙等；`isCacheUniqueViolation` 覆盖 SQLite/MySQL/PostgreSQL 方言；新增 `TestDatabaseIncrementNonUniqueError`（SQLite 触发器注入非唯一 INSERT 错误，断言快速返回原错误且非 `context.DeadlineExceeded`）；`docs/cache.md` 同步；验收命令与 `go vet ./cache`、`gofmt -l cache` 通过。

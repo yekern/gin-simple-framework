@@ -351,6 +351,43 @@ func (s *DatabaseStore) Pull(ctx context.Context, key string) ([]byte, bool, err
 	}
 }
 
+// isCacheUniqueViolation reports whether err is a unique-constraint conflict
+// for the supported cache database dialects. Other INSERT failures are not
+// retryable and must be returned to the caller.
+func isCacheUniqueViolation(dialect string, err error) bool {
+	if err == nil {
+		return false
+	}
+	var sqlState interface{ SQLState() string }
+	if errors.As(err, &sqlState) && sqlState.SQLState() == "23505" {
+		return true
+	}
+	var sqliteCode interface{ Code() int }
+	if errors.As(err, &sqliteCode) {
+		code := sqliteCode.Code()
+		if code == 1555 || code == 2067 || code%256 == 19 {
+			message := strings.ToLower(err.Error())
+			if strings.Contains(message, "unique") || strings.Contains(message, "primary key") {
+				return true
+			}
+		}
+	}
+	message := strings.ToLower(err.Error())
+	switch dialect {
+	case "sqlite":
+		return strings.Contains(message, "unique constraint") ||
+			strings.Contains(message, "primary key constraint")
+	case "mysql":
+		return strings.Contains(message, "duplicate entry") ||
+			strings.Contains(message, "error 1062")
+	case "postgres":
+		return strings.Contains(message, "duplicate key value") ||
+			strings.Contains(message, "unique constraint")
+	default:
+		return false
+	}
+}
+
 // Increment updates counters with an optimistic CAS loop keyed by token.
 func (s *DatabaseStore) Increment(ctx context.Context, key string, delta int64, ttl time.Duration) (int64, error) {
 	db, _, dialect, err := s.resolve()
@@ -384,6 +421,9 @@ func (s *DatabaseStore) Increment(ctx context.Context, key string, delta int64, 
 				hash, key, strconv.FormatInt(delta, 10), s.expiresAt(ttl), newToken)
 			if res.Error == nil {
 				return delta, nil
+			}
+			if !isCacheUniqueViolation(dialect, res.Error) {
+				return 0, res.Error
 			}
 			var exists int
 			probeErr := db.WithContext(ctx).Raw(existsSQL, hash).Row().Scan(&exists)

@@ -2,6 +2,25 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.2.0 - 2026-12-23
+
+### 新增
+
+- **utils 工具包**：新增四个只依赖标准库的业务工具包。
+  - `str`：`Snake`/`Kebab`/`Camel`/`LowerCamel`（分隔符与驼峰/缩写边界分词）、`Limit`/`Words`（rune/词截断）、`IsBlank`、`Mask`、`Random`（`crypto/rand`、无模偏差）、`Slug`（仅 ASCII）。
+  - `collection`：泛型切片 `Unique`/`Diff`/`Intersect`/`Chunk`/`Filter`/`Map`/`GroupBy`/`KeyBy`/`Pluck`/`Concat`/`Flatten`/`First`/`Last` 与 map `Keys`/`Values`/`Pick`/`Omit`/`Merge`；纯函数、nil 进 nil 出、非 nil 空入非 nil 空出。
+  - `cast`：严格转换 `ToString`/`ToInt`/`ToInt64`/`ToFloat64`/`ToBool`/`ToDuration`/`ToStringSlice`/`ToIntSlice`，失败包装 `ErrConvert` 且错误不含原值；nil 值报错（nil 切片转换返回 nil 无错误），整数转换拒绝溢出与带小数浮点，`ToFloat64` 拒绝 NaN/Inf，`ToBool`/`ToDuration` 拒绝数字。
+  - `datetime`：`LayoutDate`/`LayoutDateTime`/`LayoutClock`、三个格式化快捷函数、显式 `*time.Location` 解析（`ParseDate`/`ParseDateTime`/`ParseIn`）、日/周（周一起始）/月边界，`End = 下一边界 - 1ns`，保留 location 且跨月/闰年/DST 安全。
+- `examples/utils` 示例使用四个工具包并可编译。
+
+### 文档
+
+- `docs/utils.md` 状态更新为 `已实现`，验收表头去掉「计划」；`docs/tasks.md` T56–T59 全部标记 `已完成`；`docs/README.md` 当前阶段更新为全部完成。
+
+### 升级须知
+
+- 四个包均为纯函数、无包级可变状态，可直接引入；不引入第三方依赖，不需要迁移既有项目。
+
 ## 1.1.0 - 2026-12-23
 
 ### 新增

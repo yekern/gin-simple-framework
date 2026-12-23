@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：T01–T55 已完成；T56–T59（utils 工具包）待开始，任务状态见 [`tasks.md`](tasks.md)
+> 当前阶段：T01–T59 全部完成（含 utils 工具包），任务状态见 [`tasks.md`](tasks.md)
 > 唯一任务状态来源：[`docs/tasks.md`](tasks.md)
 
 ## 设计文档

@@ -1,6 +1,6 @@
 # utils 设计（str 字符串 / collection 切片与 map / cast 类型转换 / datetime 时间）
 
-> 状态：已确认｜日期：2026-12-23
+> 状态：已实现｜日期：2026-12-23
 > 用法示例：`examples/utils/main.go`
 > 包路径：`github.com/yekern/gin-simple-framework/str`、`github.com/yekern/gin-simple-framework/collection`、`github.com/yekern/gin-simple-framework/cast`、`github.com/yekern/gin-simple-framework/datetime`
 > 阶段：按默认决策确认（Q-01～Q-06 全部采用默认值）；任务见 [`docs/tasks.md`](tasks.md) T56–T59
@@ -47,7 +47,7 @@ weekStart := datetime.StartOfWeek(dayStart)         // 2026-12-21（周一）00:
 text := datetime.FormatDate(dayStart)               // 2026-12-23
 ```
 
-完整示例见 `examples/utils/main.go`（模块实现前该示例不可编译，属于本仓先示例后实现的流程）。
+完整示例见 `examples/utils/main.go`。
 
 ## 类型与 API
 
@@ -197,7 +197,7 @@ examples/utils/main.go
 - 不做带默认值的静默转换（`ToStringOr` 等）；调用方需要默认值时自行在 error 分支处理。
 - 不缓存、不持有全局可变状态；并发调用安全。
 
-## 验收（计划）
+## 验收
 
 | 场景 | 预期 | 证据 |
 |---|---|---|

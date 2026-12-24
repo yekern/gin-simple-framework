@@ -221,7 +221,10 @@ func (c *Conn) RemoteAddr() string {
 }
 
 // Close sends a Close frame and closes the connection, blocking until the
-// frame is written or WriteTimeout elapses. It is safe for concurrent use and
+// frame is written or WriteTimeout elapses. code accepts 1000–1003,
+// 1007–1011, 1013, and 3000–4999; other codes return ErrInvalidCloseCode.
+// reason must be valid UTF-8 and at most 123 bytes, otherwise
+// ErrInvalidCloseReason is returned. It is safe for concurrent use and
 // idempotent: later calls return nil.
 func (c *Conn) Close(code int, reason string) error {
 	if err := validateClose(code, reason); err != nil {
@@ -277,16 +280,10 @@ func validateClose(code int, reason string) error {
 }
 
 func validCloseCode(code int) bool {
-	switch {
-	case code >= 1000 && code <= 1003:
-		return true
-	case code >= 1007 && code <= 1011:
-		return true
-	case code >= 3000 && code <= 4999:
-		return true
-	default:
-		return false
-	}
+	return code >= 1000 && code <= 1003 ||
+		code >= 1007 && code <= 1011 ||
+		code == CloseTryAgainLater ||
+		code >= 3000 && code <= 4999
 }
 
 // terminate finishes the connection once: records the terminal read error,

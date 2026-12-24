@@ -181,7 +181,7 @@ func (c *Conn) Send(payload any) error
 func (c *Conn) SendMessage(msg Message) error
 
 // Close 发送 Close 帧并关闭连接（阻塞至 Close 帧写出或 WriteTimeout）；并发安全、幂等。
-// code 只接受 1000–1003、1007–1011、3000–4999；reason 必须是合法 UTF-8 且不超过 123 字节。
+// code 只接受 1000–1003、1007–1011、1013、3000–4999；reason 必须是合法 UTF-8 且不超过 123 字节。
 func (c *Conn) Close(code int, reason string) error
 
 // Context 返回连接级上下文：连接关闭（任一方关闭、心跳/读写失败、服务端 Close）时取消；
@@ -238,7 +238,7 @@ var (
 - 心跳：写泵每 `PingInterval` 发 Ping；读泵在每次读取前设置 `PongWait` 读超时，收到 Pong 或任意数据帧即续期；超过 `PongWait` 无活动则以 `1001`（"heartbeat timeout"）关闭。
 - 读限制：单条消息超过 `ReadLimit` 由底层以 `1009` 关闭，`Read` 返回 `*CloseError{Code: 1009}`。
 - 并发：`Read`/`ReadJSON` 单消费者（同一时刻一个 goroutine）；`Send`/`SendMessage`/`Close`/`Context`/`Done`/`RemoteAddr` 并发安全。
-- `Close(code, reason)` 只接受 1000–1003、1007–1011、3000–4999，拒绝保留码返回 `ErrInvalidCloseCode`；原因非 UTF-8 或超过 123 字节返回 `ErrInvalidCloseReason`。连接已关闭时再次调用返回 `nil`。
+- `Close(code, reason)` 只接受 1000–1003、1007–1011、1013、3000–4999，拒绝保留码返回 `ErrInvalidCloseCode`；原因非 UTF-8 或超过 123 字节返回 `ErrInvalidCloseReason`。连接已关闭时再次调用返回 `nil`。
 
 ### 房间与广播
 

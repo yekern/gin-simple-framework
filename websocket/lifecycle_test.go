@@ -176,7 +176,6 @@ func TestLifecycle(t *testing.T) {
 		}
 		type closeResult struct {
 			invalidCode error
-			reserved    error
 			longReason  error
 			badUTF8     error
 			valid       error
@@ -187,7 +186,6 @@ func TestLifecycle(t *testing.T) {
 			engine.GET("/ws", hub.Handler(func(c *web.Context, conn *Conn) error {
 				res := closeResult{
 					invalidCode: conn.Close(1005, ""),
-					reserved:    conn.Close(1013, ""),
 					longReason:  conn.Close(CloseNormal, strings.Repeat("a", 124)),
 					badUTF8:     conn.Close(CloseNormal, string([]byte{0xff})),
 					valid:       conn.Close(CloseNormal, "bye"),
@@ -210,9 +208,6 @@ func TestLifecycle(t *testing.T) {
 		if !errors.Is(res.invalidCode, ErrInvalidCloseCode) {
 			t.Fatalf("1005 error = %v, want ErrInvalidCloseCode", res.invalidCode)
 		}
-		if !errors.Is(res.reserved, ErrInvalidCloseCode) {
-			t.Fatalf("1013 error = %v, want ErrInvalidCloseCode", res.reserved)
-		}
 		if !errors.Is(res.longReason, ErrInvalidCloseReason) {
 			t.Fatalf("long reason error = %v, want ErrInvalidCloseReason", res.longReason)
 		}
@@ -221,6 +216,32 @@ func TestLifecycle(t *testing.T) {
 		}
 		if res.valid != nil || res.again != nil {
 			t.Fatalf("valid/idempotent close errors = (%v, %v), want nil", res.valid, res.again)
+		}
+	})
+
+	t.Run("close with 1013 sends 1013", func(t *testing.T) {
+		hub, err := New(Config{Logger: discardLogger()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		results := make(chan error, 1)
+		srv := newWSTestServer(t, func(engine *routing.Engine) {
+			engine.GET("/ws", hub.Handler(func(c *web.Context, conn *Conn) error {
+				results <- conn.Close(CloseTryAgainLater, "")
+				return nil
+			}))
+		})
+		conn, _, err := dialWSTest(srv, "/ws", nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer conn.Close()
+		closeErr := readCloseError(t, conn)
+		if closeErr.Code != CloseTryAgainLater {
+			t.Fatalf("close code = %d, want 1013", closeErr.Code)
+		}
+		if err := <-results; err != nil {
+			t.Fatalf("Close(1013): %v", err)
 		}
 	})
 
@@ -248,13 +269,13 @@ func TestLifecycle(t *testing.T) {
 	})
 
 	t.Run("close code and reason validation table", func(t *testing.T) {
-		valid := []int{1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 3000, 4999}
+		valid := []int{1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 1013, 3000, 4999}
 		for _, code := range valid {
 			if err := validateClose(code, "ok"); err != nil {
 				t.Fatalf("code %d should be valid: %v", code, err)
 			}
 		}
-		invalid := []int{0, 999, 1004, 1005, 1006, 1012, 1013, 1014, 2999, 5000}
+		invalid := []int{0, 999, 1004, 1005, 1006, 1012, 1014, 2999, 5000}
 		for _, code := range invalid {
 			if err := validateClose(code, "ok"); !errors.Is(err, ErrInvalidCloseCode) {
 				t.Fatalf("code %d error = %v, want ErrInvalidCloseCode", code, err)

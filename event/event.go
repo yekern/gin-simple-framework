@@ -7,17 +7,21 @@ import (
 	"reflect"
 	"runtime"
 	"sync"
+
+	"github.com/yekern/gin-simple-framework/queue"
 )
 
 // ErrNilEvent is returned by Dispatch when the event argument is nil.
 var ErrNilEvent = errors.New("event: nil event")
 
-// Listener is an opaque listener registration built by Listen.
+// Listener is an opaque listener registration built by Listen or ListenQueued.
 type Listener struct {
 	// eventType is the registered event type E: a concrete type, an interface, or any.
 	eventType reflect.Type
 	// handle adapts the typed listener function to an untyped event value.
 	handle func(ctx context.Context, event any) error
+	// invalid records a construction problem New reports.
+	invalid error
 	// info holds the metadata exposed through Dispatcher.Listeners.
 	info Info
 }
@@ -51,6 +55,33 @@ func Listen[E any](handle func(ctx context.Context, event E) error) Listener {
 	return listener
 }
 
+// ListenQueued registers a listener that turns event E into queue job J and
+// enqueues it when the event is dispatched; it does not wait for a worker.
+// A nil q or nil job yields an invalid Listener that New rejects.
+func ListenQueued[E, J any](q *queue.Queue, job func(event E) J) Listener {
+	eventType := reflect.TypeOf((*E)(nil)).Elem()
+	listener := Listener{
+		eventType: eventType,
+		info: Info{
+			Event:    eventType.String(),
+			Listener: funcName(job),
+			Queued:   true,
+		},
+	}
+	switch {
+	case q == nil:
+		listener.invalid = errors.New("nil queue")
+	case job == nil:
+		listener.invalid = errors.New("nil job")
+	default:
+		listener.handle = func(ctx context.Context, event any) error {
+			_, err := q.Dispatch(ctx, job(event.(E)))
+			return err
+		}
+	}
+	return listener
+}
+
 // ContinueOnError returns a copy of the listener that keeps dispatching after
 // this listener fails; all errors are joined and returned at the end.
 func (l Listener) ContinueOnError() Listener {
@@ -71,6 +102,9 @@ func New(listeners ...Listener) (*Dispatcher, error) {
 	for i, listener := range listeners {
 		if listener.eventType == nil {
 			return nil, fmt.Errorf("event: listener #%d: invalid listener", i+1)
+		}
+		if listener.invalid != nil {
+			return nil, fmt.Errorf("event: listener #%d: %w", i+1, listener.invalid)
 		}
 		if listener.handle == nil {
 			return nil, fmt.Errorf("event: listener #%d: nil handler", i+1)

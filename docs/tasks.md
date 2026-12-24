@@ -1,10 +1,10 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-24
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–25 模块均为 `已实现`；`event` 已确认待开发；T01–T126 全部完成）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–25 模块均为 `已实现`；`event` 已确认，阶段 26 进行中；T01–T127 全部完成）
 > 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T126，阶段 0–25，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：阶段 26 event（T127–T129）待开始；阶段 0–25 已完成；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：阶段 26 event（T127 已完成，T128–T129 待开始）；阶段 0–25 已完成；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -61,7 +61,7 @@
 
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 |---|---|---|---|---|---|
-| T127 | 事件分发核心：`Listener`、`Listen[E]`、`ContinueOnError`（返回副本）、`Info`、`Dispatcher`、`New`（nil handler 校验）、`Dispatch`（精确类型/接口实现/`any` 匹配；注册顺序同步执行；首错停止；`ContinueOnError` 继续并 `errors.Join`；`nil` 事件返回 `ErrNilEvent`；`ctx` 原样传递；panic 不 recover）、`HasListeners`、`Listeners`（元数据副本）、nil 分发器安全；并发 `Dispatch` | `event/event.go`、`event/event_test.go` | 无 | `go test -count=1 -v ./event -run '^(TestListen\|TestDispatch\|TestListeners)$'`；`go test -race -count=1 ./event -run '^TestDispatch$'` | 待开始 |
+| T127 | 事件分发核心：`Listener`、`Listen[E]`、`ContinueOnError`（返回副本）、`Info`、`Dispatcher`、`New`（nil handler 校验）、`Dispatch`（精确类型/接口实现/`any` 匹配；注册顺序同步执行；首错停止；`ContinueOnError` 继续并 `errors.Join`；`nil` 事件返回 `ErrNilEvent`；`ctx` 原样传递；panic 不 recover）、`HasListeners`、`Listeners`（元数据副本）、nil 分发器安全；并发 `Dispatch` | `event/event.go`、`event/event_test.go` | 无 | `go test -count=1 -v ./event -run '^(TestListen\|TestDispatch\|TestListeners)$'`；`go test -race -count=1 ./event -run '^TestDispatch$'` | 已完成 |
 | T128 | 队列监听：`ListenQueued[E,J](q, func(E) J)` 在派发时调用 `q.Dispatch` 入队并返回队列错误；nil 队列由 `New` 拒绝；任务未注册返回队列错误；`ContinueOnError` 下入队失败不阻止后续监听 | `event/event.go`（队列监听部分）、`event/queue_test.go` | T127、T30 | `go test -count=1 -v ./event -run '^TestQueued$'` | 待开始 |
 | T129 | 收尾：`examples/event` 编译通过（精确/接口监听、`ContinueOnError`、`Listeners` 元数据）；`docs/event.md` 状态改 `已实现`；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/event/**`、`docs/event.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T127、T128 | `go test -count=1 -v ./event -run '^(TestListen\|TestDispatch\|TestListeners\|TestQueued)$'`；`go test -race -count=1 ./event -run '^TestDispatch$'`；`go build -o /dev/null ./examples/event`；`go vet ./event ./examples/event`；`test -z "$(gofmt -l event examples/event)"` | 待开始 |
 
@@ -116,7 +116,7 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 ## 7. 当前进度
 
 - 全部任务（T01–T126，阶段 0–25）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
-- 阶段 26 event（T127–T129）待开始；设计文档 [`event.md`](event.md) 已确认。
+- 阶段 26 event（T127–T129）：T127 已完成，T128–T129 待开始；设计文档 [`event.md`](event.md) 已确认。
 - 阶段 25 notification（T123–T126）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 阶段 24（`gsf build`）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 阶段 23（view）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。

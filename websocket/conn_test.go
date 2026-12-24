@@ -517,4 +517,51 @@ func TestConn(t *testing.T) {
 			t.Fatal("timed out waiting for handler reads")
 		}
 	})
+
+	t.Run("read message data is owned by caller", func(t *testing.T) {
+		hub, err := New(Config{Logger: discardLogger()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		results := make(chan []byte, 1)
+		readErrs := make(chan error, 1)
+		srv := newWSTestServer(t, func(engine *routing.Engine) {
+			engine.GET("/ws", hub.Handler(func(c *web.Context, conn *Conn) error {
+				first, err := conn.Read()
+				if err != nil {
+					readErrs <- err
+					return nil
+				}
+				firstData := first.Data
+				if _, err := conn.Read(); err != nil {
+					readErrs <- err
+					return nil
+				}
+				results <- firstData
+				return nil
+			}))
+		})
+		client, _, err := dialWSTest(srv, "/ws", nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer client.Close()
+		if err := client.WriteMessage(gorilla.TextMessage, []byte("first-message")); err != nil {
+			t.Fatalf("write first: %v", err)
+		}
+		if err := client.WriteMessage(gorilla.TextMessage, []byte("second-message-with-different-length")); err != nil {
+			t.Fatalf("write second: %v", err)
+		}
+
+		select {
+		case data := <-results:
+			if string(data) != "first-message" {
+				t.Fatalf("first message data = %q after second read, want %q", data, "first-message")
+			}
+		case err := <-readErrs:
+			t.Fatalf("handler Read: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for handler reads")
+		}
+	})
 }

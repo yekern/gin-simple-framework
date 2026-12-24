@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -96,6 +97,34 @@ func TestBuild(t *testing.T) {
 		}
 		if got != wantSpec {
 			t.Fatalf("goBuild spec = %+v, want %+v", got, wantSpec)
+		}
+	})
+
+	t.Run("runs from subdirectory using project root", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/acme/demo")
+		sub := filepath.Join(dir, "cmd", "app", "sub")
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			t.Fatalf("mkdir sub: %v", err)
+		}
+		t.Chdir(sub)
+		var got goBuildSpec
+		replaceGoBuild(t, func(_ context.Context, spec goBuildSpec, _, _ io.Writer) error {
+			got = spec
+			return nil
+		})
+
+		code, out, errOut := runApp(t, "dev", "build", "--version", "v1")
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit = %d, stderr = %q", code, errOut)
+		}
+		if got.Root != dir {
+			t.Errorf("root = %q, want %q", got.Root, dir)
+		}
+		if want := filepath.Join(dir, "build", hostBinaryName("demo")); got.Output != want {
+			t.Errorf("output = %q, want %q", got.Output, want)
+		}
+		if !strings.Contains(out, "built build/"+hostBinaryName("demo")) {
+			t.Errorf("stdout = %q", out)
 		}
 	})
 
@@ -211,6 +240,28 @@ func TestBuild(t *testing.T) {
 		}
 	})
 
+	t.Run("binary name rejects invalid filename characters and falls back", func(t *testing.T) {
+		for _, modulePath := range []string{"example.com/a:b", "example.com/CON", "example.com/name.", "example.com/a*b"} {
+			dir := filepath.Join(t.TempDir(), "fallback-name")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+modulePath+"\n\ngo 1.27.3\n"), 0o644); err != nil {
+				t.Fatalf("write go.mod: %v", err)
+			}
+			got, err := projectBinaryName(dir)
+			if err != nil {
+				t.Fatalf("projectBinaryName(%q): %v", modulePath, err)
+			}
+			if got != "fallback-name" {
+				t.Errorf("binary name for %q = %q, want fallback-name", modulePath, got)
+			}
+		}
+		if got := moduleBinaryName("gopkg.in/yaml.v3"); got != "yaml.v3" {
+			t.Errorf("moduleBinaryName(yaml.v3) = %q, want yaml.v3", got)
+		}
+	})
+
 	t.Run("go build environment forces CGO disabled and target variables", func(t *testing.T) {
 		env := goBuildEnv(buildTarget{OS: "linux", Arch: "amd64"})
 		for key, want := range map[string]string{
@@ -221,6 +272,32 @@ func TestBuild(t *testing.T) {
 			if got := lastEnvValue(env, key); got != want {
 				t.Errorf("%s = %q, want %q", key, got, want)
 			}
+		}
+	})
+
+	t.Run("cancelled context is passed to go build and exits 1", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/acme/demo")
+		t.Chdir(dir)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		replaceGoBuild(t, func(ctx context.Context, _ goBuildSpec, _, _ io.Writer) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			t.Fatal("goBuild received a live context")
+			return nil
+		})
+		root := newRootCommand("dev")
+		var out, errBuf bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&errBuf)
+
+		code := execute(ctx, root, []string{"build", "--version", "v1"})
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1; stdout = %q stderr = %q", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(errBuf.String(), "error: 构建 ") || !strings.Contains(errBuf.String(), "context canceled") || strings.Contains(errBuf.String(), "Usage:") {
+			t.Errorf("stderr = %q", errBuf.String())
 		}
 	})
 }
@@ -407,6 +484,22 @@ func TestBuildErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("missing go executable is a runtime error", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/demo")
+		t.Chdir(dir)
+		t.Setenv("PATH", t.TempDir())
+		code, out, errOut := runApp(t, "dev", "build", "--version", "v1")
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1; stderr = %q", code, errOut)
+		}
+		if !strings.Contains(out, fmt.Sprintf("build %s/%s:", runtime.GOOS, runtime.GOARCH)) || strings.Contains(out, "built ") {
+			t.Errorf("stdout = %q", out)
+		}
+		if !strings.Contains(errOut, "error: 构建 ") || strings.Contains(errOut, "Usage:") {
+			t.Errorf("stderr = %q", errOut)
+		}
+	})
+
 	t.Run("positional arguments are usage errors", func(t *testing.T) {
 		dir := newBuildModule(t, "example.com/demo")
 		t.Chdir(dir)
@@ -422,6 +515,21 @@ func TestBuildErrors(t *testing.T) {
 		}
 		if strings.Contains(errOut, "Available Commands:") {
 			t.Errorf("stderr printed root usage:\n%s", errOut)
+		}
+	})
+
+	t.Run("explicit empty output is a usage error", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/demo")
+		t.Chdir(dir)
+		code, out, errOut := runApp(t, "dev", "build", "--version", "v1", "-o", "")
+		if code != 2 {
+			t.Fatalf("exit = %d, want 2; stderr = %q", code, errOut)
+		}
+		if out != "" {
+			t.Errorf("stdout = %q, want empty", out)
+		}
+		if !strings.Contains(errOut, "error: 输出路径不能为空") || !strings.Contains(errOut, "Usage:\n  gsf build") {
+			t.Errorf("stderr = %q", errOut)
 		}
 	})
 

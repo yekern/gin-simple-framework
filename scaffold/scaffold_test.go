@@ -370,6 +370,9 @@ func TestTemplate(t *testing.T) {
 			!strings.Contains(mainGo, "app.Run(") {
 			t.Errorf("full template main.go should import framework app and call app.Run:\n%s", mainGo)
 		}
+		if !strings.Contains(mainGo, `var version = "1.0.0"`) || !strings.Contains(mainGo, "Version:  version,") {
+			t.Errorf("full template main.go must expose injectable version 1.0.0:\n%s", mainGo)
+		}
 		routesGo := readTemplate(t, templateRootApp, "internal/routes/routes.go")
 		if !strings.Contains(routesGo, `"github.com/yekern/gin-simple-framework/app"`) ||
 			!strings.Contains(routesGo, "*app.App") {
@@ -424,6 +427,9 @@ func TestTemplate(t *testing.T) {
 		}
 		if code := stripLineComments(mainGo); strings.Contains(code, "Packages:") || strings.Contains(code, "app.Database()") {
 			t.Errorf("mini template main.go must leave Packages empty:\n%s", code)
+		}
+		if !strings.Contains(mainGo, `var version = "0.1.0"`) || !strings.Contains(mainGo, "Version: version,") {
+			t.Errorf("mini template main.go must expose injectable version 0.1.0:\n%s", mainGo)
 		}
 
 		routesGo := readTemplate(t, templateRootMini, "internal/routes/routes.go")

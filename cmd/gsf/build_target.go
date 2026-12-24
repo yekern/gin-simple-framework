@@ -121,17 +121,40 @@ func moduleBinaryName(modulePath string) string {
 	return modulePath
 }
 
+// isUsableBinaryName 判断名称能否在各支持平台上作为可执行文件名。
 func isUsableBinaryName(name string) bool {
 	if name == "" || name == "." || name == ".." {
 		return false
 	}
-	if strings.ContainsAny(name, `/\`) {
+	if strings.ContainsAny(name, `/\:*?"<>|`) {
 		return false
 	}
-	if strings.ContainsFunc(name, unicode.IsSpace) {
+	if strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return false
 	}
-	return true
+	if strings.HasSuffix(name, ".") {
+		return false
+	}
+	return !isWindowsReservedName(name)
+}
+
+// isWindowsReservedName 判断 Windows 保留设备名（CON、PRN、AUX、NUL、COM1-9、LPT1-9）。
+func isWindowsReservedName(name string) bool {
+	base := name
+	if i := strings.IndexByte(base, '.'); i >= 0 {
+		base = base[:i]
+	}
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL":
+		return true
+	}
+	if len(base) == 4 {
+		prefix := strings.ToUpper(base[:3])
+		if (prefix == "COM" || prefix == "LPT") && base[3] >= '1' && base[3] <= '9' {
+			return true
+		}
+	}
+	return false
 }
 
 func defaultBuildOutput(root, name string, target buildTarget, platformSuffix bool) string {

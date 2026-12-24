@@ -19,7 +19,7 @@
 | 认证 | 可选 JWT Guard：短效 Access Token + 不透明 Refresh Token（哈希存储、原子消费），RefreshStore 支持内存/Redis/数据库 |
 | 文件系统 | 本地与 S3 多磁盘管理器、驱动注册 |
 | 国际化 / 校验 | 翻译消息表、`Accept-Language` 解析；`go-playground/validator` 封装与中英文错误翻译 |
-| CLI / 代码生成 | `gsf new` 脚手架（默认完整版 / `--mini`）；`gsf make` 生成 11 类代码（model、migration、repo、service、handler、middleware、job、task、command、factory、seeder） |
+| CLI / 代码生成 | `gsf new` 脚手架（默认完整版 / `--mini`）；`gsf make` 生成 11 类代码（model、migration、repo、service、handler、middleware、job、task、command、factory、seeder）；`gsf build` 纯 Go 编译、交叉/多目标与版本注入 |
 | 工具包 | `str`、`collection`、`cast`、`datetime` |
 
 ## 环境要求
@@ -77,6 +77,16 @@ gsf make migration create_users --create users
 ```
 
 生成器只创建新文件、不修改既有文件、目标已存在则报错；存在的注册步骤会以提示形式输出。
+
+### 编译与版本注入
+
+```bash
+gsf build                                                   # 编译 ./cmd/app 到 build/<name>（固定 CGO_ENABLED=0）
+gsf build --target linux/amd64 --target windows/amd64       # 交叉/多目标
+gsf build --version v1.2.3 -o dist/myapp                    # 显式版本与输出路径
+```
+
+版本默认取 `git describe --tags --always --dirty`（失败回退 `dev`），通过 `-ldflags "-X main.version=<版本>"` 注入；产物命名、平台参数与错误契约见 [`docs/build.md`](docs/build.md)。
 
 ## 目录结构
 

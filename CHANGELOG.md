@@ -12,6 +12,7 @@
 ### 变更
 
 - 根 `.gitignore` 与两套模板 `.gitignore` 增加 `build/` 忽略项。
+- `gsf build` 单目标显式空 `-o/--output` 改为用法错误（退出码 2），与多目标行为一致；二进制名回退规则补充拒绝跨平台非法文件名字符、Windows 保留设备名与结尾点号；README 补充 `gsf build` 入口与用法。
 
 ### 验证
 

@@ -76,6 +76,9 @@ func newBuildCommand() *cobra.Command {
 			if cmd.Flags().Changed("output") && len(targets) > 1 {
 				return &usageError{msg: "多目标构建不能使用 -o", cmd: cmd}
 			}
+			if cmd.Flags().Changed("output") && opts.output == "" {
+				return &usageError{msg: "输出路径不能为空", cmd: cmd}
+			}
 			opts.resolved = targets
 			return nil
 		},

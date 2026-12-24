@@ -88,6 +88,22 @@ func (h authHandler) login(c *web.Context) (any, error) {
 	return ProfileResp{UserID: req.UserID}, nil
 }
 
+// GET /api/refresh：读取加密 Cookie；篡改/过期/换密钥都按未登录处理
+func (h authHandler) refresh(c *web.Context) (any, error) {
+	token, err := h.jar.GetEncrypted(c, "refresh_token")
+	if err != nil {
+		if errors.Is(err, http.ErrNoCookie) ||
+			errors.Is(err, cookie.ErrInvalid) ||
+			errors.Is(err, cookie.ErrExpired) {
+			return nil, web.NewBizError(40100, "请先登录")
+		}
+		return nil, err
+	}
+	return struct {
+		RefreshToken string `json:"refresh_token"`
+	}{RefreshToken: token}, nil
+}
+
 // GET /api/profile：读取签名 Cookie；缺失/篡改/过期都按未登录处理
 func (h authHandler) profile(c *web.Context) (any, error) {
 	uid, err := h.jar.GetSigned(c, "uid")
@@ -152,6 +168,7 @@ func main() {
 	api := r.Group("/api")
 	api.POST("/login", auth.login)
 	api.GET("/profile", auth.profile)
+	api.GET("/refresh", auth.refresh)
 	api.POST("/logout", auth.logout)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

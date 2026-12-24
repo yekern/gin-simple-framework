@@ -34,9 +34,13 @@
 - [queue](queue.md)：作业定义与派发、Worker、重试与死信、事件回调、驱动与 database 接线。
 - [schedule](schedule.md)：Call/Job/Exec、频率与约束、异步/同步模式、超时钩子、分布式锁。
 
-### 安全（待阶段 33 后续任务补齐）
+### 安全
 
-`auth.md`、`cookie.md`、`session.md`、`csrf.md`、`captcha.md`
+- [auth](auth.md)：JWT Guard、Provider、RefreshStore 三种实现、多 Guard、中间件与当前用户。
+- [cookie](cookie.md)：普通/签名/加密 Cookie、密钥轮换、安全属性与删除。
+- [session](session.md)：服务端会话、Memory/Database/Redis Store、Flash、ID 轮换与销毁。
+- [csrf](csrf.md)：签名 Cookie 双提交保护、表单/请求头 token、Rotate。
+- [captcha](captcha.md)：图片验证码与行为验证码、一次性校验、缓存存储与配置。
 
 ### 扩展（待阶段 33 后续任务补齐）
 
@@ -68,11 +72,11 @@
 | `examples/queue/` | [queue.md](queue.md) | [queue.md](../queue.md) | 需要本机 Redis |
 | `examples/schedule/` | [schedule.md](schedule.md) | [schedule.md](../schedule.md) | 定时任务 |
 | `examples/filesystem/` | [filesystem.md](filesystem.md) | [filesystem.md](../filesystem.md) | 文件系统 |
-| `examples/auth/` | `auth.md` | [auth.md](../auth.md) | 需要本机 Redis |
-| `examples/cookie/` | `cookie.md` | [cookie.md](../cookie.md) | Cookie |
-| `examples/session/` | `session.md` | [session.md](../session.md) | 会话 |
-| `examples/csrf/` | `csrf.md` | [csrf.md](../csrf.md) | CSRF |
-| `examples/captcha/` | `captcha.md` | [captcha.md](../captcha.md) | 人机验证 |
+| `examples/auth/` | [auth.md](auth.md) | [auth.md](../auth.md) | 需要本机 Redis |
+| `examples/cookie/` | [cookie.md](cookie.md) | [cookie.md](../cookie.md) | Cookie |
+| `examples/session/` | [session.md](session.md) | [session.md](../session.md) | 会话 |
+| `examples/csrf/` | [csrf.md](csrf.md) | [csrf.md](../csrf.md) | CSRF |
+| `examples/captcha/` | [captcha.md](captcha.md) | [captcha.md](../captcha.md) | 人机验证 |
 | `examples/websocket/` | `websocket.md` | [websocket.md](../websocket.md) | WebSocket |
 | `examples/event/` | `event.md` | [event.md](../event.md) | 事件 |
 | `examples/notification/` | `notification.md` | [notification.md](../notification.md) | 通知 |

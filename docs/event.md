@@ -108,7 +108,7 @@ var ErrNilEvent = errors.New("event: nil event")
 ```
 
 - 监听器匹配：事件按 `Dispatch` 传入的动态类型匹配。`E` 为具体类型时要求动态类型完全相同（`OrderPlaced{}` 与 `*OrderPlaced` 是两种类型）；`E` 为接口时要求动态类型实现该接口；`E` 为 `any` 时接收所有事件。
-- `Dispatcher` 方法对 nil 接收者安全：`nil` 分发器不执行任何监听器，`Dispatch` 返回 nil，`HasListeners` 返回 false，`Listeners` 返回 nil。
+- `Dispatcher` 方法对 nil 接收者安全：`nil` 分发器不执行任何监听器，`Dispatch` 对非 nil 事件返回 nil（`nil` 事件仍返回 `ErrNilEvent`），`HasListeners` 返回 false，`Listeners` 返回 nil。
 
 ## 行为规则
 

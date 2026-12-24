@@ -1,5 +1,4 @@
-// event 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 event 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// event 包用法示例：精确/接口监听、ContinueOnError 与 Listeners 元数据。
 package main
 
 import (

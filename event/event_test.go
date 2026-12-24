@@ -20,6 +20,12 @@ type auditable interface {
 
 func (e orderPlaced) AuditEntry() string { return fmt.Sprintf("order %d", e.OrderID) }
 
+type pointerAuditable struct {
+	Entry string
+}
+
+func (p *pointerAuditable) AuditEntry() string { return p.Entry }
+
 type notAuditable struct{}
 
 var errBoom = errors.New("boom")
@@ -54,22 +60,37 @@ func TestListen(t *testing.T) {
 	})
 
 	t.Run("interface matches implementing types", func(t *testing.T) {
-		var got []int64
+		var got []string
 		events, err := New(Listen(func(_ context.Context, e auditable) error {
-			got = append(got, int64(len(e.AuditEntry())))
+			if pointer, ok := e.(*orderPlaced); ok && pointer == nil {
+				got = append(got, "typed-nil")
+				return nil
+			}
+			got = append(got, e.AuditEntry())
 			return nil
 		}))
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		if err := events.Dispatch(context.Background(), orderPlaced{OrderID: 42}); err != nil {
-			t.Fatalf("Dispatch implementing: %v", err)
+		dispatches := []any{
+			orderPlaced{OrderID: 42},
+			&pointerAuditable{Entry: "pointer impl"},
+			(*orderPlaced)(nil),
+			notAuditable{},
 		}
-		if err := events.Dispatch(context.Background(), notAuditable{}); err != nil {
-			t.Fatalf("Dispatch non-implementing: %v", err)
+		for _, event := range dispatches {
+			if err := events.Dispatch(context.Background(), event); err != nil {
+				t.Fatalf("Dispatch %T: %v", event, err)
+			}
 		}
-		if len(got) != 1 || got[0] != int64(len("order 42")) {
-			t.Fatalf("got = %v, want [%d]", got, len("order 42"))
+		want := []string{"order 42", "pointer impl", "typed-nil"}
+		if len(got) != len(want) {
+			t.Fatalf("got = %v, want %v", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("got = %v, want %v", got, want)
+			}
 		}
 	})
 

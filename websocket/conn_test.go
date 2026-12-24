@@ -446,4 +446,75 @@ func TestConn(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("receive queue backpressure keeps messages in order", func(t *testing.T) {
+		const total = recvQueueSize + 4
+		hub, err := New(Config{Logger: discardLogger()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		serverConns := make(chan *Conn, 1)
+		startRead := make(chan struct{})
+		results := make(chan []Message, 1)
+		readErrs := make(chan error, 1)
+		srv := newWSTestServer(t, func(engine *routing.Engine) {
+			engine.GET("/ws", hub.Handler(func(c *web.Context, conn *Conn) error {
+				serverConns <- conn
+				<-startRead
+				msgs := make([]Message, 0, total)
+				for range total {
+					msg, err := conn.Read()
+					if err != nil {
+						readErrs <- err
+						return nil
+					}
+					msgs = append(msgs, msg)
+				}
+				results <- msgs
+				return nil
+			}))
+		})
+		client, _, err := dialWSTest(srv, "/ws", nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer client.Close()
+		var serverConn *Conn
+		select {
+		case serverConn = <-serverConns:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for server conn")
+		}
+
+		for i := range total {
+			if err := client.WriteMessage(gorilla.TextMessage, []byte(fmt.Sprintf("msg-%02d", i))); err != nil {
+				t.Fatalf("write %d: %v", i, err)
+			}
+		}
+		waitFor(t, "receive queue full", func() bool {
+			return len(serverConn.recv) == recvQueueSize
+		})
+		time.Sleep(50 * time.Millisecond)
+		if got := len(serverConn.recv); got != recvQueueSize {
+			t.Fatalf("receive queue length = %d while paused, want %d", got, recvQueueSize)
+		}
+		close(startRead)
+
+		select {
+		case msgs := <-results:
+			if len(msgs) != total {
+				t.Fatalf("read %d messages, want %d", len(msgs), total)
+			}
+			for i, msg := range msgs {
+				want := fmt.Sprintf("msg-%02d", i)
+				if msg.Type != Text || string(msg.Data) != want {
+					t.Fatalf("message %d = (%d, %q), want text %q", i, msg.Type, msg.Data, want)
+				}
+			}
+		case err := <-readErrs:
+			t.Fatalf("handler Read: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for handler reads")
+		}
+	})
 }

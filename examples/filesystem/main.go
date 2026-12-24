@@ -1,5 +1,4 @@
-// filesystem 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 filesystem 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// filesystem 包用法示例：local 读写/流式/复制移动/目录、URL、多磁盘与可选 S3。
 package main
 
 import (

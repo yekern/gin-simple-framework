@@ -25,9 +25,13 @@
 - [apidoc](apidoc.md)：路由文档元数据、OpenAPI 3.0.3、Scalar UI、`docs:generate`。
 - [httpclient](httpclient.md)：出站 HTTP 客户端构造选项、JSON 便捷方法、Request 构建器、幂等重试、非 2xx 错误。
 
-### 数据（待阶段 33 后续任务补齐）
+### 数据
 
-`database.md`、`redis.md`、`cache.md`、`queue.md`、`schedule.md`、`filesystem.md`
+- [database](database.md)：多连接、迁移、Schema 构建器、SQL 方言适配器、Factory/Faker/Seeder、DB 命令。
+- [redis](redis.md)：连接管理（standalone/sentinel/cluster）、常用命令与 key 前缀、分布式锁、Lua、日志 Hook。
+- [filesystem](filesystem.md)：local/S3 驱动、多磁盘、流式读写、目录遍历、自定义驱动注册。
+
+后续任务待补齐：`cache.md`、`queue.md`、`schedule.md`
 
 ### 安全（待阶段 33 后续任务补齐）
 
@@ -57,12 +61,12 @@
 | `examples/routing/` | [routing.md](routing.md) | [routing.md](../routing.md)、[web.md](../web.md) | 路由 |
 | `examples/apidoc/` | [apidoc.md](apidoc.md) | [apidoc.md](../apidoc.md) | API 文档 |
 | `examples/httpclient/` | [httpclient.md](httpclient.md) | [httpclient.md](../httpclient.md) | 出站 HTTP 客户端 |
-| `examples/database/` | `database.md` | [database.md](../database.md)、[schema.md](../schema.md)、[sql-dialect.md](../sql-dialect.md) | `schema.md`/`sql-dialect.md` 映射到 `database.md` |
-| `examples/redis/` | `redis.md` | [redis.md](../redis.md) | 需要本机 Redis |
+| `examples/database/` | [database.md](database.md) | [database.md](../database.md)、[schema.md](../schema.md)、[sql-dialect.md](../sql-dialect.md) | `schema.md`/`sql-dialect.md` 映射到 `database.md` |
+| `examples/redis/` | [redis.md](redis.md) | [redis.md](../redis.md) | 需要本机 Redis |
 | `examples/cache/` | `cache.md` | [cache.md](../cache.md) | 缓存 |
 | `examples/queue/` | `queue.md` | [queue.md](../queue.md) | 需要本机 Redis |
 | `examples/schedule/` | `schedule.md` | [schedule.md](../schedule.md) | 定时任务 |
-| `examples/filesystem/` | `filesystem.md` | [filesystem.md](../filesystem.md) | 文件系统 |
+| `examples/filesystem/` | [filesystem.md](filesystem.md) | [filesystem.md](../filesystem.md) | 文件系统 |
 | `examples/auth/` | `auth.md` | [auth.md](../auth.md) | 需要本机 Redis |
 | `examples/cookie/` | `cookie.md` | [cookie.md](../cookie.md) | Cookie |
 | `examples/session/` | `session.md` | [session.md](../session.md) | 会话 |

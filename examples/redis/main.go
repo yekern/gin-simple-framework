@@ -90,6 +90,14 @@ func main() {
 		return
 	}
 
+	// 通用 Lua：keys 自动加本连接前缀（这里用 Eval；Script 缓存复用见 docs/redis.md）
+	if result, err := rdb.Eval(ctx, "redis.call('SET', KEYS[1], ARGV[1]); return redis.call('GET', KEYS[1])", []string{"lua:greeting"}, "hello"); err != nil {
+		appLog.Error("Eval 失败", "err", err)
+		return
+	} else {
+		appLog.Info("Lua", "value", result)
+	}
+
 	// 泛型 JSON 助手：未命中 ok=false，不报错
 	if err := redis.SetJSON(ctx, rdb, "user:1:profile", Profile{Name: "tom", Age: 18}, time.Hour); err != nil {
 		appLog.Error("SetJSON 失败", "err", err)

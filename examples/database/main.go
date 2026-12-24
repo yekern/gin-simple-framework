@@ -55,8 +55,9 @@ func main() {
 	}
 
 	// 工厂：每个模型一个文件（examples/database/factories/user_factory.go）
-	// WithSeed 只为测试/可复现数据；正常演示可以直接 NewUserFactory().Create(ctx, db)
-	user, err := factories.NewUserFactory().WithSeed(42).State(func(u models.User) models.User {
+	// WithSeed 只为测试/可复现数据；正常演示直接 NewUserFactory().Create(ctx, db)，
+	// 避免与 seeder 固定的 WithSeed(42) 生成相同邮箱而触发唯一约束冲突。
+	user, err := factories.NewUserFactory().State(func(u models.User) models.User {
 		u.Name = "tom"
 		return u
 	}).Create(ctx, db)

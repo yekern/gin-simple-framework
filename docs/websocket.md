@@ -75,7 +75,7 @@ srv := web.NewServer(r, webCfg.Server)
 return srv.Run(ctx)
 ```
 
-完整示例见 `examples/websocket/main.go`（`/ws/echo` 与 `/ws/rooms/:room` 两个端点，演示 `Read`/`ReadJSON`/`Send`/`SendMessage`、房间广播与停机关闭）。
+完整示例见 `examples/websocket/main.go`（`/ws/echo` 与 `/ws/rooms/:room` 两个端点，演示 `Read`/`ReadJSON`/`SendMessage`/`Broadcast`、房间广播与停机关闭）。
 
 ## 配置（默认值已确认）
 

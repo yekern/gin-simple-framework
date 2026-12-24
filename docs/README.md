@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：阶段 34 轻量出站 HTTP 客户端（[`httpclient.md`](httpclient.md)，T166–T169）已完成并归档；阶段 33 用户开发者使用手册（[`manual.md`](manual.md)，T159–T165，含 `docs/manual/httpclient.md` 手册页）进行中（T159 已完成，T160–T165 待开始）。阶段 0–32 与阶段 34（T01–T158、T166–T169，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event`、`gsf build`、`websocket` 及阶段 28 websocket 审查整改、`captcha`、`apidoc`、`apidoc` app 装配、显式 `Options.Modules` 模块装配、轻量出站 HTTP 客户端）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 当前阶段：阶段 34 轻量出站 HTTP 客户端（[`httpclient.md`](httpclient.md)，T166–T169）已完成并归档；阶段 33 用户开发者使用手册（[`manual.md`](manual.md)，T159–T165，含 `docs/manual/httpclient.md` 手册页）进行中（T159–T160 已完成，T161–T165 待开始）。阶段 0–32 与阶段 34（T01–T158、T166–T169，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event`、`gsf build`、`websocket` 及阶段 28 websocket 审查整改、`captcha`、`apidoc`、`apidoc` app 装配、显式 `Options.Modules` 模块装配、轻量出站 HTTP 客户端）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
 > 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（0–32、34，T01–T158、T166–T169）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
 
 ## 设计文档
@@ -56,7 +56,7 @@
 
 | 文档 | 用途 |
 |---|---|
-| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 0–32、34，T01–T158、T166–T169 已完成并归档；阶段 33，T159–T165 进行中，T159 已完成） |
+| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 0–32、34，T01–T158、T166–T169 已完成并归档；阶段 33，T159–T165 进行中，T159–T160 已完成） |
 | [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–32、34，T01–T158、T166–T169）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 | [reviews/2026-12-24-websocket-plan/review.md](reviews/2026-12-24-websocket-plan/review.md) | websocket 模块设计与阶段 27 任务规划审查（只读快照） |

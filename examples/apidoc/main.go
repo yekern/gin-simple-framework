@@ -11,6 +11,7 @@ import (
 
 	"github.com/yekern/gin-simple-framework/apidoc"
 	"github.com/yekern/gin-simple-framework/config"
+	"github.com/yekern/gin-simple-framework/console"
 	"github.com/yekern/gin-simple-framework/logging"
 	"github.com/yekern/gin-simple-framework/routing"
 	"github.com/yekern/gin-simple-framework/web"
@@ -106,13 +107,29 @@ func main() {
 		Error(40000, "请求参数格式错误").
 		Error(42200, "参数校验失败")
 
-	// 挂载 GET /openapi.json 与 Scalar 页面 GET /docs（隐藏原始路由，不进入自身文档；
-	// 仍按路由链执行全局/组/路由中间件）
-	if err := apidoc.Mount(r, docsCfg, apidoc.Options{
+	docsOpts := apidoc.Options{
 		Title:       "示例 API",
 		Version:     "1.0.0",
 		Description: "gin-simple-framework apidoc 用法示例",
-	}); err != nil {
+	}
+
+	// CLI 导出：go run . docs:generate [--out docs/openapi.json]
+	// app 装配中 Options.Modules.APIDoc 非 nil 时会自动注册同一个命令。
+	if len(os.Args) > 1 && os.Args[1] == "docs:generate" {
+		cli := console.New("apidoc-demo", "1.0.0", logger)
+		if err := cli.Register(apidoc.Command(r, docsOpts)); err != nil {
+			appLog.Error("注册文档命令失败", "err", err)
+			_ = closeLog()
+			os.Exit(1)
+		}
+		code := cli.Run(context.Background(), os.Args[1:])
+		_ = closeLog()
+		os.Exit(code)
+	}
+
+	// 挂载 GET /openapi.json 与 Scalar 页面 GET /docs（隐藏原始路由，不进入自身文档；
+	// 仍按路由链执行全局/组/路由中间件）
+	if err := apidoc.Mount(r, docsCfg, docsOpts); err != nil {
 		appLog.Error("API 文档初始化失败", "err", err)
 		os.Exit(1)
 	}

@@ -18,9 +18,12 @@
 - [i18n](i18n.md)：Go map 消息表、占位符、回退、`Accept-Language` 与 context locale。
 - [validation](validation.md)：`binding` tag 校验、自定义规则、错误翻译、web/routing 接入。
 
-### HTTP（待阶段 33 后续任务补齐）
+### HTTP
 
-`http.md`、`routing.md`、`apidoc.md`、`httpclient.md`
+- [http](http.md)：统一封套、校验、中间件、CORS、资源路由、Without/Fallback、HTTP Server。
+- [routing](routing.md)：路由组、约束、命名路由/URL、资源路由、Timeout、Match、原始路由、Build。
+- [apidoc](apidoc.md)：路由文档元数据、OpenAPI 3.0.3、Scalar UI、`docs:generate`。
+- [httpclient](httpclient.md)：出站 HTTP 客户端构造选项、JSON 便捷方法、Request 构建器、幂等重试、非 2xx 错误。
 
 ### 数据（待阶段 33 后续任务补齐）
 
@@ -50,10 +53,10 @@
 | `examples/validation/` | [validation.md](validation.md) | [validation.md](../validation.md) | 校验与翻译 |
 | `examples/app/` | [getting-started.md](getting-started.md)（骨架入门）、`app.md` | [app.md](../app.md)、[scaffold.md](../scaffold.md)、[build.md](../build.md) | 单二进制骨架；`scaffold.md`/`build.md` 映射到入门与 `make.md` |
 | `examples/make/` | [getting-started.md](getting-started.md)（脚手架）、`make.md` | [make.md](../make.md)、[scaffold.md](../scaffold.md)、[build.md](../build.md) | 生成物汇总 |
-| `examples/http/` | `http.md` | [web.md](../web.md) | `web.md` 拆为 `http.md` 与 `routing.md` |
-| `examples/routing/` | `routing.md` | [routing.md](../routing.md)、[web.md](../web.md) | 路由 |
-| `examples/apidoc/` | `apidoc.md` | [apidoc.md](../apidoc.md) | API 文档 |
-| `examples/httpclient/` | `httpclient.md` | [httpclient.md](../httpclient.md) | 出站 HTTP 客户端 |
+| `examples/http/` | [http.md](http.md) | [web.md](../web.md) | `web.md` 拆为 `http.md` 与 `routing.md` |
+| `examples/routing/` | [routing.md](routing.md) | [routing.md](../routing.md)、[web.md](../web.md) | 路由 |
+| `examples/apidoc/` | [apidoc.md](apidoc.md) | [apidoc.md](../apidoc.md) | API 文档 |
+| `examples/httpclient/` | [httpclient.md](httpclient.md) | [httpclient.md](../httpclient.md) | 出站 HTTP 客户端 |
 | `examples/database/` | `database.md` | [database.md](../database.md)、[schema.md](../schema.md)、[sql-dialect.md](../sql-dialect.md) | `schema.md`/`sql-dialect.md` 映射到 `database.md` |
 | `examples/redis/` | `redis.md` | [redis.md](../redis.md) | 需要本机 Redis |
 | `examples/cache/` | `cache.md` | [cache.md](../cache.md) | 缓存 |

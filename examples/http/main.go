@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/yekern/gin-simple-framework/config"
 	"github.com/yekern/gin-simple-framework/i18n"
@@ -157,8 +158,8 @@ func main() {
 		return
 	}
 
-	// 全局中间件：跨域（预检 OPTIONS 在此直接响应）→ 按 Accept-Language 切换语言
-	r.Use(corsMW, web.Locale(tr))
+	// 全局中间件：请求 ID / 访问日志 → 跨域（预检 OPTIONS 在此直接响应）→ 按 Accept-Language 切换语言
+	r.Use(web.RequestID(), web.AccessLog(logger), corsMW, web.Locale(tr))
 
 	// 全局 fallback：没有匹配到任何路由时走统一封套（默认也会返回 40400）
 	r.Fallback(func(c *web.Context) (any, error) {
@@ -167,8 +168,8 @@ func main() {
 
 	api := r.Group("/api/v1").Name("api.")
 
-	// 普通路由 + 链式配置：Name / Where / Without
-	api.POST("/users", CreateUser).Name("users.store")
+	// 普通路由 + 链式配置：Name / Where / 路由级中间件
+	api.POST("/users", CreateUser).Middleware(web.BodyLimit(1 << 20)).Name("users.store")
 	api.GET("/users/:id", GetUser).Where("id", routing.Number).Name("users.show")
 	api.PUT("/users/:id", UpdateUser).Where("id", routing.Number).Name("users.update")
 
@@ -184,7 +185,7 @@ func main() {
 
 	// 鉴权路由组：UseNamed 给 auth 中间件起名，组内个别路由可用 Without("auth") 跳过
 	auth := api.Group("/user").UseNamed("auth", web.WrapMiddleware(AuthMiddleware))
-	auth.GET("/profile", GetProfile).Name("user.profile")
+	auth.GET("/profile", GetProfile).Middleware(web.Timeout(2 * time.Second)).Name("user.profile")
 	auth.POST("/login", Login).Without("auth").Name("user.login") // 同组内跳过 auth，其余中间件保留
 
 	// HTTP 服务器配置也从 env 读（HTTP_HOST 默认空 + HTTP_PORT 默认 8080 拼接成 ":8080"、HTTP_SHUTDOWN_TIMEOUT 默认 10s）

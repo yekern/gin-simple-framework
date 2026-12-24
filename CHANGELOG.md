@@ -2,6 +2,23 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.20.0 - 2026-12-24
+
+### 新增
+
+- **可选 `event` 包**：新增 `github.com/yekern/gin-simple-framework/event`，提供可选的进程内泛型事件分发；不进入 `app` 装配、不读环境变量，由业务显式构造 `event.New(...)` 并注入。
+  - 监听注册：`Listener`、`Listen[E]`（`E` 为具体类型、接口或 `any`）、`ListenQueued[E,J]`（派发时调用 `queue.Dispatch` 入队并返回队列错误）、`ContinueOnError`（返回副本）；`New` 校验并拒绝 nil handler、零值监听器、nil 队列与 nil job。
+  - 派发：`Dispatcher.Dispatch` 按注册顺序在调用方 goroutine 同步执行匹配监听器（精确类型、接口实现或 `any`），默认首错停止，`ContinueOnError` 继续执行并 `errors.Join` 合并错误；`nil` 事件返回 `ErrNilEvent`；`ctx` 原样传递；监听器 panic 不 recover；`Dispatcher` 构造后只读，支持并发 `Dispatch`/`HasListeners`/`Listeners`；nil 分发器安全。
+  - 元数据：`Info`、`Dispatcher.HasListeners`、`Dispatcher.Listeners`（按注册顺序返回副本，含事件名、监听函数名、`Queued`、`ContinueOnError`）。
+- 新示例 `examples/event`（精确/接口监听、`ContinueOnError`、`Listeners` 元数据）。
+
+### 验证
+
+- `go test -count=1 -v ./event -run '^(TestListen\|TestDispatch\|TestListeners\|TestQueued)$'`；`go test -race -count=1 ./event -run '^TestDispatch$'`；`go test -race -count=1 ./event -run '^(TestDispatch\|TestQueued)$'`。
+- `go build -o /dev/null ./examples/event`；`go vet ./event ./examples/event`；`test -z "$(gofmt -l event examples/event)"`。
+- 全仓最终验收：`go test -count=1 ./...`；`go test -race -count=1 ./logging ./i18n ./redis ./cache ./queue ./schedule ./auth`；`CGO_ENABLED=0 go test -count=1 ./database ./queue ./auth`；`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...`；`go vet ./...`；`gofmt` 与 §6 文档链接/草稿检查。
+- 文档同步：`docs/event.md` 状态改为 `已实现`，`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`（阶段 26 归档）更新。
+
 ## 1.19.0 - 2026-12-24
 
 ### 新增

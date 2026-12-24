@@ -1,7 +1,7 @@
 # event 设计（事件分发与监听）
 
-> 状态：已确认｜日期：2026-12-24
-> 用法示例：`examples/event/main.go`（目标用法，包实现后可编译）
+> 状态：已实现｜日期：2026-12-24
+> 用法示例：`examples/event/main.go`
 > 包路径：`github.com/yekern/gin-simple-framework/event`
 > 模块装配：不进入 `app` 装配（无 `App.Events`，不读 `EVENT_*` 配置）；由业务在装配处构造 `event.New(...)` 并注入需要派发事件的代码、路由或命令。
 > 关联文档：[queue.md](queue.md)、[app.md](app.md)
@@ -146,7 +146,7 @@ event/
 | 派发与错误策略 | 按注册顺序执行；首错停止；`ContinueOnError` 继续并 `errors.Join`；`Dispatch` nil 事件返回 `ErrNilEvent`；`ctx` 原样传入；`HasListeners` 正确；nil 分发器安全；并发 `Dispatch` 通过 `-race` | `go test -count=1 -v ./event -run '^TestDispatch$'`；`go test -race -count=1 ./event -run '^TestDispatch$'` |
 | 队列监听 | `ListenQueued` 调用 `queue.Dispatch` 入队并返回队列错误；任务未注册时返回错误；`ContinueOnError` 下入队失败不阻止后续监听 | `go test -count=1 -v ./event -run '^TestQueued$'` |
 | 元数据 | `Listeners()` 按注册顺序返回事件名、函数名、`Queued`/`ContinueOnError` 标志；返回副本不被调用方修改 | `go test -count=1 -v ./event -run '^TestListeners$'` |
-| 示例构建 | `examples/event/main.go` 可编译（包实现后） | `go build -o /dev/null ./examples/event` |
+| 示例构建 | `examples/event/main.go` 可编译 | `go build -o /dev/null ./examples/event` |
 
 ## 默认决策（已确认）
 

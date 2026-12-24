@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T126）
+# 已完成任务归档（T01–T129）
 
 > 状态：已废弃｜日期：2026-12-24
-> 说明：阶段 0–25（T01–T126）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–26（T01–T129）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–25，T01–T126）
+（原 `docs/tasks.md` §3；阶段 0–26，T01–T129）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -39,9 +39,10 @@ CSRF：     T112 选项/构造/安全请求签发 → T113 非安全校验与表
 View：     T116 配置/扫描/独立编译布局 → T117 Render/Write/并发 → T118 示例/文档/CHANGELOG
 Build：    T119 可注入版本入口/模板同步 → T120 gsf build 本地构建与版本注入 → T121 交叉编译与多目标 → T122 文档/CHANGELOG 收尾
 Notification：T123 配置/站内消息存储 → T124 频道/通知发送 → T125 日志频道 → T126 示例/文档/CHANGELOG 收尾
+Event：    T127 事件分发核心 → T128 队列监听 → T129 示例/文档/CHANGELOG 收尾
 ```
 
-## 历史任务清单（阶段 0–25）
+## 历史任务清单（阶段 0–26）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -332,8 +333,19 @@ Notification：T123 配置/站内消息存储 → T124 频道/通知发送 → T
 | T125 | 日志频道：`LogChannel[N]`（`log` 名称、`Text` 载荷；nil logger 用 `slog.Default()`；Info 级记录 `component=notification`、`channel=log`、`recipient`/`type`/`title`/`body`/`link`；不访问数据库） | `notification/log.go`、`notification/log_test.go` | T124 | `go test -count=1 -v ./notification -run '^TestLogChannel$'` | 已完成 |
 | T126 | 收尾：`examples/notification` 编译通过（建表、发送、未读列表/计数、标记已读）；`docs/notification.md` 状态改 `已实现`；`docs/configuration.md` 新增 `NOTIFICATION_*` 汇总；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/notification/**`、`docs/notification.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T123–T125 | `go test -count=1 -v ./notification -run '^(TestConfig\|TestChannel\|TestSend\|TestInbox\|TestLogChannel)$'`；`go test -count=1 -v ./notification -run '^TestDatabaseIntegration$'`（未设环境变量时 skip 并注明）；`go build -o /dev/null ./examples/notification`；`go vet ./notification ./examples/notification`；`test -z "$(gofmt -l notification examples/notification)"` | 已完成 |
 
+### 阶段 26：event（事件分发与监听，T127–T129，已完成）
+
+> 设计依据：[`event.md`](../event.md)（`已实现`）。进程内泛型事件分发与队列监听；不进入 `app` 装配；无环境变量配置。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T127 | 事件分发核心：`Listener`、`Listen[E]`、`ContinueOnError`（返回副本）、`Info`、`Dispatcher`、`New`（nil handler 校验）、`Dispatch`（精确类型/接口实现/`any` 匹配；注册顺序同步执行；首错停止；`ContinueOnError` 继续并 `errors.Join`；`nil` 事件返回 `ErrNilEvent`；`ctx` 原样传递；panic 不 recover）、`HasListeners`、`Listeners`（元数据副本）、nil 分发器安全；并发 `Dispatch` | `event/event.go`、`event/event_test.go` | 无 | `go test -count=1 -v ./event -run '^(TestListen\|TestDispatch\|TestListeners)$'`；`go test -race -count=1 ./event -run '^TestDispatch$'` | 已完成 |
+| T128 | 队列监听：`ListenQueued[E,J](q, func(E) J)` 在派发时调用 `q.Dispatch` 入队并返回队列错误；nil 队列由 `New` 拒绝；任务未注册返回队列错误；`ContinueOnError` 下入队失败不阻止后续监听 | `event/event.go`（队列监听部分）、`event/queue_test.go` | T127、T30 | `go test -count=1 -v ./event -run '^TestQueued$'` | 已完成 |
+| T129 | 收尾：`examples/event` 编译通过（精确/接口监听、`ContinueOnError`、`Listeners` 元数据）；`docs/event.md` 状态改 `已实现`；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/event/**`、`docs/event.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T127、T128 | `go test -count=1 -v ./event -run '^(TestListen\|TestDispatch\|TestListeners\|TestQueued)$'`；`go test -race -count=1 ./event -run '^TestDispatch$'`；`go build -o /dev/null ./examples/event`；`go vet ./event ./examples/event`；`test -z "$(gofmt -l event examples/event)"` | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- Event：`docs/event.md` 已实现（阶段 26，T127–T129 已完成）。新增可选独立 `event` 包（`Listener`、`Listen[E]`、`ListenQueued[E,J]`、`ContinueOnError`、`Info`、`Dispatcher`、`New`、`Dispatch`、`HasListeners`、`Listeners`、`ErrNilEvent`；精确/接口/`any` 匹配、注册顺序同步派发、首错停止、`ContinueOnError` 合并错误、队列监听）；不进入 `app` 装配、不读环境变量；`examples/event` 可编译；`CHANGELOG.md` 1.20.0。
 - Notification：`docs/notification.md` 已实现（阶段 25，T123–T126 已完成）。新增可选独立 `notification` 包（`Config`/`ConfigFromEnv`、`NewInbox`、`CreateInboxTable`/`DropInboxTable`、`List`/`UnreadCount`/`MarkRead`/`MarkAllRead`/`Delete`、`NewChannel`/`InboxChannel`/`LogChannel`、`Notifier`/`New`/`Send`/`Channels`；频道化消息投递与站内消息收件箱；不进入 `app` 装配）；`examples/notification` 可编译；`docs/configuration.md` 新增 `NOTIFICATION_*` 汇总；`CHANGELOG.md` 1.19.0。
 - Build：`docs/build.md` 已实现（阶段 24，T119–T122 已完成）。新增 `gsf build` 编译与版本注入命令（固定 `CGO_ENABLED=0`、`build/<name>[.exe]`、`--package`/`-o`/`--version`、`--os`/`--arch`/可重复 `--target os/arch` 交叉/多目标、版本解析 `--version` > `git describe` > `dev`、`-ldflags -X main.version` 注入）；`examples/app` 与双模板 `cmd/app/main.go` 改 `var version`（默认值不变，生成 21/5 文件）；根与模板 `.gitignore` 增加 `build/`；`CHANGELOG.md` 1.18.0。
 

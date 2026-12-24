@@ -9,6 +9,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"go/format"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -95,10 +96,18 @@ func Generate(ctx context.Context, opts Options) (*Result, error) {
 		if err != nil {
 			return err
 		}
+		content := rewriteFile(rel, string(data), module, appName)
+		if strings.HasSuffix(rel, ".go") {
+			formatted, err := format.Source([]byte(content))
+			if err != nil {
+				return fmt.Errorf("格式化生成文件 %s 失败: %w", rel, err)
+			}
+			content = string(formatted)
+		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(target, []byte(rewriteFile(rel, string(data), module, appName)), 0o644); err != nil {
+		if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
 			return err
 		}
 		res.Files = append(res.Files, rel)

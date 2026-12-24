@@ -2,6 +2,22 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.27.1 - 2026-12-24
+
+### 修复
+
+- **脚手架生成文件格式与模板说明**：
+  - `scaffold.Generate` 在改写模块路径后对 `.go` 文件执行 `go/format`，修复新项目模块路径不是 `github.com/...` 时生成文件 import 排序不符合 `gofmt` 的问题（如 `gsf-demo` 产生 5 个未格式化文件）。
+  - `examples/app/.env.example` 与完整版模板同步修正注释：配置文档链接改为指向框架仓库 `docs/configuration.md` 与各模块文档，不再指向生成项目中不存在的 `docs/*.md` 路径。
+  - `README.md` 补充 `gsf make` 前置依赖说明（`repo` 需 `model`、`service` 需 `repo`、`handler` 需 `service`、`seeder` 需 `factory`，子包需同子包前置）。
+  - 新增 `scaffold` 测试断言：以显式模块路径生成的所有 `.go` 文件均通过 `go/format`。
+
+### 验证
+
+- `go test -count=1 ./scaffold` 通过（含生成、模板同步与生成项目 E2E）。
+- 用本地 `gsf new` 重新生成临时项目后 `gofmt -l .` 无输出；`examples/app/.env.example` 与模板字节一致。
+- `/Users/maple/Code/gsf-demo` 验证：`go build ./...`、`go vet ./...`、`gofmt -l .` 通过；迁移、填充、HTTP 接口、队列 Worker、定时任务、`gsf build` 与 `gsf make` 链路实际运行通过。
+
 ## 1.27.0 - 2026-12-24
 
 ### 新增

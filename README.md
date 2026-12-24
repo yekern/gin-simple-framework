@@ -251,7 +251,7 @@ gsf build --version v1.2.3 -o dist/myapp    # 显式版本与输出路径（-o �
 | `gsf build [--package path] [--os goos] [--arch goarch] [--target os/arch]... [-o path] [--version string]` | 固定 `CGO_ENABLED=0` 构建项目二进制到 `build/`，支持交叉/多目标与版本注入 |
 | `gsf --version` / `gsf --help` | 输出版本 / 帮助；用法错误退出码 2，运行错误退出码 1 |
 
-`gsf make` 的 11 类生成器：`model`、`migration`、`repo`、`service`、`handler`、`middleware`、`job`、`task`、`command`、`factory`、`seeder`。迁移按 `--create`/`--table` 推导模板；其他生成器可写子包路径（如 `gsf make handler admin/user`）。
+`gsf make` 的 11 类生成器：`model`、`migration`、`repo`、`service`、`handler`、`middleware`、`job`、`task`、`command`、`factory`、`seeder`。迁移按 `--create`/`--table` 推导模板；其他生成器可写子包路径。生成顺序有前置依赖：`repo` 需先有 `model`、`service` 需先有 `repo`、`handler` 需先有 `service`、`seeder` 需先有 `factory`（子包路径需同子包前置），缺失时命令会报错并提示上一条命令。
 
 ### 项目内命令（`go run ./cmd/app` 或编译产物）
 

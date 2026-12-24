@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"go/format"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -123,6 +124,21 @@ func TestGenerate(t *testing.T) {
 		mainGo := readFile(t, filepath.Join(dir, "cmd/app/main.go"))
 		if strings.Contains(mainGo, "ignored-dir-name") {
 			t.Errorf("main.go contains directory name instead of explicit module:\n%s", mainGo)
+		}
+
+		for _, rel := range expectedFiles {
+			if !strings.HasSuffix(rel, ".go") {
+				continue
+			}
+			src := readFile(t, filepath.Join(dir, rel))
+			formatted, err := format.Source([]byte(src))
+			if err != nil {
+				t.Errorf("format %s: %v", rel, err)
+				continue
+			}
+			if string(formatted) != src {
+				t.Errorf("generated %s is not gofmt-formatted", rel)
+			}
 		}
 	})
 

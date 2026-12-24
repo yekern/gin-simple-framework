@@ -290,7 +290,8 @@ type RouteInfo struct {
 
 - Query 参数：反射 `.Query(model)` struct（或指向 struct 的指针）；字段名优先级 `query` > `form` > `json` > Go 字段名；`binding:"required"` 决定参数 required；非 struct 模型报错。
 - 未列出的规则（含 `validation` 的 `mobile`/`id_card` 及业务自定义规则）忽略不报错。
-- 不支持的 Go 类型（chan/func/complex 等）返回包含字段路径的错误；非字符串 key 的 map 报错。
+- 不支持的 Go 类型（chan/func/complex 等）返回包含字段路径的错误；非字符串 key 的 map 报错；递归的命名 slice/array/map/pointer 类型（如 `type Tree []Tree`）返回包含类型名的 `recursive type` 错误，命名 struct 递归通过 `$ref` 安全终止。
+- 未导出的匿名非 struct 字段按 `encoding/json` 规则跳过（仅提升未导出匿名 struct 类型的导出字段）。
 - 标准组件名 `ErrorEnvelope` 保留；业务 DTO 同名时自动改名，不覆盖标准组件。
 
 ## 操作、路径与 ID
@@ -357,10 +358,10 @@ apidoc/
 
 | 场景 | 预期 | 证据 |
 |---|---|---|
-| 配置与构造 | `DefaultConfig` 默认值；`ConfigFromEnv` 读取 4 个 `API_DOCS_*` 键：空串取默认，非空非法 UI/路径/JS URL 记 `env.Err()` 回退；无论 `UI` 取值都校验全部键；`Mount` 拒绝 nil 引擎、非法路径（不以 `/` 开头/含空白）、`PATH==SPEC_PATH`、未知 UI、非法 `ScalarJSURL`（`//`、反斜杠、空白、非 http(s)；空串取默认值） | `go test -count=1 -v ./apidoc -run '^TestConfig$'` |
-| 路由文档元数据 | `routing.Route` 链式 `.Summary/.Description/.Tags/.Deprecated/.Hidden/.Query/.Request/.Response/.Error/.Security/.SecurityOptional/.Doc` 可链式；`Routes()` 暴露 `Docs` 与 `Raw`（`Handle` 路由）；返回的 `Docs` 拷贝 slice、`Response` 指针与 `ErrorCodes`，改返回值不影响引擎 | `go test -count=1 -v ./routing -run '^TestRouteDocs$'` |
-| 文档生成 | info/servers/tags/paths/components 正确；path 参数转换；query 参数与 required；requestBody `application/json`；成功封套 `data` 引用 DTO；`ErrorEnvelope` 组件；`x-error-codes` 顺序与空描述省略；`.Security`/`.SecurityOptional` 生效且互相覆盖（最后调用生效）、scheme 定义（只输出被引用方案）；`.Query(nil)`/`.Request(nil)` 清除元数据；`.Tags` 去空白/去重；Raw/Hidden/ANY 路由跳过；重复 `method+path`、重复显式 operationId、未知 scheme、`Error(<=0)` 报错；空路由生成有效文档 | `go test -count=1 -v ./apidoc -run '^TestGenerate$'` |
-| Schema 推导 | 基本类型/指针/时间/`[]byte`/slice/array/map/TextMarshaler；嵌入字段提升与消歧；匿名 struct 内联；递归 `$ref`；重名消歧；`json:"-"`；`doc`/`example`；`binding` 规则映射（required/min/max/len/gte/lte/gt/lt/oneof/email/url/uuid/alpha/alphanum/numeric）；query tag 优先级；保留名 `ErrorEnvelope` 不被覆盖；非法 query 模型与不支持类型报错 | `go test -count=1 -v ./apidoc/internal/schema -run '^TestSchema$'` |
+| 配置与构造 | `DefaultConfig` 默认值；`ConfigFromEnv` 读取 4 个 `API_DOCS_*` 键：空串取默认，非空非法 UI/路径/JS URL 记 `env.Err()` 回退；无论 `UI` 取值都校验全部键；`Mount` 拒绝 nil 引擎、非法路径（不以 `/` 开头/含空白）、`PATH==SPEC_PATH`、未知 UI、非法 `ScalarJSURL`（`//`、反斜杠、空白、非 http(s)；空串取默认值） | `go test -count=1 -v ./apidoc -run '^(TestConfig|TestMount)$'` |
+| 路由文档元数据 | `routing.Route` 链式 `.Summary/.Description/.Tags/.Deprecated/.Hidden/.Query/.Request/.Response/.Error/.Security/.SecurityOptional/.Doc` 可链式；`Routes()` 暴露 `Docs` 与 `Raw`（`Handle` 路由）；返回的 `Docs` 拷贝 slice、`Response` 指针与 `ErrorCodes`，改返回值不影响引擎；`.Security`/`.SecurityOptional` 互相覆盖（最后调用生效） | `go test -count=1 -v ./routing -run '^TestRouteDocs$'` |
+| 文档生成 | info/servers/tags/paths/components 正确；path 参数转换；query 参数与 required；requestBody `application/json`；成功封套 `data` 引用 DTO；`ErrorEnvelope` 组件；`x-error-codes` 顺序与空描述省略；`.Security`/`.SecurityOptional` 生效、scheme 定义（只输出被引用方案）；`.Query(nil)`/`.Request(nil)` 清除元数据；`.Tags` 去空白/去重；Raw/Hidden/ANY 路由跳过；重复 `method+path`、重复显式 operationId、未知 scheme、`Error(<=0)` 报错；空路由生成有效文档 | `go test -count=1 -v ./apidoc -run '^(TestGenerate|TestOperationID)$'` |
+| Schema 推导 | 基本类型/指针/时间/`[]byte`/slice/array/map/TextMarshaler；嵌入字段提升与消歧；匿名 struct 内联；命名 struct 递归 `$ref`、递归命名 slice/array/map/pointer 报错；未导出匿名非 struct 字段跳过；重名消歧；`json:"-"`；`doc`/`example`；`binding` 规则映射（required/min/max/len/gte/lte/gt/lt/oneof/email/url/uuid/alpha/alphanum/numeric）；query tag 优先级；保留名 `ErrorEnvelope` 不被覆盖；非法 query 模型与不支持类型报错 | `go test -count=1 -v ./apidoc/internal/schema -run '^TestSchema$'` |
 | operationId | 命名单方法用 Name；多方法 `Name_method`；未命名 `method_sanitizedPath`；碰撞追加 `_2`；显式名预留避让未命名；重复显式名报错 | `go test -count=1 -v ./apidoc -run '^TestOperationID$'` |
 | Scalar 页面 | `ScalarHTML` 输出 `api-reference` + `data-url` + JS script；默认 spec 路径 `/openapi.json`；标题/URL 经 `html/template` 转义；空标题回退 `API Documentation`；空 JS URL 报错 | `go test -count=1 -v ./apidoc -run '^TestScalarHTML$'` |
 | 运行时挂载 | `Mount` 注册隐藏原始路由：`/openapi.json` 返回 `application/json; charset=utf-8` 且为有效文档、`/docs` 返回 `text/html; charset=utf-8` 且引用 spec、页面标题与 `Options.Title` 一致（空则 `API`）；`UI=none` 不注册 UI 路由；文档接口不出现在自身 spec；路由仍经过 `Mount` 前已注册的全局中间件；首次请求懒生成并缓存，重复请求返回同一份文档；生成失败返回 500 并记录 error 日志 | `go test -count=1 -v ./apidoc -run '^TestMount$'` |

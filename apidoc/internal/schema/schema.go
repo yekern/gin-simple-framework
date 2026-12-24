@@ -33,6 +33,8 @@ type Builder struct {
 	Schemas   map[string]any
 	TypeNames map[reflect.Type]string
 	Names     map[string]reflect.Type
+
+	visiting map[reflect.Type]bool
 }
 
 // NewBuilder creates an empty schema builder. The standard ErrorEnvelope
@@ -53,9 +55,9 @@ func (b *Builder) ModelSchema(model any) (any, error) {
 	if model == nil {
 		return map[string]any{}, nil
 	}
-	t := reflect.TypeOf(model)
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
+	t, err := derefType(reflect.TypeOf(model))
+	if err != nil {
+		return nil, err
 	}
 	return b.TypeSchema(t)
 }
@@ -69,6 +71,21 @@ func (b *Builder) TypeSchema(t reflect.Type) (map[string]any, error) {
 	timeType := reflect.TypeOf(time.Time{})
 	if t == timeType {
 		return map[string]any{"type": "string", "format": "date-time"}, nil
+	}
+	// Named structs terminate recursion through component $refs
+	// (componentSchema registers TypeNames before walking fields). Every other
+	// type (including pointers) is expanded inline, so track in-progress types
+	// to stop recursive named containers and pointers instead of overflowing
+	// the stack.
+	if !(t.Kind() == reflect.Struct && t.Name() != "") {
+		if b.visiting[t] {
+			return nil, fmt.Errorf("recursive type %s is not supported", t)
+		}
+		if b.visiting == nil {
+			b.visiting = map[reflect.Type]bool{}
+		}
+		b.visiting[t] = true
+		defer delete(b.visiting, t)
 	}
 	if t.Kind() == reflect.Pointer {
 		elem := t.Elem()
@@ -213,8 +230,9 @@ func (b *Builder) structFields(t reflect.Type) ([]fieldInfo, error) {
 	order := 0
 	var walk func(rt reflect.Type, depth int, stack map[reflect.Type]bool) error
 	walk = func(rt reflect.Type, depth int, stack map[reflect.Type]bool) error {
-		for rt.Kind() == reflect.Pointer {
-			rt = rt.Elem()
+		rt, err := derefType(rt)
+		if err != nil {
+			return err
 		}
 		if rt.Kind() != reflect.Struct || stack[rt] {
 			return nil
@@ -223,7 +241,7 @@ func (b *Builder) structFields(t reflect.Type) ([]fieldInfo, error) {
 		defer delete(stack, rt)
 		for i := range rt.NumField() {
 			sf := rt.Field(i)
-			if sf.PkgPath != "" && !sf.Anonymous {
+			if skipUnexportedField(sf) {
 				continue
 			}
 			parsedName, opts := parseTag(sf.Tag.Get("json"))
@@ -234,9 +252,9 @@ func (b *Builder) structFields(t reflect.Type) ([]fieldInfo, error) {
 			// the parsed tag name is empty, including option-only tags such
 			// as `json:",omitempty"`.
 			if sf.Anonymous && parsedName == "" {
-				ft := sf.Type
-				for ft.Kind() == reflect.Pointer {
-					ft = ft.Elem()
+				ft, err := derefType(sf.Type)
+				if err != nil {
+					return err
 				}
 				if ft.Kind() == reflect.Struct && ft != reflect.TypeOf(time.Time{}) {
 					if err := walk(ft, depth+1, stack); err != nil {
@@ -321,9 +339,9 @@ func (b *Builder) structFields(t reflect.Type) ([]fieldInfo, error) {
 // QueryParameters reflects a query model struct (or pointer to struct) into
 // query parameters. Field names prefer query > form > json > Go field name.
 func (b *Builder) QueryParameters(model any) ([]QueryParameter, error) {
-	t := reflect.TypeOf(model)
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
+	t, err := derefType(reflect.TypeOf(model))
+	if err != nil {
+		return nil, err
 	}
 	if t == nil || t.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("query model must be a struct, got %v", t)
@@ -349,8 +367,9 @@ func (b *Builder) structFieldsForQuery(t reflect.Type) ([]fieldInfo, error) {
 	seen := map[string]bool{}
 	var walk func(rt reflect.Type, stack map[reflect.Type]bool) error
 	walk = func(rt reflect.Type, stack map[reflect.Type]bool) error {
-		for rt.Kind() == reflect.Pointer {
-			rt = rt.Elem()
+		rt, err := derefType(rt)
+		if err != nil {
+			return err
 		}
 		if rt.Kind() != reflect.Struct || stack[rt] {
 			return nil
@@ -359,7 +378,7 @@ func (b *Builder) structFieldsForQuery(t reflect.Type) ([]fieldInfo, error) {
 		defer delete(stack, rt)
 		for i := range rt.NumField() {
 			sf := rt.Field(i)
-			if sf.PkgPath != "" && !sf.Anonymous {
+			if skipUnexportedField(sf) {
 				continue
 			}
 			name := firstTagName(sf.Tag.Get("query"), sf.Tag.Get("form"), sf.Tag.Get("json"))
@@ -367,9 +386,9 @@ func (b *Builder) structFieldsForQuery(t reflect.Type) ([]fieldInfo, error) {
 				continue
 			}
 			if sf.Anonymous && name == "" {
-				ft := sf.Type
-				for ft.Kind() == reflect.Pointer {
-					ft = ft.Elem()
+				ft, err := derefType(sf.Type)
+				if err != nil {
+					return err
 				}
 				if ft.Kind() == reflect.Struct && ft != reflect.TypeOf(time.Time{}) {
 					if err := walk(ft, stack); err != nil {
@@ -404,6 +423,37 @@ func (b *Builder) structFieldsForQuery(t reflect.Type) ([]fieldInfo, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// derefType strips pointer types and rejects self-referential pointer chains
+// such as `type P *P`.
+func derefType(t reflect.Type) (reflect.Type, error) {
+	seen := map[reflect.Type]bool{}
+	for t != nil && t.Kind() == reflect.Pointer {
+		if seen[t] {
+			return nil, fmt.Errorf("recursive type %s is not supported", t)
+		}
+		seen[t] = true
+		t = t.Elem()
+	}
+	return t, nil
+}
+
+// skipUnexportedField mirrors encoding/json: unexported non-embedded fields are
+// ignored, and unexported embedded fields are promoted only when their type
+// (after dereferencing pointers) is a struct.
+func skipUnexportedField(sf reflect.StructField) bool {
+	if sf.PkgPath == "" {
+		return false
+	}
+	if !sf.Anonymous {
+		return true
+	}
+	ft, err := derefType(sf.Type)
+	if err != nil {
+		return true
+	}
+	return ft.Kind() != reflect.Struct
 }
 
 func nullableSchema(s map[string]any) map[string]any {

@@ -26,6 +26,12 @@ type schemaNode struct {
 	Children []schemaNode `json:"children,omitempty"`
 }
 
+type schemaTree []schemaTree
+type schemaTreeMap map[string]schemaTreeMap
+type schemaPtrLoop *schemaPtrLoop
+type schemaHidden int
+type schemaHiddenPtr int
+
 type URL struct {
 	Local string `json:"local"`
 }
@@ -199,6 +205,68 @@ func TestSchema(t *testing.T) {
 		items := mustObject(t, children["items"])
 		if refOf(t, items) != "#/components/schemas/schemaNode" {
 			t.Fatalf("children items = %#v", items)
+		}
+	})
+
+	t.Run("recursive named containers and pointers return errors", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			model any
+		}{
+			{"slice", schemaTree{}},
+			{"map", schemaTreeMap{}},
+			{"pointer", schemaPtrLoop(nil)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := NewBuilder().ModelSchema(tc.model); err == nil || !strings.Contains(err.Error(), "recursive type") {
+					t.Fatalf("ModelSchema error = %v, want recursive type error", err)
+				}
+			})
+		}
+		type holder struct {
+			Items schemaTree `json:"items"`
+		}
+		if _, err := NewBuilder().ModelSchema(holder{}); err == nil || !strings.Contains(err.Error(), "holder.Items") || !strings.Contains(err.Error(), "recursive type") {
+			t.Fatalf("field error = %v, want holder.Items recursive type error", err)
+		}
+		type ptrHolder struct {
+			Loop schemaPtrLoop `json:"loop"`
+		}
+		if _, err := NewBuilder().ModelSchema(ptrHolder{}); err == nil || !strings.Contains(err.Error(), "ptrHolder.Loop") || !strings.Contains(err.Error(), "recursive type") {
+			t.Fatalf("pointer field error = %v, want ptrHolder.Loop recursive type error", err)
+		}
+	})
+
+	t.Run("unexported embedded non-struct fields match encoding/json", func(t *testing.T) {
+		type model struct {
+			schemaHidden
+			*schemaHiddenPtr
+			Name string `json:"name"`
+		}
+		b := NewBuilder()
+		if _, err := b.ModelSchema(model{}); err != nil {
+			t.Fatalf("ModelSchema: %v", err)
+		}
+		props := mustObject(t, mustObject(t, b.Schemas["model"])["properties"])
+		for _, name := range []string{"schemaHidden", "schemaHiddenPtr"} {
+			if _, ok := props[name]; ok {
+				t.Fatalf("unexported embedded non-struct %q emitted: %#v", name, props)
+			}
+		}
+		if _, ok := props["name"]; !ok {
+			t.Fatalf("name missing: %#v", props)
+		}
+
+		type queryModel struct {
+			schemaHidden
+			Name string `query:"name"`
+		}
+		params, err := NewBuilder().QueryParameters(queryModel{})
+		if err != nil {
+			t.Fatalf("QueryParameters: %v", err)
+		}
+		if len(params) != 1 || params[0].Name != "name" {
+			t.Fatalf("query params = %#v, want only name", params)
 		}
 	})
 
@@ -536,10 +604,14 @@ func TestSchema(t *testing.T) {
 		}
 
 		type badQuery struct {
+			schemaHidden
 			Ch chan int `query:"ch"`
 		}
 		if _, err := NewBuilder().QueryParameters(badQuery{}); err == nil || !strings.Contains(err.Error(), "badQuery.Ch") {
 			t.Fatalf("unsupported query field error = %v", err)
+		}
+		if _, err := NewBuilder().QueryParameters(schemaTree{}); err == nil || !strings.Contains(err.Error(), "query model must be a struct") {
+			t.Fatalf("recursive slice query model error = %v", err)
 		}
 	})
 

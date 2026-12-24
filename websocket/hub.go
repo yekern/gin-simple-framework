@@ -90,7 +90,7 @@ func (h *Hub) Handler(handle HandlerFunc) web.DataHandlerFunc {
 		}
 
 		ctx, cancel := context.WithCancel(context.WithoutCancel(c.Request.Context()))
-		conn := newConn(raw, ctx, cancel, h.cfg, h.logger)
+		conn := newConn(raw, ctx, cancel, h.cfg)
 		if !h.register(conn) {
 			_ = conn.Close(CloseGoingAway, "server shutting down")
 			return nil, nil

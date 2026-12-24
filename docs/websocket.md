@@ -97,7 +97,7 @@ return srv.Run(ctx)
 |---|---|---|
 | `Subprotocols` | 空 | 透传握手 `Sec-WebSocket-Protocol` 协商列表（gorilla 选第一个匹配） |
 | `CheckOrigin` | 空 | 自定义来源校验；非 nil 时覆盖 `AllowedOrigins`/同源默认规则 |
-| `Logger` | `slog.Default()` | 包内错误/panic 日志；固定带 `component=websocket`，不记录消息内容 |
+| `Logger` | `slog.Default()` | 升级失败、handler error/panic 由包内记录（`component=websocket`，不记录消息内容）；连接级读写/心跳/慢客户端错误通过 `Read` 错误与 `Context` 暴露 |
 
 ## 类型与 API
 
@@ -248,7 +248,7 @@ var (
 
 ### 日志
 
-- 包内通过 `Config.Logger`（默认 `slog.Default()`）记录组件错误与 panic，固定带 `component=websocket`；不记录消息内容，不记录正常连接的逐条消息。业务在 `HandlerFunc` 中用 `logging.From(conn.Context())` 记录自身日志（已含 `RequestID` 中间件注入的 `request_id`）。
+- 升级失败、handler error/panic 由包内记录（`Config.Logger` 默认 `slog.Default()`，`component=websocket`，不记录消息内容）；连接级读写/心跳/慢客户端错误通过 `Read` 错误与 `Context` 暴露。业务在 `HandlerFunc` 中用 `logging.From(conn.Context())` 记录自身日志（已含 `RequestID` 中间件注入的 `request_id`）。
 
 ## 文件布局
 

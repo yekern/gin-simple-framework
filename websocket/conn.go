@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -74,9 +73,8 @@ type outbound struct {
 
 // Conn is an upgraded WebSocket connection.
 type Conn struct {
-	ws     *gorilla.Conn
-	cfg    Config
-	logger *slog.Logger
+	ws  *gorilla.Conn
+	cfg Config
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -94,11 +92,10 @@ type Conn struct {
 	closed    atomic.Bool
 }
 
-func newConn(wsConn *gorilla.Conn, ctx context.Context, cancel context.CancelFunc, cfg Config, logger *slog.Logger) *Conn {
+func newConn(wsConn *gorilla.Conn, ctx context.Context, cancel context.CancelFunc, cfg Config) *Conn {
 	c := &Conn{
 		ws:          wsConn,
 		cfg:         cfg,
-		logger:      logger,
 		ctx:         ctx,
 		cancel:      cancel,
 		recv:        make(chan Message, recvQueueSize),

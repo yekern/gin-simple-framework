@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：阶段 32 显式模块装配（T158）已完成；阶段 0–32（T01–T158，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event`、`gsf build`、`websocket` 及阶段 28 websocket 审查整改、`captcha`、`apidoc`、`apidoc` app 装配、显式 `Options.Modules` 模块装配）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 当前阶段：阶段 33 用户开发者使用手册（T159–T165）已立项（[`manual.md`](manual.md) 已确认），待确认任务清单；阶段 0–32（T01–T158，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event`、`gsf build`、`websocket` 及阶段 28 websocket 审查整改、`captcha`、`apidoc`、`apidoc` app 装配、显式 `Options.Modules` 模块装配）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
 > 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（0–32，T01–T158）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
 
 ## 设计文档
@@ -39,6 +39,7 @@
 | [make.md](make.md) | `gsf make` 代码生成（cobra CLI，已实现）：handler/service/repo/model/migration/job/task/command/seeder/factory/middleware |
 | [build.md](build.md) | `gsf build` 编译与版本注入：项目根定位、`CGO_ENABLED=0`、交叉/多目标编译、产物命名、`-ldflags -X main.version`（已实现） |
 | [utils.md](utils.md) | 业务工具包：`str` 字符串、`collection` 切片与 map、`cast` 类型转换、`datetime` 时间 |
+| [manual.md](manual.md) | 用户开发者使用手册（设计，已确认）：以 `examples/` 为基础按模块、分功能编写教程与示例代码；内容页落在 `docs/manual/`（阶段 33，T159–T165） |
 
 ## 配置参考
 

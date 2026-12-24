@@ -6,7 +6,7 @@
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
 > websocket 规划审查：[`reviews/2026-12-24-websocket-plan/review.md`](reviews/2026-12-24-websocket-plan/review.md)
 > captcha/apidoc 规划审查：[`reviews/2026-12-24-captcha-apidoc-plan/review.md`](reviews/2026-12-24-captcha-apidoc-plan/review.md)
-> 当前阶段：阶段 32 显式模块装配（T158）已完成；阶段 0–32 全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：阶段 33 用户开发者使用手册（T159–T165）已立项（[`manual.md`](manual.md) 已确认），待确认任务清单后开始；阶段 0–32 已全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > websocket 审查整改：T136–T146 已完成并迁入归档；P1-1、P2-1～P2-3 已修复
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
@@ -48,7 +48,7 @@
 
 已完成阶段：阶段 0–32（T01–T158），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
-待开始阶段：无。
+待开始阶段：阶段 33 用户开发者使用手册（T159–T165），设计见 [`manual.md`](manual.md)。
 
 ## 4. 任务清单
 
@@ -59,6 +59,38 @@
 ```
 
 阶段全部完成后，把该阶段的标题、说明与任务表整段迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，§3 只保留一行完成记录。
+
+### 阶段 33 用户开发者使用手册（T159–T165）
+
+设计依据：[`manual.md`](manual.md)（已确认，2026-12-24）。按模块组逐页编写 `docs/manual/`，同步补齐示例缺口（Q2），每页按 `manual.md` §7 模板；`docs/manual/README.md` 覆盖矩阵在各任务中增量补齐。
+
+阶段 33 通用检查（任务行中的 `page_check` / `link_check` 先在本节定义后执行）：
+
+```bash
+page_check() {
+  for f in "$@"; do
+    for h in '## 能做什么' '## 运行前准备' '## 快速开始' '## 常见问题' '## 相关链接'; do
+      rg -q "^$h" "$f" || { echo "missing heading $h in $f"; return 1; }
+    done
+    rg -q '^## 功能：' "$f" || { echo "missing feature section in $f"; return 1; }
+    rg -q 'examples/' "$f" || { echo "missing examples reference in $f"; return 1; }
+    rg -q '^> 状态：已实现' "$f" || { echo "missing implemented status in $f"; return 1; }
+  done
+}
+link_check() {
+  python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in fs if f.endswith('.md') for p in [os.path.join(r,f)] for s in [re.sub(r'\x60{3}.*?\x60{3}', '', open(p).read(), flags=re.S)] for s in [re.sub(r'\x60[^\x60\n]*\x60', '', s)] for t in re.findall(r'\]\(([^)#]+)', s) if not t.startswith(('http','mailto:')) and not os.path.exists(os.path.normpath(os.path.join(r,t)))]; print(bad); sys.exit(1 if bad else 0)"
+}
+```
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T159 | 手册骨架与基础模块：`docs/manual/README.md`（分组导航 + 覆盖矩阵骨架 + 写作约定）、`getting-started.md`、`config.md`、`logging.md`、`i18n.md`、`validation.md`；根 `README.md` 与 `docs/README.md` 链接手册入口；对照设计文档补 `examples/{config,logging,i18n,validation}` 缺口；页面按模板写好并实际运行命令 | `docs/manual/README.md`、`docs/manual/getting-started.md`、`docs/manual/config.md`、`docs/manual/logging.md`、`docs/manual/i18n.md`、`docs/manual/validation.md`、`examples/config/**`、`examples/logging/**`、`examples/i18n/**`、`examples/validation/**`、`README.md`、`docs/README.md` | 无 | `go build ./examples/config ./examples/logging ./examples/i18n ./examples/validation`；`API_KEY=change-me go run ./examples/config`、`go run ./examples/logging`、`go run ./examples/i18n`、`go run ./examples/validation` 均退出 0；`page_check docs/manual/getting-started.md docs/manual/config.md docs/manual/logging.md docs/manual/i18n.md docs/manual/validation.md`；`link_check`；`rg -n 'manual/README\.md' docs/README.md README.md`；`go vet ./examples/config ./examples/logging ./examples/i18n ./examples/validation`；`test -z "$(gofmt -l examples)"` | 待开始 |
+| T160 | HTTP 模块手册：`http.md`（web：封套/校验/中间件/CORS/资源路由/Without/Fallback）、`routing.md`（约束/命名路由/URL/Timeout/Match/原生路由）、`apidoc.md`（路由文档元数据/挂载/Scalar/`docs:generate`）；补 `examples/{http,routing,apidoc}` 缺口并运行示例断言 | `docs/manual/http.md`、`docs/manual/routing.md`、`docs/manual/apidoc.md`、`examples/http/**`、`examples/routing/**`、`examples/apidoc/**`、`docs/manual/README.md` | T159 | `go build ./examples/http ./examples/routing ./examples/apidoc`；逐个后台启动示例（不同 `HTTP_PORT`），按页面 curl 断言（http：校验失败封套/资源路由/Without；routing：约束/命名 URL/Fallback；apidoc：`/openapi.json` 含 paths、`/docs` 返回 HTML）后停进程；`page_check docs/manual/http.md docs/manual/routing.md docs/manual/apidoc.md`；`link_check`；`go vet ./examples/http ./examples/routing ./examples/apidoc`；`test -z "$(gofmt -l examples)"` | 待开始 |
+| T161 | 数据基础手册：`database.md`（连接/迁移/Schema/SQL 方言/Factory/Faker/Seeder/DB 命令）、`redis.md`（连接管理/客户端/锁/Lua）、`filesystem.md`（local/S3/多磁盘/驱动注册）；补对应示例缺口；Redis/S3 外部依赖在页面标明并提供默认路径 | `docs/manual/database.md`、`docs/manual/redis.md`、`docs/manual/filesystem.md`、`examples/database/**`、`examples/redis/**`、`examples/filesystem/**`、`docs/manual/README.md` | T159 | `go build ./examples/database ./examples/redis ./examples/filesystem`；`go run ./examples/database`（临时 SQLite）与 `go run ./examples/filesystem`（本地磁盘）退出 0；`go run ./examples/redis` 需本机 Redis 6379（不可用则按规则标注 SKIP 并说明）；`page_check docs/manual/database.md docs/manual/redis.md docs/manual/filesystem.md`；`link_check`；`go vet ./examples/database ./examples/redis ./examples/filesystem`；`test -z "$(gofmt -l examples)"` | 待开始 |
+| T162 | 缓存/队列/调度手册：`cache.md`（驱动/注册/Remember/原子操作/前缀清理）、`queue.md`（派发/Worker/重试/DLQ/事件/驱动）、`schedule.md`（Call/Job/Exec/同步异步/锁/命令）；补缺口（如 `queue` 的 database 驱动示例，至少指向 `examples/app`） | `docs/manual/cache.md`、`docs/manual/queue.md`、`docs/manual/schedule.md`、`examples/cache/**`、`examples/queue/**`、`examples/schedule/**`、`docs/manual/README.md` | T159 | `go build ./examples/cache ./examples/queue ./examples/schedule`；`go run ./examples/cache`、`go run ./examples/schedule` 退出 0；`go run ./examples/queue` 需本机 Redis 6379（不可用则标注 SKIP）；`page_check docs/manual/cache.md docs/manual/queue.md docs/manual/schedule.md`；`link_check`；`go vet ./examples/cache ./examples/queue ./examples/schedule`；`test -z "$(gofmt -l examples)"` | 待开始 |
+| T163 | 安全模块手册：`auth.md`（JWT Guard/Provider/RefreshStore 三种实现/多 Guard）、`cookie.md`、`session.md`（Store/Flash/轮换）、`csrf.md`、`captcha.md`（image/behavior）；补对应示例缺口；外部依赖（auth 的 Redis RefreshStore）在页面标明 | `docs/manual/auth.md`、`docs/manual/cookie.md`、`docs/manual/session.md`、`docs/manual/csrf.md`、`docs/manual/captcha.md`、`examples/auth/**`、`examples/cookie/**`、`examples/session/**`、`examples/csrf/**`、`examples/captcha/**`、`docs/manual/README.md` | T159 | `go build ./examples/auth ./examples/cookie ./examples/session ./examples/csrf ./examples/captcha`；cookie/csrf/session/captcha 逐个后台启动，按页面 curl 断言（Cookie 读写/签名、CSRF token 提交/轮换、登录会话 `/me`、验证码获取与一次性登录）后停进程；`go run ./examples/auth` 需本机 Redis 6379（不可用则标注 SKIP）；`page_check docs/manual/auth.md docs/manual/cookie.md docs/manual/session.md docs/manual/csrf.md docs/manual/captcha.md`；`link_check`；`go vet ./examples/auth ./examples/cookie ./examples/session ./examples/csrf ./examples/captcha`；`test -z "$(gofmt -l examples)"` | 待开始 |
+| T164 | 扩展模块手册：`websocket.md`（连接/心跳/慢客户端/房间广播）、`event.md`（精确/接口监听/ContinueOnError/队列监听）、`notification.md`（频道/收件箱/log）、`view.md`（视图名/布局 block/go:embed）；补对应示例缺口 | `docs/manual/websocket.md`、`docs/manual/event.md`、`docs/manual/notification.md`、`docs/manual/view.md`、`examples/websocket/**`、`examples/event/**`、`examples/notification/**`、`examples/view/**`、`docs/manual/README.md` | T159 | `go build ./examples/websocket ./examples/event ./examples/notification ./examples/view`；`go run ./examples/event`、`go run ./examples/notification` 退出 0；`go test -count=1 ./examples/view`；view/websocket 后台启动后按页面 curl 断言（`/` 渲染 HTML、`/ws/echo` 握手）后停进程；`page_check docs/manual/websocket.md docs/manual/event.md docs/manual/notification.md docs/manual/view.md`；`link_check`；`go vet ./examples/websocket ./examples/event ./examples/notification ./examples/view`；`test -z "$(gofmt -l examples)"` | 待开始 |
+| T165 | 工具与骨架手册 + 阶段收尾：`console.md`、`make.md`、`utils.md`、`app.md`（`Options`/`Modules`/单二进制角色/JWT 手动接入）；补 `examples/{console,make,utils,app}` 缺口；`docs/manual/README.md` 覆盖矩阵补齐 26 个示例与全部设计文档映射；`docs/manual.md` 状态 `已实现`；`docs/README.md` 挂 `docs/manual/README.md`；根 `README.md` 完成链接；`CHANGELOG.md`（1.26.0）；任务表迁入归档 | `docs/manual/console.md`、`docs/manual/make.md`、`docs/manual/utils.md`、`docs/manual/app.md`、`docs/manual/README.md`、`docs/manual.md`、`examples/console/**`、`examples/make/**`、`examples/utils/**`、`examples/app/**`、`README.md`、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`、`CHANGELOG.md` | T159–T164 | `go build ./examples/...`；`go run ./examples/utils` 退出 0；`go run ./examples/console list` 与 `go run ./examples/console greet`（按页面参数）退出 0；`go test -count=1 ./examples/app/...`；逐个 `for d in examples/*/; do n=$(basename "$d"); rg -q "examples/$n/" docs/manual/README.md; test $? -eq 0; done` 且矩阵列出全部设计文档映射；`page_check` 覆盖 `docs/manual/*.md`（`README.md` 除外）且 `for f in docs/manual/*.md; do case "$f" in *README.md) continue;; esac; page_check "$f"; done`；`link_check`；`docs/tasks.md` §6 最终验收命令；`go vet ./...`；`test -z "$(gofmt -l .)"` | 待开始 |
 
 ### 审查整改不立项项（暂不修改 / 未来版本再考虑）
 

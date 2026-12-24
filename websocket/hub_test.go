@@ -394,6 +394,20 @@ func readWSMessage(t *testing.T, conn *gorilla.Conn) (int, []byte) {
 	return mt, data
 }
 
+func expectNoWSMessage(t *testing.T, conn *gorilla.Conn) {
+	t.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	_, data, err := conn.ReadMessage()
+	if err == nil {
+		t.Fatalf("unexpected message: %q", data)
+	}
+	if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
+		t.Fatalf("read error = %v, want timeout", err)
+	}
+}
+
 func TestHub(t *testing.T) {
 	t.Run("join leave idempotent case sensitive and empty room", func(t *testing.T) {
 		hub, err := New(Config{Logger: discardLogger()})
@@ -432,6 +446,49 @@ func TestHub(t *testing.T) {
 		hub.Join("Chat", s1)
 		if hub.Count("closed-room") != 0 || hub.Count("Chat") != 1 {
 			t.Fatalf("closed conn join changed counts: closed-room:%d Chat:%d", hub.Count("closed-room"), hub.Count("Chat"))
+		}
+	})
+
+	t.Run("room isolation and broadcast to all", func(t *testing.T) {
+		hub, err := New(Config{Logger: discardLogger()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		peers := newHubPeerServer(t, hub)
+		ca, _ := peers.dial(t, "?room=a")
+		cb, _ := peers.dial(t, "?room=b")
+		cunjoined, _ := peers.dial(t, "")
+
+		n, err := hub.Broadcast("a", map[string]string{"to": "a"})
+		if err != nil || n != 1 {
+			t.Fatalf("Broadcast(a) = (%d, %v), want (1, nil)", n, err)
+		}
+		if mt, data := readWSMessage(t, ca); mt != gorilla.TextMessage || string(data) != `{"to":"a"}` {
+			t.Fatalf("room a client got (%d, %q), want text {\"to\":\"a\"}", mt, data)
+		}
+		expectNoWSMessage(t, cb)
+		expectNoWSMessage(t, cunjoined)
+
+		// A timed-out gorilla read leaves its connection unusable, so the
+		// broadcast-all phase uses fresh connections on the same hub.
+		for _, c := range []*gorilla.Conn{ca, cb, cunjoined} {
+			if err := c.Close(); err != nil {
+				t.Fatalf("client close: %v", err)
+			}
+		}
+		waitFor(t, "all connections removed", func() bool { return hub.Count("") == 0 })
+
+		ca2, _ := peers.dial(t, "?room=a")
+		cb2, _ := peers.dial(t, "?room=b")
+		cunjoined2, _ := peers.dial(t, "")
+		n, err = hub.Broadcast("", map[string]string{"to": "all"})
+		if err != nil || n != 3 {
+			t.Fatalf("Broadcast(all) = (%d, %v), want (3, nil)", n, err)
+		}
+		for i, c := range []*gorilla.Conn{ca2, cb2, cunjoined2} {
+			if mt, data := readWSMessage(t, c); mt != gorilla.TextMessage || string(data) != `{"to":"all"}` {
+				t.Fatalf("all-broadcast client %d got (%d, %q), want text {\"to\":\"all\"}", i, mt, data)
+			}
 		}
 	})
 

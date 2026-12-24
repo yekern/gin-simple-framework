@@ -1,11 +1,11 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-24
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–26 模块均为 `已实现`；`websocket` 已确认待开发；T01–T129 全部完成）
-> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T129，阶段 0–26，只读）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–27 模块均为 `已实现`；T01–T135 全部完成）
+> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T135，阶段 0–27，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
 > websocket 规划审查：[`reviews/2026-12-24-websocket-plan/review.md`](reviews/2026-12-24-websocket-plan/review.md)
-> 当前阶段：阶段 27 websocket（T130–T135）待开始；阶段 0–26 已完成；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：无待开始阶段；阶段 0–27 已完成；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -44,9 +44,9 @@
 
 ## 3. 阶段总览
 
-已完成阶段：阶段 0–26（T01–T129），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+已完成阶段：阶段 0–27（T01–T135），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
-待开始阶段：阶段 27 websocket（T130–T135），任务表见 §4。
+当前无待开始阶段；新阶段按依赖顺序追加到 §4。
 
 ## 4. 任务清单
 
@@ -57,19 +57,6 @@
 ```
 
 阶段全部完成后，把该阶段的标题、说明与任务表整段迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，§3 只保留一行完成记录。
-
-### 阶段 27：websocket（WebSocket 连接与房间广播，T130–T135）
-
-> 设计依据：[`websocket.md`](websocket.md)（`已确认`）。底层封装 `github.com/gorilla/websocket`，业务代码不直接 import gorilla；不进入 `app` 装配；`WEBSOCKET_*` 仅在 `websocket.ConfigFromEnv` 读取。
-
-| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
-|---|---|---|---|---|---|
-| T130 | 配置、来源与构造：`Config`/`DefaultConfig`/`ConfigFromEnv`（7 个 `WEBSOCKET_*` 键，非法值记 `env.Err()` 并回退，`PingInterval >= PongWait` 一并回退）；`New(cfg)` 校验负时长/非正 limit 与 buffer/跨字段约束/来源解析并返回含字段错误；默认同源（Origin host == 请求 Host，无 Origin 放行）、`AllowedOrigins` 精确匹配（scheme+host 大小写不敏感，不支持 `*`）、`CheckOrigin` 覆盖；`go.mod` 新增直接依赖 `github.com/gorilla/websocket` | `websocket/config.go`、`websocket/config_test.go`、`go.mod`、`go.sum` | 无 | `go test -count=1 -v ./websocket -run '^TestConfig$'`；`go list -m github.com/gorilla/websocket` | 已完成 |
-| T131 | 握手升级与生命周期：`Hub.Handler` 原始端点（GET + Upgrade 握手、来源拒绝、握手失败返回明文 HTTP 4xx 不写 JSON 封套、成功升级返回 `(nil,nil)`、nil handle 升级前报错）；上游中间件鉴权失败不升级；`HandlerFunc` 返回 nil → `1000`、error → `1011` 并记日志（`component=websocket`，不含消息内容）、panic → 包内 recover + `1011`；连接上下文关闭时取消且 `c.Request.Context()` 同步；`Conn.Close` 写 Close 帧阻塞至写出或 `WriteTimeout`、幂等；非法关闭码（非 1000–1003/1007–1011/3000–4999）与非法原因（非 UTF-8 或 >123 字节）被拒绝 | `websocket/hub.go`、`websocket/conn.go`、`websocket/hub_test.go`、`websocket/lifecycle_test.go` | T130 | `go test -count=1 -v ./websocket -run '^(TestUpgrade\|TestLifecycle)$'` | 已完成 |
-| T132 | 连接读写与慢客户端：`Conn.Read`/`ReadJSON`/`Send`/`SendMessage`（文本/二进制/JSON、`Message.Data` 由调用方拥有、`SendMessage` 复制数据、非法 `MessageType` 返回 `ErrInvalidMessageType`）；内部读泵（控制帧内部处理、接收队列 16 背压）与写泵；`ReadJSON` 解码错误返回原始错误且不关闭连接；`Send` JSON 编码错误不关闭连接；`Send`/`SendMessage` 异步排队，队列满返回 `ErrSendQueueFull` 并以 `1013` 关闭，已关闭返回 `ErrClosed`；`ReadLimit` 超限以 `1009` 关闭并返回 `*CloseError{Code:1009}`；对端 Close 帧返回 `*CloseError`，断开/写失败取消上下文并返回包装 `ErrClosed`；`Read`/`ReadJSON` 单消费者、`Send`/`SendMessage`/`Close` 并发安全（`-race`） | `websocket/conn.go`、`websocket/conn_test.go` | T131 | `go test -count=1 -v ./websocket -run '^TestConn$'`；`go test -race -count=1 ./websocket -run '^TestConn$'` | 已完成 |
-| T133 | 心跳与超时：写泵按 `PingInterval` 发送 Ping，读泵按 `PongWait` 设置读截止并在 Pong/数据帧续期；无活动超过 `PongWait` 以 `1001` 关闭并取消上下文，`Read` 返回包装 `ErrClosed`；单次写超过 `WriteTimeout` 关闭连接 | `websocket/conn.go`（心跳/超时部分）、`websocket/heartbeat_test.go` | T131、T132 | `go test -count=1 -v ./websocket -run '^TestHeartbeat$'` | 已完成 |
-| T134 | Hub 房间、广播与停机：`Join`/`Leave` 幂等、空房间名忽略、已关闭连接 no-op；房间区分大小写与隔离；`Broadcast(room, payload)` JSON 编码一次（编码错误返回且不发送）、返回成功入队数、慢客户端/已关闭连接跳过；`BroadcastMessage` 原样文本/二进制；`room==""` 广播全部登记连接；`Count(room)`（`""` 为全部）；经 `Hub.Handler` 升级的连接自动登记、关闭后自动从全部房间与登记表移除；`Hub.Close` 幂等、以 `1001` 关闭全部连接并等待（受 `WriteTimeout` 约束），关闭后新请求在升级前返回 `ErrClosed`、`Broadcast` 返回 `ErrClosed`、`Count` 为 0；并发 `Join`/`Leave`/`Broadcast`/`Close` 通过 `-race` | `websocket/hub.go`（房间/广播部分）、`websocket/hub_test.go` | T131、T132 | `go test -count=1 -v ./websocket -run '^TestHub$'`；`go test -race -count=1 ./websocket -run '^TestHub$'` | 已完成 |
-| T135 | 收尾：`examples/websocket` 编译通过（`/ws/echo` 与 `/ws/rooms/:room`、停机关闭）；`docs/websocket.md` 状态改 `已实现`；`docs/configuration.md` 新增 `WEBSOCKET_*` 汇总与「仅在业务代码手动接入」清单；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md`（1.21.0）同步 | `examples/websocket/**`、`docs/websocket.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T130–T134 | `go test -count=1 -v ./websocket -run '^(TestConfig\|TestUpgrade\|TestConn\|TestHeartbeat\|TestLifecycle\|TestHub)$'`；`go test -race -count=1 ./websocket -run '^(TestConn\|TestHub)$'`；`go build -o /dev/null ./examples/websocket`；`go vet ./websocket ./examples/websocket`；`test -z "$(gofmt -l websocket examples/websocket)"` | 待开始 |
 
 ### 审查整改不立项项（暂不修改 / 未来版本再考虑）
 
@@ -118,8 +105,8 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
-- 全部任务（T01–T129，阶段 0–26）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
-- 阶段 27 websocket（T130–T135）已确认待开始：设计文档 [`websocket.md`](websocket.md)，任务表见 §4。
+- 全部任务（T01–T135，阶段 0–27）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+- 阶段 27 websocket（T130–T135）已完成（任务表已迁入归档）；设计文档 [`websocket.md`](websocket.md)，版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.21.0）。
 - 阶段 26 event（T127–T129）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 阶段 25 notification（T123–T126）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 阶段 24（`gsf build`）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。

@@ -1,7 +1,7 @@
 # 文档索引
 
-> 当前阶段：阶段 27 websocket（T130–T135）待开始；阶段 0–26（T01–T129，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event` 与 `gsf build`）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
-> 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（0–26，T01–T129）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
+> 当前阶段：阶段 0–27（T01–T135，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event`、`gsf build` 与 `websocket`）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 任务状态来源：已完成阶段（0–27，T01–T135）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）；新需求流程见 [`tasks.md`](tasks.md)
 
 ## 设计文档
 
@@ -29,7 +29,7 @@
 | [view.md](view.md) | 可选 html/template 视图引擎：点分视图名、独立编译布局 block、Render/Write（已实现） |
 | [notification.md](notification.md) | 可选消息通知：频道化投递、站内消息收件箱（未读/已读/删除）、log 频道（已实现） |
 | [event.md](event.md) | 可选事件分发：泛型监听、接口事件、顺序派发、ContinueOnError、队列监听（已实现） |
-| [websocket.md](websocket.md) | 可选 WebSocket 连接与房间广播：基于 gorilla/websocket 的连接封装、心跳、慢客户端策略、Hub 房间广播（已确认，T130–T135 待开始） |
+| [websocket.md](websocket.md) | 可选 WebSocket 连接与房间广播：基于 gorilla/websocket 的连接封装、心跳、慢客户端策略、Hub 房间广播（已实现） |
 | [filesystem.md](filesystem.md) | 本地/S3 文件系统、多磁盘管理器、驱动注册表 |
 | [console.md](console.md) | 自定义命令行与框架自带命令 |
 | [app.md](app.md) | 单二进制应用骨架、框架 `app` 包的装配（`Options`/`App`/`New`/`Run`/`Package`）、示例结构（示例默认 SQLite/memory/database queue，无 Redis；内置模块配置即启用，`Packages` 仅自定义扩展；T84–T86 已实现） |
@@ -48,8 +48,8 @@
 
 | 文档 | 用途 |
 |---|---|
-| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 27 websocket 的 T130–T135 待开始；阶段 0–26 已完成并归档） |
-| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–26，T01–T129）的阶段总览、任务表与历史进度记录（只读） |
+| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 0–27 全部完成并归档） |
+| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–27，T01–T135）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 | [reviews/2026-12-24-websocket-plan/review.md](reviews/2026-12-24-websocket-plan/review.md) | websocket 模块设计与阶段 27 任务规划审查（只读快照） |
 

@@ -16,7 +16,7 @@
   - `duration`：Go duration 字符串，如 `500ms`、`10s`、`2m`、`1h`、`168h`（**没有 `d` 单位**）
   - `list`：逗号分隔，自动去空白与空项
 - `APP_DEBUG` 是唯一调试开关（gin 模式/错误详情、gorm SQL/参数值、redis 命令 debug）；`LOG_LEVEL` 是独立的最低日志级别，不随 `APP_DEBUG` 改变。
-- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`JWT_*`、`COOKIE_*`、`SESSION_*`、`VIEW_PATH` 与 `NOTIFICATION_*` 仅在业务代码手动接入 `auth`/`cookie`/`session`/`view`/`notification` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
+- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`JWT_*`、`COOKIE_*`、`SESSION_*`、`VIEW_PATH`、`NOTIFICATION_*` 与 `WEBSOCKET_*` 仅在业务代码手动接入 `auth`/`cookie`/`session`/`view`/`notification`/`websocket` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
 - 多连接/多磁盘（DB/Redis/Filesystem）：不设 `*_CONNECTIONS`/`FILESYSTEM_DISKS` 时为单个 `default`；设置后列表第一项为默认，每个命名实例继承公共 `*_*` 再应用 `*_<NAME>_*` 覆盖。
 - 旧键 `HTTP_ADDR` 已在 1.3.0 拆分为 `HTTP_HOST` + `HTTP_PORT`，不再读取。
 
@@ -145,6 +145,15 @@ VIEW_PATH=resources/views
 # ===== 通知站内消息（仅业务手动接入 notification 时读取；不进入 app 装配） =====
 NOTIFICATION_DB_CONNECTION=
 NOTIFICATION_DB_TABLE=notifications
+
+# ===== WebSocket（仅业务手动接入 websocket 时读取；不进入 app 装配） =====
+WEBSOCKET_ALLOWED_ORIGINS=
+WEBSOCKET_READ_LIMIT=65536
+WEBSOCKET_HANDSHAKE_TIMEOUT=10s
+WEBSOCKET_WRITE_TIMEOUT=10s
+WEBSOCKET_PING_INTERVAL=30s
+WEBSOCKET_PONG_WAIT=60s
+WEBSOCKET_SEND_BUFFER=64
 
 # ===== 文件系统 =====
 FILESYSTEM_DRIVER=local
@@ -395,7 +404,23 @@ FILESYSTEM_PATH_STYLE=false
 
 > 站内消息表由业务迁移调用 `notification.CreateInboxTable` 创建（或 `DropInboxTable` 删除）；消息按收件人隔离，`List` 按 `id DESC` 返回，`Limit` 默认 20、上限 100。
 
-### 3.15 文件系统 `FILESYSTEM_*`
+### 3.15 WebSocket `WEBSOCKET_*`（可选）
+
+权威细节见 [websocket.md](websocket.md)。仅在业务代码手动调用 `websocket.ConfigFromEnv` 并 `websocket.New` 时读取；`websocket` 不进入 `app` 装配，也不会因出现 `WEBSOCKET_*` 自动启用；业务手动 `websocket.New` 并把 `Hub.Handler(...)` 挂到路由。`Subprotocols`、`CheckOrigin`、`Logger` 只通过 `Config` 代码字段配置，不读环境变量。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `WEBSOCKET_ALLOWED_ORIGINS` | list | 空（仅同源） | 允许的浏览器来源，逗号分隔的精确 `http://host[:port]` / `https://host[:port]`；空 = 仅同源（Origin host == 请求 Host，无 Origin 放行）；不支持 `*` 通配符；非法条目记入 `env.Err()` 并忽略，合法条目保留 |
+| `WEBSOCKET_READ_LIMIT` | int | `65536` | 单条消息最大字节数（64 KiB）；必须大于 0；超过以 `1009` 关闭连接 |
+| `WEBSOCKET_HANDSHAKE_TIMEOUT` | duration | `10s` | 握手超时；必须大于 0 |
+| `WEBSOCKET_WRITE_TIMEOUT` | duration | `10s` | 单次写（数据帧、Ping、Close）超时；必须大于 0 |
+| `WEBSOCKET_PING_INTERVAL` | duration | `30s` | 服务端 Ping 间隔；必须大于 0 且小于 `WEBSOCKET_PONG_WAIT` |
+| `WEBSOCKET_PONG_WAIT` | duration | `60s` | 读/心跳空闲超时（上次读取到下一次读取的最长等待）；必须大于 `WEBSOCKET_PING_INTERVAL` |
+| `WEBSOCKET_SEND_BUFFER` | int | `64` | 每连接发送队列容量；满队以 `1013` 断开慢客户端；必须大于 0 |
+
+> 非法值记入 `env.Err()` 并回退默认值；`WEBSOCKET_PING_INTERVAL >= WEBSOCKET_PONG_WAIT` 时两者一并回退默认值。`websocket.New(cfg)` 对直接构造的 `Config` 做同一套校验（零值取默认、负时长/非正 limit 与 buffer/跨字段约束/非法来源返回含字段名的错误）。WebSocket 路由不要挂 `web.Timeout`；已升级连接不受 `http.Server.Shutdown` 管理，停机时业务显式调用 `hub.Close()`。
+
+### 3.16 文件系统 `FILESYSTEM_*`
 
 权威细节见 [filesystem.md](filesystem.md)。
 
@@ -415,11 +440,11 @@ FILESYSTEM_PATH_STYLE=false
 
 > 多磁盘：`FILESYSTEM_DISKS=public,s3` 后使用 `FILESYSTEM_<NAME>_<KEY>` 覆盖（如 `FILESYSTEM_S3_BUCKET`），其余继承公共 `FILESYSTEM_*`。
 
-### 3.16 命令行与脚手架
+### 3.17 命令行与脚手架
 
 `console` 与 `cmd/gsf` 没有独立的 `CONSOLE_*` 环境变量：控制台名称来自 `APP_NAME` 或代码传入的 `console.New` 参数；内置命令复用对应模块配置（`serve` 用 `HTTP_*`，`db:*` 用 `DB_*`，`queue:work` 用 `QUEUE_*`，`schedule:*` 用 `SCHEDULE_*`）。`gsf new` 的 `--module`/`--no-tidy` 是命令行参数，不是环境变量；`gsf build` 的构建开关（`--package`/`--os`/`--arch`/`--target`/`-o`/`--version`）同样是命令行参数，不是环境变量，详见 [build.md](build.md)。
 
-### 3.17 测试专用环境变量
+### 3.18 测试专用环境变量
 
 以下变量只被测试读取，应用运行时不读取：`TEST_MYSQL_DSN`、`TEST_POSTGRES_DSN`、`TEST_REDIS_SENTINEL_ADDRS`、`TEST_REDIS_SENTINEL_MASTER`、`TEST_REDIS_CLUSTER_ADDRS`、`TEST_S3_ENDPOINT`、`TEST_S3_REGION`、`TEST_S3_BUCKET`、`TEST_S3_ACCESS_KEY_ID`、`TEST_S3_SECRET_ACCESS_KEY`、`TEST_S3_PATH_STYLE`。未设置时对应集成测试 `Skip`。
 
@@ -441,6 +466,7 @@ FILESYSTEM_PATH_STYLE=false
 | Session | [session.md](session.md) |
 | 视图 | [view.md](view.md) |
 | 通知 | [notification.md](notification.md) |
+| WebSocket | [websocket.md](websocket.md) |
 | 文件系统 | [filesystem.md](filesystem.md) |
 | 命令行 | [console.md](console.md) |
 | 应用装配 | [app.md](app.md) |

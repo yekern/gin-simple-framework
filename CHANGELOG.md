@@ -2,6 +2,24 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.21.0 - 2026-12-24
+
+### 新增
+
+- **可选 `websocket` 包**：新增 `github.com/yekern/gin-simple-framework/websocket`，基于 `github.com/gorilla/websocket` 封装 WebSocket 连接与房间广播；不进入 `app` 装配，业务代码不直接 import gorilla，`WEBSOCKET_*` 仅在 `websocket.ConfigFromEnv` 读取。
+  - 配置与来源：`Config`/`DefaultConfig`/`ConfigFromEnv` 读取 7 个 `WEBSOCKET_*` 键（`ALLOWED_ORIGINS`、`READ_LIMIT`、`HANDSHAKE_TIMEOUT`、`WRITE_TIMEOUT`、`PING_INTERVAL`、`PONG_WAIT`、`SEND_BUFFER`），非法值记入 `env.Err()` 并回退，`PingInterval >= PongWait` 一并回退；`New` 校验负时长、非正 limit/buffer、跨字段约束与来源并返回含字段错误；默认同源（Origin host == 请求 Host，无 Origin 放行）、`AllowedOrigins` 精确匹配（scheme+host 大小写不敏感，不支持 `*`）、`CheckOrigin` 覆盖。
+  - 握手与生命周期：`Hub.Handler` 原始端点（GET + Upgrade 握手、来源拒绝、握手失败明文 HTTP 4xx 不写 JSON 封套、成功升级返回 `(nil,nil)`、nil handle 与已关闭 Hub 升级前报错）；上游中间件鉴权失败不升级；`HandlerFunc` 返回 nil → `1000`、error → `1011` 并记日志（`component=websocket`）、panic → 包内 recover + `1011`；连接上下文保留握手请求值并在关闭时取消，`c.Request.Context()` 同步；`Conn.Close` 写 Close 帧阻塞至写出或 `WriteTimeout`、幂等，拒绝非法关闭码与原因。
+  - 读写与心跳：内部读/写泵；`Read`/`ReadJSON`/`Send`/`SendMessage` 支持文本/二进制/JSON、`SendMessage` 复制数据；读限制以 `1009` 关闭并返回 `*CloseError{Code:1009}`，对端 Close 返回 `*CloseError`，断开/写失败/慢客户端 `1013` 返回包装 `ErrClosed`；发送队列容量 `SendBuffer`，满队返回 `ErrSendQueueFull` 并以 `1013` 断开；写泵按 `PingInterval` 发 Ping，读泵按 `PongWait` 续期，超时以 `1001` 关闭；单次写超过 `WriteTimeout` 关闭连接。
+  - Hub 房间与停机：`Join`/`Leave`/`Broadcast`/`BroadcastMessage`/`Count`/`Close`；房间名区分大小写、空房间名忽略、`room==""` 针对全部登记连接；`Broadcast` 只做一次 JSON 编码并返回入队数，慢/已关闭连接跳过；经 `Hub.Handler` 升级的连接自动登记、关闭后自动清理；`Hub.Close` 幂等、以 `1001` 关闭全部连接并等待，之后新请求升级前返回 `ErrClosed`、`Broadcast` 返回 `ErrClosed`、`Count` 为 0。
+- 新示例 `examples/websocket` 与 `.env.example`（`/ws/echo` 与 `/ws/rooms/:room`、停机关闭）。
+- `docs/configuration.md` 新增 `WEBSOCKET_*` 汇总与「仅在业务代码手动接入」清单；`docs/websocket.md` 状态改为 `已实现`。
+
+### 验证
+
+- `go test -count=1 -v ./websocket -run '^(TestConfig|TestUpgrade|TestConn|TestHeartbeat|TestLifecycle|TestHub)$'`；`go test -race -count=1 ./websocket -run '^(TestConn|TestHub)$'`。
+- `go build -o /dev/null ./examples/websocket`；`go vet ./websocket ./examples/websocket`；`test -z "$(gofmt -l websocket examples/websocket)"`。
+- 文档同步：`docs/websocket.md` 状态改为 `已实现`，`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`（阶段 27 归档）更新。
+
 ## 1.20.0 - 2026-12-24
 
 ### 新增

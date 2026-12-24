@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T129）
+# 已完成任务归档（T01–T135）
 
 > 状态：已废弃｜日期：2026-12-24
-> 说明：阶段 0–26（T01–T129）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–27（T01–T135）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–26，T01–T129）
+（原 `docs/tasks.md` §3；阶段 0–27，T01–T135）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -40,9 +40,11 @@ View：     T116 配置/扫描/独立编译布局 → T117 Render/Write/并发 �
 Build：    T119 可注入版本入口/模板同步 → T120 gsf build 本地构建与版本注入 → T121 交叉编译与多目标 → T122 文档/CHANGELOG 收尾
 Notification：T123 配置/站内消息存储 → T124 频道/通知发送 → T125 日志频道 → T126 示例/文档/CHANGELOG 收尾
 Event：    T127 事件分发核心 → T128 队列监听 → T129 示例/文档/CHANGELOG 收尾
+WebSocket：T130 配置/来源/构造 → T131 握手升级/生命周期 → T132 读写泵/慢客户端
+          → T133 心跳/超时 → T134 房间/广播/停机 → T135 示例/文档/CHANGELOG 收尾
 ```
 
-## 历史任务清单（阶段 0–26）
+## 历史任务清单（阶段 0–27）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -343,7 +345,22 @@ Event：    T127 事件分发核心 → T128 队列监听 → T129 示例/文档
 | T128 | 队列监听：`ListenQueued[E,J](q, func(E) J)` 在派发时调用 `q.Dispatch` 入队并返回队列错误；nil 队列由 `New` 拒绝；任务未注册返回队列错误；`ContinueOnError` 下入队失败不阻止后续监听 | `event/event.go`（队列监听部分）、`event/queue_test.go` | T127、T30 | `go test -count=1 -v ./event -run '^TestQueued$'` | 已完成 |
 | T129 | 收尾：`examples/event` 编译通过（精确/接口监听、`ContinueOnError`、`Listeners` 元数据）；`docs/event.md` 状态改 `已实现`；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/event/**`、`docs/event.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T127、T128 | `go test -count=1 -v ./event -run '^(TestListen\|TestDispatch\|TestListeners\|TestQueued)$'`；`go test -race -count=1 ./event -run '^TestDispatch$'`；`go build -o /dev/null ./examples/event`；`go vet ./event ./examples/event`；`test -z "$(gofmt -l event examples/event)"` | 已完成 |
 
+### 阶段 27：websocket（WebSocket 连接与房间广播，T130–T135，已完成）
+
+> 设计依据：[`websocket.md`](../websocket.md)（`已实现`）。底层封装 `github.com/gorilla/websocket`，业务代码不直接 import gorilla；不进入 `app` 装配；`WEBSOCKET_*` 仅在 `websocket.ConfigFromEnv` 读取。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T130 | 配置、来源与构造：`Config`/`DefaultConfig`/`ConfigFromEnv`（7 个 `WEBSOCKET_*` 键，非法值记 `env.Err()` 并回退，`PingInterval >= PongWait` 一并回退）；`New(cfg)` 校验负时长/非正 limit 与 buffer/跨字段约束/来源解析并返回含字段错误；默认同源（Origin host == 请求 Host，无 Origin 放行）、`AllowedOrigins` 精确匹配（scheme+host 大小写不敏感，不支持 `*`）、`CheckOrigin` 覆盖；`go.mod` 新增直接依赖 `github.com/gorilla/websocket` | `websocket/config.go`、`websocket/config_test.go`、`go.mod`、`go.sum` | 无 | `go test -count=1 -v ./websocket -run '^TestConfig$'`；`go list -m github.com/gorilla/websocket` | 已完成 |
+| T131 | 握手升级与生命周期：`Hub.Handler` 原始端点（GET + Upgrade 握手、来源拒绝、握手失败返回明文 HTTP 4xx 不写 JSON 封套、成功升级返回 `(nil,nil)`、nil handle 升级前报错）；上游中间件鉴权失败不升级；`HandlerFunc` 返回 nil → `1000`、error → `1011` 并记日志（`component=websocket`，不含消息内容）、panic → 包内 recover + `1011`；连接上下文关闭时取消且 `c.Request.Context()` 同步；`Conn.Close` 写 Close 帧阻塞至写出或 `WriteTimeout`、幂等；非法关闭码（非 1000–1003/1007–1011/3000–4999）与非法原因（非 UTF-8 或 >123 字节）被拒绝 | `websocket/hub.go`、`websocket/conn.go`、`websocket/hub_test.go`、`websocket/lifecycle_test.go` | T130 | `go test -count=1 -v ./websocket -run '^(TestUpgrade\|TestLifecycle)$'` | 已完成 |
+| T132 | 连接读写与慢客户端：`Conn.Read`/`ReadJSON`/`Send`/`SendMessage`（文本/二进制/JSON、`Message.Data` 由调用方拥有、`SendMessage` 复制数据、非法 `MessageType` 返回 `ErrInvalidMessageType`）；内部读泵（控制帧内部处理、接收队列 16 背压）与写泵；`ReadJSON` 解码错误返回原始错误且不关闭连接；`Send` JSON 编码错误不关闭连接；`Send`/`SendMessage` 异步排队，队列满返回 `ErrSendQueueFull` 并以 `1013` 关闭，已关闭返回 `ErrClosed`；`ReadLimit` 超限以 `1009` 关闭并返回 `*CloseError{Code:1009}`；对端 Close 帧返回 `*CloseError`，断开/写失败取消上下文并返回包装 `ErrClosed`；`Read`/`ReadJSON` 单消费者、`Send`/`SendMessage`/`Close` 并发安全（`-race`） | `websocket/conn.go`、`websocket/conn_test.go` | T131 | `go test -count=1 -v ./websocket -run '^TestConn$'`；`go test -race -count=1 ./websocket -run '^TestConn$'` | 已完成 |
+| T133 | 心跳与超时：写泵按 `PingInterval` 发送 Ping，读泵按 `PongWait` 设置读截止并在 Pong/数据帧续期；无活动超过 `PongWait` 以 `1001` 关闭并取消上下文，`Read` 返回包装 `ErrClosed`；单次写超过 `WriteTimeout` 关闭连接 | `websocket/conn.go`（心跳/超时部分）、`websocket/heartbeat_test.go` | T131、T132 | `go test -count=1 -v ./websocket -run '^TestHeartbeat$'` | 已完成 |
+| T134 | Hub 房间、广播与停机：`Join`/`Leave` 幂等、空房间名忽略、已关闭连接 no-op；房间区分大小写与隔离；`Broadcast(room, payload)` JSON 编码一次（编码错误返回且不发送）、返回成功入队数、慢客户端/已关闭连接跳过；`BroadcastMessage` 原样文本/二进制；`room==""` 广播全部登记连接；`Count(room)`（`""` 为全部）；经 `Hub.Handler` 升级的连接自动登记、关闭后自动从全部房间与登记表移除；`Hub.Close` 幂等、以 `1001` 关闭全部连接并等待（受 `WriteTimeout` 约束），关闭后新请求在升级前返回 `ErrClosed`、`Broadcast` 返回 `ErrClosed`、`Count` 为 0；并发 `Join`/`Leave`/`Broadcast`/`Close` 通过 `-race` | `websocket/hub.go`（房间/广播部分）、`websocket/hub_test.go` | T131、T132 | `go test -count=1 -v ./websocket -run '^TestHub$'`；`go test -race -count=1 ./websocket -run '^TestHub$'` | 已完成 |
+| T135 | 收尾：`examples/websocket` 编译通过（`/ws/echo` 与 `/ws/rooms/:room`、停机关闭）；`docs/websocket.md` 状态改 `已实现`；`docs/configuration.md` 新增 `WEBSOCKET_*` 汇总与「仅在业务代码手动接入」清单；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md`（1.21.0）同步 | `examples/websocket/**`、`docs/websocket.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T130–T134 | `go test -count=1 -v ./websocket -run '^(TestConfig\|TestUpgrade\|TestConn\|TestHeartbeat\|TestLifecycle\|TestHub)$'`；`go test -race -count=1 ./websocket -run '^(TestConn\|TestHub)$'`；`go build -o /dev/null ./examples/websocket`；`go vet ./websocket ./examples/websocket`；`test -z "$(gofmt -l websocket examples/websocket)"` | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
+
+- WebSocket：`docs/websocket.md` 已实现（阶段 27，T130–T135 已完成）。新增可选独立 `websocket` 包（`Config`/`DefaultConfig`/`ConfigFromEnv`、`New`、`Hub.Handler`/`Join`/`Leave`/`Broadcast`/`BroadcastMessage`/`Count`/`Close`、`Conn.Read`/`ReadJSON`/`Send`/`SendMessage`/`Close`/`Context`/`Done`/`RemoteAddr`、`Message`/`MessageType`/`CloseError`；gorilla/websocket 内部封装、同源/允许来源校验、读写泵、心跳与超时、有界发送队列/慢客户端 1013、房间广播与停机 1001）；不进入 `app` 装配；`examples/websocket` 可编译；`docs/configuration.md` 新增 `WEBSOCKET_*` 汇总；`CHANGELOG.md` 1.21.0。
 
 - Event：`docs/event.md` 已实现（阶段 26，T127–T129 已完成）。新增可选独立 `event` 包（`Listener`、`Listen[E]`、`ListenQueued[E,J]`、`ContinueOnError`、`Info`、`Dispatcher`、`New`、`Dispatch`、`HasListeners`、`Listeners`、`ErrNilEvent`；精确/接口/`any` 匹配、注册顺序同步派发、首错停止、`ContinueOnError` 合并错误、队列监听）；不进入 `app` 装配、不读环境变量；`examples/event` 可编译；`CHANGELOG.md` 1.20.0。
 - Notification：`docs/notification.md` 已实现（阶段 25，T123–T126 已完成）。新增可选独立 `notification` 包（`Config`/`ConfigFromEnv`、`NewInbox`、`CreateInboxTable`/`DropInboxTable`、`List`/`UnreadCount`/`MarkRead`/`MarkAllRead`/`Delete`、`NewChannel`/`InboxChannel`/`LogChannel`、`Notifier`/`New`/`Send`/`Channels`；频道化消息投递与站内消息收件箱；不进入 `app` 装配）；`examples/notification` 可编译；`docs/configuration.md` 新增 `NOTIFICATION_*` 汇总；`CHANGELOG.md` 1.19.0。

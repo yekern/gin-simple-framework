@@ -1,7 +1,7 @@
 # websocket 设计（WebSocket 连接与房间广播）
 
-> 状态：已确认｜日期：2026-12-24
-> 用法示例：`examples/websocket/main.go`、`examples/websocket/.env.example`（目标用法，包实现后可编译）
+> 状态：已实现｜日期：2026-12-24
+> 用法示例：`examples/websocket/main.go`、`examples/websocket/.env.example`（可编译）
 > 包路径：`github.com/yekern/gin-simple-framework/websocket`
 > 底层依赖：`github.com/gorilla/websocket`（仅 `websocket` 包内部使用；业务代码不直接 import gorilla）
 > 模块装配：不进入 `app` 装配（无 `App.WebSocket`，也不因 `WEBSOCKET_*` 自动装配）；业务手动 `websocket.New` 并把 `Hub.Handler(...)` 挂到路由；`WEBSOCKET_*` 仅在 `websocket.ConfigFromEnv` 中读取。
@@ -264,14 +264,14 @@ websocket/
 
 ## 边界与不做
 
-- 不进入 `app` 装配，不提供 `App.WebSocket`；`WEBSOCKET_*` 仅在 `ConfigFromEnv` 中读取，`configuration.md` 在实现阶段补汇总。
+- 不进入 `app` 装配，不提供 `App.WebSocket`；`WEBSOCKET_*` 仅在 `ConfigFromEnv` 中读取，汇总见 [configuration.md](configuration.md)。
 - 不做 SSE/长轮询/HTTP2 Server Push；不做其他 WebSocket 库的驱动抽象（只封装 gorilla）；不暴露 gorilla 的 `*websocket.Conn`。
 - 不做消息持久化、离线补发、历史消息、已读回执；不做重连/退避协议、业务级 ACK、心跳应用协议。
 - 不做房间权限/成员管理 API（权限由业务在 `Join` 前与广播前自行判断）；不做跨进程/多实例广播（多实例需经 `redis`/`queue` 另建同步）。
 - 不做压缩（permessage-deflate）、自定义 HTTP 握手头、客户端拨号器；不做 Token 握手协议（鉴权用既有 HTTP 中间件，或业务在 `HandlerFunc` 开始时校验并关闭）。
 - 不自动处理服务器优雅停机（hijacked 连接不受 `http.Server.Shutdown` 覆盖，应用调用 `hub.Close()`）。
 
-## 验收（计划）
+## 验收
 
 | 场景 | 预期 | 证据 |
 |---|---|---|
@@ -281,7 +281,7 @@ websocket/
 | 心跳与超时 | Ping 按间隔发送、Pong/数据帧续期；无活动超过 `PongWait` 以 `1001` 关闭并取消上下文；写超时关闭连接 | `go test -count=1 -v ./websocket -run '^TestHeartbeat$'` |
 | 生命周期与关闭 | handler 返回 nil 关闭 `1000`；返回 error 与 panic 均记录日志并关闭 `1011`；连接关闭取消上下文且 `c.Request.Context()` 同步取消；`Conn.Close` 阻塞到 Close 帧写出且幂等；非法关闭码/原因被拒绝 | `go test -count=1 -v ./websocket -run '^TestLifecycle$'` |
 | Hub 房间与广播 | `Join`/`Leave` 幂等与空房间忽略；房间隔离；`Broadcast` 编码一次、编码失败不发送、返回入队数；`BroadcastMessage` 原样文本/二进制；`room==""` 广播全部登记连接；`Count`；连接关闭后自动从房间与登记表移除；慢客户端被关闭并跳过；`Hub.Close` 以 `1001` 关闭全部连接并等待，之后新请求在升级前返回 `ErrClosed`、`Broadcast` 返回 `ErrClosed`、`Count` 为 0；并发 `Join/Leave/Broadcast/Close` 通过 `-race` | `go test -count=1 -v ./websocket -run '^TestHub$'`；`go test -race -count=1 ./websocket -run '^TestHub$'` |
-| 示例构建 | `examples/websocket/main.go` 可编译（包实现后） | `go build -o /dev/null ./examples/websocket` |
+| 示例构建 | `examples/websocket/main.go` 可编译 | `go build -o /dev/null ./examples/websocket` |
 
 ## 默认决策（已确认）
 

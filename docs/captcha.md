@@ -1,7 +1,7 @@
 # captcha 设计（图片验证码 + 行为验证码）
 
-> 状态：已确认｜日期：2026-12-24
-> 用法示例：`examples/captcha/main.go`、`examples/captcha/.env.example`（待实现后可编译）
+> 状态：已实现｜日期：2026-12-24
+> 用法示例：`examples/captcha/main.go`、`examples/captcha/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/captcha`
 > 底层依赖：`github.com/mojocn/base64Captcha`、`github.com/wenlng/go-captcha/v2`、`github.com/wenlng/go-captcha-assets`（仅 `captcha` 包内部使用；业务代码不直接 import）
 > 模块装配：不进入 `app` 装配（无 `App.Captcha`）；业务手动 `captcha.New(cfg, app.Cache)` 并把生成/校验挂到路由；`CAPTCHA_*` 仅在 `captcha.ConfigFromEnv` 中读取。示例见 `examples/captcha/`。
@@ -199,14 +199,14 @@ captcha/
 
 ## 边界与不做
 
-- 不进入 `app` 装配，不提供 `App.Captcha`；`CAPTCHA_*` 仅在 `ConfigFromEnv` 中读取，汇总在实现阶段补入 [configuration.md](configuration.md)。
+- 不进入 `app` 装配，不提供 `App.Captcha`；`CAPTCHA_*` 仅在 `ConfigFromEnv` 中读取，汇总见 [configuration.md](configuration.md)。
 - 不做限流/防刷/自动封禁（配合限流中间件由业务实现）；不做挑战 ID 与用户/IP 的绑定。
 - 不做 SaaS 验证码（极验/阿里云/腾讯天御等）；接口可扩展但本期不实现第三种模式。
 - 不做前端组件/JS SDK；不校验客户端坐标合法性（仅服务端容差判断）；不在服务端日志记录答案或图片 base64。
 - 不做多实例状态同步（挑战状态完全在 `cache`，共享后端即共享挑战）；不做自动清理（依赖 cache TTL）。
 - 不做“校验失败可重试”：任何一次 `Verify` 尝试都会删除挑战，失败后客户端必须重新获取。
 
-## 验收（计划）
+## 验收
 
 | 场景 | 预期 | 证据 |
 |---|---|---|

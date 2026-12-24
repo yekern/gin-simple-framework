@@ -2,6 +2,25 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.22.0 - 2026-12-24
+
+### 新增
+
+- **可选 `captcha` 包**：新增 `github.com/yekern/gin-simple-framework/captcha`，统一 `Captcha` 接口下提供图片验证码与行为验证码；不进入 `app` 装配，业务代码不直接 import 底层验证码库，`CAPTCHA_*` 仅在 `captcha.ConfigFromEnv` 读取。
+  - 配置与接口：`Config`/`DefaultConfig`/`ConfigFromEnv` 读取 8 个 `CAPTCHA_*` 键（`MODE`、`TYPE`、`LENGTH`、`WIDTH`、`HEIGHT`、`BEHAVIOR_TYPE`、`TOLERANCE`、`TTL`）；枚举去空白转小写，空串取默认（不记错），非法枚举记 `env.Err()` 并回退；类型化键显式空串/解析失败/非正值记 `env.Err()` 并回退；`New(cfg, *cache.Cache)` 拒绝 nil cache、未知 mode/type/behavior_type、负值并返回含字段名的错误，空串/零值取默认，全部 8 字段都校验；`Payload` 带 JSON tag（`mode`/`image`/`background`/`puzzle`/`thumb`，`omitempty`）。
+  - image 模式：基于 `base64Captcha` 的 `digit`/`char`/`math`/`audio`，driver 直接生成并把答案存到 `captcha:image:<id>`；答案比较去空白+大小写不敏感+常量时间比较；存储失败返回包装错误。
+  - behavior 模式：基于 `go-captcha` 的 `slide`/`drag`/`click`/`rotate`，`go-captcha-assets` 背景/拼图/字体资源用 `sync.Once` 只加载一次（失败 `New` 报错、不联网）；`Generate` 生成 16 字节 hex id，返回 `Background`+`Puzzle`（slide/drag）或 `Background`+`Thumb`（click/rotate）data URI，答案以 `cache.Put[behaviorAnswer]` 存到 `captcha:behavior:<id>`。
+  - 一次性校验与容差：`Verify` 用 `cache.Pull` 原子取出并删除，任何一次尝试（错误/空/畸形答案）都消耗挑战，重放失败；slide 接受裸 `x` 或 `x,y`，drag 必须 `x,y`，click 需有序坐标且数量一致，rotate 接受整数角度；容差内通过、超容差拒绝；TTL 过期、未知 id、缓存错误按未命中处理。
+- 新示例 `examples/captcha` 与 `.env.example`（获取挑战 + 登录一次性校验，默认 memory cache）。
+- `docs/configuration.md` 新增 `CAPTCHA_*` 汇总与「仅在业务代码手动接入」清单；`docs/captcha.md` 状态改为 `已实现`。
+- 新增直接依赖：`github.com/mojocn/base64Captcha v1.3.8`、`github.com/wenlng/go-captcha/v2 v2.0.5`、`github.com/wenlng/go-captcha-assets v1.0.7`（传递依赖 `github.com/golang/freetype`、`golang.org/x/image`）。
+
+### 验证
+
+- `go test -count=1 -v ./captcha -run '^(TestConfig|TestImage|TestBehavior|TestVerify|TestOneTime|TestTTL)$'`；`go test -race -count=1 -v ./captcha -run '^TestAtomic$'`。
+- `go build -o /dev/null ./examples/captcha`；`go vet ./captcha ./examples/captcha`；`test -z "$(gofmt -l captcha examples/captcha)"`。
+- 文档同步：`docs/captcha.md` 状态改为 `已实现`，`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`（阶段 29 归档）更新。
+
 ## 1.21.1 - 2026-12-24
 
 ### 修复

@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T146）
+# 已完成任务归档（T01–T150）
 
 > 状态：已废弃｜日期：2026-12-24
-> 说明：阶段 0–28（T01–T146）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–29（T01–T150）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–28，T01–T146）
+（原 `docs/tasks.md` §3；阶段 0–29，T01–T150）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -45,9 +45,10 @@ WebSocket：T130 配置/来源/构造 → T131 握手升级/生命周期 → T13
 WebSocket整改：T136 关闭码 1013 → T137 web.Timeout 文档 → T138 房间隔离测试 → T139 接收队列背压测试
           → T140 示例描述 → T141 日志文档/死字段 → T142 写泵文档 → T143 Data 所有权测试
           → T144 配置/子协议测试 → T145 Close 阻塞测试 → T146 收尾
+Captcha：  T147 配置/接口/图片模式 → T148 行为模式 → T149 校验/一次性/并发/TTL → T150 示例/文档/CHANGELOG 收尾
 ```
 
-## 历史任务清单（阶段 0–28）
+## 历史任务清单（阶段 0–29）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -395,8 +396,20 @@ WebSocket整改：T136 关闭码 1013 → T137 web.Timeout 文档 → T138 房�
 | T145 | 【建议修复】P3-6 补 `Conn.Close` 阻塞与 `WriteTimeout` 断言：在 `TestLifecycle` 新增慢客户端场景（缩小读缓冲、不读），`WriteTimeout` 设为短时长，handler 先 `Send` 大 payload 再 `Conn.Close(CloseNormal,"")`；断言 Close 确实等待 pending 写入且耗时受 `WriteTimeout` 上界约束、返回 `nil`，客户端读到 `1000`；仿照 `TestHub/hub_close_waits_bounded_by_write_timeout`，不改实现 | `websocket/lifecycle_test.go` | T136 | `go test -count=1 -v ./websocket -run '^TestLifecycle$'`；`go test -race -count=1 ./websocket -run '^TestLifecycle$'`；回归 `go test -count=1 ./websocket` | 已完成 |
 | T146 | 【必须修复（收尾）】阶段 28 收尾：`CHANGELOG.md` 新增 1.21.1 记录 T136–T145（只写已落地修复，不写计划）；核对 `docs/websocket.md` 状态/验收表与实现、`docs/configuration.md` 引用无失实；`docs/README.md` 阶段说明与索引同步；全部任务完成后将阶段 28 任务表整段迁入 `docs/archive/tasks-completed.md`，`docs/tasks.md` §3/§7 更新 | `CHANGELOG.md`、`docs/websocket.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md` | T136–T145 | `go test -count=1 -v ./websocket -run '^(TestConfig\|TestUpgrade\|TestConn\|TestHeartbeat\|TestLifecycle\|TestHub)$'`；`go test -race -count=1 ./websocket -run '^(TestConn\|TestHub\|TestLifecycle)$'`；`go build -o /dev/null ./examples/websocket`；`go vet ./websocket ./examples/websocket`；`test -z "$(gofmt -l websocket examples/websocket)"`；`grep -q "^## 1.21.1" CHANGELOG.md`；回归 `go test -count=1 ./websocket` | 已完成 |
 
+### 阶段 29：captcha（一次性人机验证：图片 + 行为验证码，T147–T150，已完成）
+
+> 设计依据：[`captcha.md`](../captcha.md)（`已实现`）。基于 `base64Captcha` + `go-captcha`，挑战答案存当前 `cache.Cache`（`Pull` 原子一次性消费）；不进入 `app` 装配；`CAPTCHA_*` 仅在 `captcha.ConfigFromEnv` 读取。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T147 | 配置、接口与图片模式：`Config`/`DefaultConfig`/`ConfigFromEnv`（8 个 `CAPTCHA_*` 键；枚举空串取默认、非空非法记 `env.Err()` 回退；类型化键空串/解析失败/非正记 `env.Err()` 回退；全部 8 字段校验）；`Captcha` 接口与带 JSON tag 的 `Payload`；`New(cfg, *cache.Cache)` 校验（nil cache、未知 mode/type/behavior_type、负值报错；空串/零值取默认；behavior 构造随 T148 接入）与 image 模式（digit/char/math/audio、driver 直接生成、答案存 `captcha:image:<id>`、去空白+大小写不敏感+常量时间比较、错误包装）；`go.mod`/`go.sum` 新增直接依赖 `base64Captcha`、`go-captcha/v2`、`go-captcha-assets` | `captcha/captcha.go`、`captcha/image.go`、`captcha/*_test.go`、`go.mod`、`go.sum` | 无 | `go test -count=1 -v ./captcha -run '^(TestConfig\|TestImage)$'`；`go list -m github.com/mojocn/base64Captcha github.com/wenlng/go-captcha/v2 github.com/wenlng/go-captcha-assets` | 已完成 |
+| T148 | 行为模式：`go-captcha-assets` 背景/拼图/字体资源 `sync.Once` 加载（失败返回错误、不联网）；slide（纵向随机）/drag/click/rotate 构造；`Generate` 生成 16 字节 hex id、返回 `Background`+`Puzzle`/`Thumb` data URI 并以 `cache.Put[behaviorAnswer]` 存答案；`Verify` 接入 `cache.Pull[behaviorAnswer]` 原子消费（答案格式与容差用例在 T149） | `captcha/behavior.go`、`captcha/*_test.go` | T147 | `go test -count=1 -v ./captcha -run '^TestBehavior$'` | 已完成 |
+| T149 | 校验协议、一次性、并发与 TTL：image 答案去空白+大小写不敏感+常量时间比较；slide 裸 x 与 x,y、drag 必须 x,y、click 有序坐标数量与目标范围、rotate 角度，容差内通过/超容差拒绝；未知 id、畸形/空答案失败且任何尝试消费挑战；重放失败；memory 与 redis（miniredis）并发 16 次校验仅 1 次成功；TTL 过期（miniredis `FastForward`）失败 | `captcha/image.go`、`captcha/behavior.go`、`captcha/*_test.go` | T147、T148 | `go test -count=1 -v ./captcha -run '^(TestVerify\|TestOneTime\|TestTTL)$'`；`go test -race -count=1 -v ./captcha -run '^TestAtomic$'` | 已完成 |
+| T150 | 收尾：`examples/captcha` 编译通过（获取挑战 + 登录一次性校验）；`docs/captcha.md` 状态改 `已实现`；`docs/configuration.md` 新增 `CAPTCHA_*` 汇总与「仅在业务代码手动接入」清单；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md`（1.22.0）同步；全包测试与静态检查 | `examples/captcha/**`、`docs/captcha.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T147–T149 | `go test -count=1 -v ./captcha -run '^(TestConfig\|TestImage\|TestBehavior\|TestVerify\|TestOneTime\|TestTTL)$'`；`go test -race -count=1 -v ./captcha -run '^TestAtomic$'`；`go build -o /dev/null ./examples/captcha`；`go vet ./captcha ./examples/captcha`；`test -z "$(gofmt -l captcha examples/captcha)"` | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- Captcha：`docs/captcha.md` 已实现（阶段 29，T147–T150 已完成并归档）。新增可选独立 `captcha` 包（`Config`/`DefaultConfig`/`ConfigFromEnv`、`Payload`、`Captcha`、`New`；image 模式基于 `base64Captcha` 的 digit/char/math/audio，behavior 模式基于 `go-captcha` 的 slide/drag/click/rotate；答案存 `captcha:image:<id>`/`captcha:behavior:<id>`，`Verify` 以 `cache.Pull` 原子一次性消费；容差校验、TTL、并发安全）；不进入 `app` 装配；`examples/captcha` 可编译；`docs/configuration.md` 新增 `CAPTCHA_*` 汇总；`CHANGELOG.md` 1.22.0。
 - WebSocket 审查整改：阶段 28（T136–T146）已完成并归档。T136 统一 `Conn.Close` 接受 1013；T137 修正 `web.Timeout` 禁配理由；T138–T139、T143–T145 补齐房间隔离/背压/数据所有权/配置与子协议/Close 超时回归测试；T140–T142 修正示例、日志与写泵文档并删除未使用的 `Conn.logger`；T146 收尾（`CHANGELOG.md` 1.21.1，文档与任务表同步）。
 - WebSocket：`docs/websocket.md` 已实现（阶段 27，T130–T135 已完成）。新增可选独立 `websocket` 包（`Config`/`DefaultConfig`/`ConfigFromEnv`、`New`、`Hub.Handler`/`Join`/`Leave`/`Broadcast`/`BroadcastMessage`/`Count`/`Close`、`Conn.Read`/`ReadJSON`/`Send`/`SendMessage`/`Close`/`Context`/`Done`/`RemoteAddr`、`Message`/`MessageType`/`CloseError`；gorilla/websocket 内部封装、同源/允许来源校验、读写泵、心跳与超时、有界发送队列/慢客户端 1013、房间广播与停机 1001）；不进入 `app` 装配；`examples/websocket` 可编译；`docs/configuration.md` 新增 `WEBSOCKET_*` 汇总；`CHANGELOG.md` 1.21.0。
 

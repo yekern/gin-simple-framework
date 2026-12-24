@@ -16,7 +16,7 @@
   - `duration`：Go duration 字符串，如 `500ms`、`10s`、`2m`、`1h`、`168h`（**没有 `d` 单位**）
   - `list`：逗号分隔，自动去空白与空项
 - `APP_DEBUG` 是唯一调试开关（gin 模式/错误详情、gorm SQL/参数值、redis 命令 debug）；`LOG_LEVEL` 是独立的最低日志级别，不随 `APP_DEBUG` 改变。
-- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`JWT_*`、`COOKIE_*`、`SESSION_*`、`VIEW_PATH`、`NOTIFICATION_*` 与 `WEBSOCKET_*` 仅在业务代码手动接入 `auth`/`cookie`/`session`/`view`/`notification`/`websocket` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
+- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`JWT_*`、`COOKIE_*`、`SESSION_*`、`VIEW_PATH`、`NOTIFICATION_*`、`WEBSOCKET_*` 与 `CAPTCHA_*` 仅在业务代码手动接入 `auth`/`cookie`/`session`/`view`/`notification`/`websocket`/`captcha` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
 - 多连接/多磁盘（DB/Redis/Filesystem）：不设 `*_CONNECTIONS`/`FILESYSTEM_DISKS` 时为单个 `default`；设置后列表第一项为默认，每个命名实例继承公共 `*_*` 再应用 `*_<NAME>_*` 覆盖。
 - 旧键 `HTTP_ADDR` 已在 1.3.0 拆分为 `HTTP_HOST` + `HTTP_PORT`，不再读取。
 
@@ -154,6 +154,16 @@ WEBSOCKET_WRITE_TIMEOUT=10s
 WEBSOCKET_PING_INTERVAL=30s
 WEBSOCKET_PONG_WAIT=60s
 WEBSOCKET_SEND_BUFFER=64
+
+# ===== 验证码（仅业务手动接入 captcha 时读取；不进入 app 装配） =====
+CAPTCHA_MODE=image
+CAPTCHA_TYPE=digit
+CAPTCHA_LENGTH=4
+CAPTCHA_WIDTH=120
+CAPTCHA_HEIGHT=40
+CAPTCHA_BEHAVIOR_TYPE=slide
+CAPTCHA_TOLERANCE=5
+CAPTCHA_TTL=120s
 
 # ===== 文件系统 =====
 FILESYSTEM_DRIVER=local
@@ -420,7 +430,24 @@ FILESYSTEM_PATH_STYLE=false
 
 > 非法值记入 `env.Err()` 并回退默认值；`WEBSOCKET_PING_INTERVAL >= WEBSOCKET_PONG_WAIT` 时两者一并回退默认值。`websocket.New(cfg)` 对直接构造的 `Config` 做同一套校验（零值取默认、负时长/非正 limit 与 buffer/跨字段约束/非法来源返回含字段名的错误）。WebSocket 路由不要挂 `web.Timeout`；已升级连接不受 `http.Server.Shutdown` 管理，停机时业务显式调用 `hub.Close()`。
 
-### 3.16 文件系统 `FILESYSTEM_*`
+### 3.16 验证码 `CAPTCHA_*`（可选）
+
+权威细节见 [captcha.md](captcha.md)。仅在业务代码手动调用 `captcha.ConfigFromEnv` 并 `captcha.New(cfg, app.Cache)` 时读取；`captcha` 不进入 `app` 装配，也不会因出现 `CAPTCHA_*` 自动启用；业务手动 `captcha.New` 并把生成/校验挂到路由。验证码存储复用 `cache` 的驱动与前缀，不单独配置；多实例部署必须使用共享后端（`redis` 或 `database`），并在 `cache.Dependencies` 注入对应管理器。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `CAPTCHA_MODE` | string | `image` | 挑战模式：`image` \| `behavior` |
+| `CAPTCHA_TYPE` | string | `digit` | image 模式图片类型：`digit` \| `char` \| `math` \| `audio` |
+| `CAPTCHA_LENGTH` | int | `4` | image 模式字符数（audio 为朗读字符数）；必须大于 0 |
+| `CAPTCHA_WIDTH` | int | `120` | image 模式图片宽度（像素）；必须大于 0 |
+| `CAPTCHA_HEIGHT` | int | `40` | image 模式图片高度（像素）；必须大于 0 |
+| `CAPTCHA_BEHAVIOR_TYPE` | string | `slide` | behavior 类型：`slide` \| `drag` \| `click` \| `rotate` |
+| `CAPTCHA_TOLERANCE` | int | `5` | behavior 校验容差（像素/角度，`rotate` 按角度）；必须大于 0 |
+| `CAPTCHA_TTL` | duration | `120s` | 挑战在 cache 中的有效期；必须大于 0 |
+
+> 枚举字符串去空白并转小写：空串取默认（不记错），非空非法值记入 `env.Err()` 并回退默认；类型化键的显式空串、解析失败或非正值记入 `env.Err()` 并回退默认。`captcha.New(cfg, cache)` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，未知枚举或负值返回含字段名的错误，全部 8 个字段都校验）。答案存于 `captcha:image:<id>`/`captcha:behavior:<id>`（自动叠加 `CACHE_PREFIX`），校验以 `cache.Pull` 原子一次性消费；任何一次校验尝试都会消耗挑战。
+
+### 3.17 文件系统 `FILESYSTEM_*`
 
 权威细节见 [filesystem.md](filesystem.md)。
 
@@ -440,11 +467,11 @@ FILESYSTEM_PATH_STYLE=false
 
 > 多磁盘：`FILESYSTEM_DISKS=public,s3` 后使用 `FILESYSTEM_<NAME>_<KEY>` 覆盖（如 `FILESYSTEM_S3_BUCKET`），其余继承公共 `FILESYSTEM_*`。
 
-### 3.17 命令行与脚手架
+### 3.18 命令行与脚手架
 
 `console` 与 `cmd/gsf` 没有独立的 `CONSOLE_*` 环境变量：控制台名称来自 `APP_NAME` 或代码传入的 `console.New` 参数；内置命令复用对应模块配置（`serve` 用 `HTTP_*`，`db:*` 用 `DB_*`，`queue:work` 用 `QUEUE_*`，`schedule:*` 用 `SCHEDULE_*`）。`gsf new` 的 `--module`/`--no-tidy` 是命令行参数，不是环境变量；`gsf build` 的构建开关（`--package`/`--os`/`--arch`/`--target`/`-o`/`--version`）同样是命令行参数，不是环境变量，详见 [build.md](build.md)。
 
-### 3.18 测试专用环境变量
+### 3.19 测试专用环境变量
 
 以下变量只被测试读取，应用运行时不读取：`TEST_MYSQL_DSN`、`TEST_POSTGRES_DSN`、`TEST_REDIS_SENTINEL_ADDRS`、`TEST_REDIS_SENTINEL_MASTER`、`TEST_REDIS_CLUSTER_ADDRS`、`TEST_S3_ENDPOINT`、`TEST_S3_REGION`、`TEST_S3_BUCKET`、`TEST_S3_ACCESS_KEY_ID`、`TEST_S3_SECRET_ACCESS_KEY`、`TEST_S3_PATH_STYLE`。未设置时对应集成测试 `Skip`。
 
@@ -467,6 +494,7 @@ FILESYSTEM_PATH_STYLE=false
 | 视图 | [view.md](view.md) |
 | 通知 | [notification.md](notification.md) |
 | WebSocket | [websocket.md](websocket.md) |
+| 验证码 | [captcha.md](captcha.md) |
 | 文件系统 | [filesystem.md](filesystem.md) |
 | 命令行 | [console.md](console.md) |
 | 应用装配 | [app.md](app.md) |

@@ -151,6 +151,8 @@ func New(cfg Config, c *cache.Cache) (Captcha, error) {
 	switch cfg.Mode {
 	case "image":
 		return newImage(cfg, c)
+	case "behavior":
+		return newBehavior(cfg, c)
 	default:
 		return nil, fmt.Errorf("captcha: Mode: must be one of %s", strings.Join(modes, ", "))
 	}

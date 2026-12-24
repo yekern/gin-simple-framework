@@ -6,7 +6,7 @@
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
 > websocket 规划审查：[`reviews/2026-12-24-websocket-plan/review.md`](reviews/2026-12-24-websocket-plan/review.md)
 > captcha/apidoc 规划审查：[`reviews/2026-12-24-captcha-apidoc-plan/review.md`](reviews/2026-12-24-captcha-apidoc-plan/review.md)
-> 当前阶段：阶段 29 captcha（T147 已完成，T148–T150 待开始）与阶段 30 apidoc（T151–T156）待开始；阶段 0–28 全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：阶段 29 captcha（T147–T148 已完成，T149–T150 待开始）与阶段 30 apidoc（T151–T156）待开始；阶段 0–28 全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > websocket 审查整改：T136–T146 已完成并迁入归档；P1-1、P2-1～P2-3 已修复
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
@@ -48,7 +48,7 @@
 
 已完成阶段：阶段 0–28（T01–T146），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
-未完成阶段：阶段 29 captcha（T147 已完成，T148–T150 待开始）、阶段 30 apidoc（T151–T156），任务表见 §4。
+未完成阶段：阶段 29 captcha（T147–T148 已完成，T149–T150 待开始）、阶段 30 apidoc（T151–T156），任务表见 §4。
 
 ## 4. 任务清单
 
@@ -67,7 +67,7 @@
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 |---|---|---|---|---|---|
 | T147 | 配置、接口与图片模式：`Config`/`DefaultConfig`/`ConfigFromEnv`（8 个 `CAPTCHA_*` 键；枚举空串取默认、非空非法记 `env.Err()` 回退；类型化键空串/解析失败/非正记 `env.Err()` 回退；全部 8 字段校验）；`Captcha` 接口与带 JSON tag 的 `Payload`；`New(cfg, *cache.Cache)` 校验（nil cache、未知 mode/type/behavior_type、负值报错；空串/零值取默认；behavior 构造随 T148 接入）与 image 模式（digit/char/math/audio、driver 直接生成、答案存 `captcha:image:<id>`、去空白+大小写不敏感+常量时间比较、错误包装）；`go.mod`/`go.sum` 新增直接依赖 `base64Captcha`、`go-captcha/v2`、`go-captcha-assets` | `captcha/captcha.go`、`captcha/image.go`、`captcha/*_test.go`、`go.mod`、`go.sum` | 无 | `go test -count=1 -v ./captcha -run '^(TestConfig\|TestImage)$'`；`go list -m github.com/mojocn/base64Captcha github.com/wenlng/go-captcha/v2 github.com/wenlng/go-captcha-assets` | 已完成 |
-| T148 | 行为模式：`go-captcha-assets` 背景/拼图/字体资源 `sync.Once` 加载（失败返回错误、不联网）；slide（纵向随机）/drag/click/rotate 构造；`Generate` 生成 16 字节 hex id、返回 `Background`+`Puzzle`/`Thumb` data URI 并以 `cache.Put[behaviorAnswer]` 存答案；`Verify` 接入 `cache.Pull[behaviorAnswer]` 原子消费（答案格式与容差用例在 T149） | `captcha/behavior.go`、`captcha/*_test.go` | T147 | `go test -count=1 -v ./captcha -run '^TestBehavior$'` | 待开始 |
+| T148 | 行为模式：`go-captcha-assets` 背景/拼图/字体资源 `sync.Once` 加载（失败返回错误、不联网）；slide（纵向随机）/drag/click/rotate 构造；`Generate` 生成 16 字节 hex id、返回 `Background`+`Puzzle`/`Thumb` data URI 并以 `cache.Put[behaviorAnswer]` 存答案；`Verify` 接入 `cache.Pull[behaviorAnswer]` 原子消费（答案格式与容差用例在 T149） | `captcha/behavior.go`、`captcha/*_test.go` | T147 | `go test -count=1 -v ./captcha -run '^TestBehavior$'` | 已完成 |
 | T149 | 校验协议、一次性、并发与 TTL：image 答案去空白+大小写不敏感+常量时间比较；slide 裸 x 与 x,y、drag 必须 x,y、click 有序坐标数量与目标范围、rotate 角度，容差内通过/超容差拒绝；未知 id、畸形/空答案失败且任何尝试消费挑战；重放失败；memory 与 redis（miniredis）并发 16 次校验仅 1 次成功；TTL 过期（miniredis `FastForward`）失败 | `captcha/image.go`、`captcha/behavior.go`、`captcha/*_test.go` | T147、T148 | `go test -count=1 -v ./captcha -run '^(TestVerify\|TestOneTime\|TestTTL)$'`；`go test -race -count=1 -v ./captcha -run '^TestAtomic$'` | 待开始 |
 | T150 | 收尾：`examples/captcha` 编译通过（获取挑战 + 登录一次性校验）；`docs/captcha.md` 状态改 `已实现`；`docs/configuration.md` 新增 `CAPTCHA_*` 汇总与「仅在业务代码手动接入」清单；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md`（1.22.0）同步；全包测试与静态检查 | `examples/captcha/**`、`docs/captcha.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T147–T149 | `go test -count=1 -v ./captcha -run '^(TestConfig\|TestImage\|TestBehavior\|TestVerify\|TestOneTime\|TestTTL)$'`；`go test -race -count=1 -v ./captcha -run '^TestAtomic$'`；`go build -o /dev/null ./examples/captcha`；`go vet ./captcha ./examples/captcha`；`test -z "$(gofmt -l captcha examples/captcha)"` | 待开始 |
 
@@ -139,7 +139,7 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 ## 7. 当前进度
 
 - 全部任务（T01–T146，阶段 0–28）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
-- 阶段 29 captcha（T147 已完成，T148–T150 待开始）与阶段 30 apidoc（T151–T156）设计已确认并规划，待开始；设计文档 [`captcha.md`](captcha.md)、[`apidoc.md`](apidoc.md)，规划审查 [`reviews/2026-12-24-captcha-apidoc-plan/review.md`](reviews/2026-12-24-captcha-apidoc-plan/review.md)。
+- 阶段 29 captcha（T147–T148 已完成，T149–T150 待开始）与阶段 30 apidoc（T151–T156）设计已确认并规划，待开始；设计文档 [`captcha.md`](captcha.md)、[`apidoc.md`](apidoc.md)，规划审查 [`reviews/2026-12-24-captcha-apidoc-plan/review.md`](reviews/2026-12-24-captcha-apidoc-plan/review.md)。
 - 阶段 28 websocket 审查整改（T136–T146）已完成（任务表已迁入归档）：修复 1013 关闭码契约、修正 `web.Timeout`/示例/日志/写泵文档、删除未使用的 `Conn.logger`、补齐房间隔离/背压/数据所有权/配置与子协议/Close 超时测试；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.21.1）。
 - 阶段 27 websocket（T130–T135）已完成（任务表已迁入归档）；设计文档 [`websocket.md`](websocket.md)，版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.21.0）。
 - 阶段 26 event（T127–T129）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。

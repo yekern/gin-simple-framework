@@ -2,11 +2,13 @@ package websocket
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"sync"
 
 	gorilla "github.com/gorilla/websocket"
 
@@ -31,6 +33,12 @@ type Hub struct {
 	allowedOrigins map[string]struct{}
 	checkOrigin    func(*http.Request) bool
 	upgrader       gorilla.Upgrader
+
+	mu        sync.RWMutex
+	closed    bool
+	conns     map[*Conn]struct{}
+	rooms     map[string]map[*Conn]struct{}
+	closeOnce sync.Once
 }
 
 // New validates cfg and returns a Hub. Zero-valued fields take their defaults;
@@ -47,6 +55,8 @@ func New(cfg Config) (*Hub, error) {
 		cfg:            cfg,
 		logger:         cfg.Logger,
 		allowedOrigins: allowed,
+		conns:          make(map[*Conn]struct{}),
+		rooms:          make(map[string]map[*Conn]struct{}),
 	}
 	h.checkOrigin = buildOriginChecker(cfg, allowed)
 	h.upgrader = gorilla.Upgrader{
@@ -61,11 +71,14 @@ func New(cfg Config) (*Hub, error) {
 // the request to a WebSocket connection, and runs handle until it returns.
 // Handshake failures are written by the underlying upgrader as plaintext HTTP
 // errors and are not turned into JSON envelopes. A nil handle returns an error
-// before upgrading.
+// before upgrading, and a closed hub returns ErrClosed before upgrading.
 func (h *Hub) Handler(handle HandlerFunc) web.DataHandlerFunc {
 	return func(c *web.Context) (any, error) {
 		if handle == nil {
 			return nil, errNilHandler
+		}
+		if h.isClosed() {
+			return nil, ErrClosed
 		}
 		raw, err := h.upgrader.Upgrade(c.Writer, c.Request, nil)
 		if err != nil {
@@ -78,6 +91,15 @@ func (h *Hub) Handler(handle HandlerFunc) web.DataHandlerFunc {
 
 		ctx, cancel := context.WithCancel(context.WithoutCancel(c.Request.Context()))
 		conn := newConn(raw, ctx, cancel, h.cfg, h.logger)
+		if !h.register(conn) {
+			_ = conn.Close(CloseGoingAway, "server shutting down")
+			return nil, nil
+		}
+		defer h.unregister(conn)
+		go func() {
+			<-conn.Done()
+			h.unregister(conn)
+		}()
 		c.Request = c.Request.WithContext(ctx)
 
 		err = h.runHandler(handle, c, conn)
@@ -102,4 +124,181 @@ func (h *Hub) runHandler(handle HandlerFunc, c *web.Context, conn *Conn) (err er
 		}
 	}()
 	return handle(c, conn)
+}
+
+// Join adds conn to room. Empty room names and closed or unregistered
+// connections are ignored; repeated calls are idempotent.
+func (h *Hub) Join(room string, conn *Conn) {
+	if room == "" || conn == nil || conn.closed.Load() {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	if _, ok := h.conns[conn]; !ok {
+		return
+	}
+	members := h.rooms[room]
+	if members == nil {
+		members = make(map[*Conn]struct{})
+		h.rooms[room] = members
+	}
+	members[conn] = struct{}{}
+}
+
+// Leave removes conn from room. It is idempotent and ignores empty room names.
+func (h *Hub) Leave(room string, conn *Conn) {
+	if room == "" || conn == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	members := h.rooms[room]
+	if members == nil {
+		return
+	}
+	delete(members, conn)
+	if len(members) == 0 {
+		delete(h.rooms, room)
+	}
+}
+
+// Broadcast encodes payload once as JSON and enqueues it as a text message to
+// every connection in room; an empty room name targets all registered
+// connections. It returns the number of successful enqueues; slow or closed
+// connections are skipped. It returns ErrClosed after the hub is closed.
+func (h *Hub) Broadcast(room string, payload any) (int, error) {
+	if h.isClosed() {
+		return 0, ErrClosed
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return 0, err
+	}
+	conns, closed := h.snapshot(room)
+	if closed {
+		return 0, ErrClosed
+	}
+	return h.enqueueAll(conns, gorilla.TextMessage, data), nil
+}
+
+// BroadcastMessage enqueues a copy of msg to every connection in room as-is
+// and returns the number of successful enqueues. An invalid message type
+// returns 0; an empty room name targets all registered connections.
+func (h *Hub) BroadcastMessage(room string, msg Message) int {
+	switch msg.Type {
+	case Text, Binary:
+	default:
+		return 0
+	}
+	conns, closed := h.snapshot(room)
+	if closed {
+		return 0
+	}
+	sent := 0
+	for _, conn := range conns {
+		if err := conn.SendMessage(msg); err == nil {
+			sent++
+		}
+	}
+	return sent
+}
+
+func (h *Hub) enqueueAll(conns []*Conn, messageType int, data []byte) int {
+	sent := 0
+	for _, conn := range conns {
+		if err := conn.enqueue(messageType, data); err == nil {
+			sent++
+		}
+	}
+	return sent
+}
+
+// Count returns the number of connections in room, or all registered
+// connections when room is empty.
+func (h *Hub) Count(room string) int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if room == "" {
+		return len(h.conns)
+	}
+	return len(h.rooms[room])
+}
+
+// Close closes every connection with 1001 and waits for the close actions to
+// finish. It is idempotent. Afterwards new upgrades fail with ErrClosed,
+// Broadcast returns ErrClosed, and Count returns 0.
+func (h *Hub) Close() error {
+	h.closeOnce.Do(func() {
+		h.mu.Lock()
+		h.closed = true
+		conns := make([]*Conn, 0, len(h.conns))
+		for conn := range h.conns {
+			conns = append(conns, conn)
+		}
+		h.conns = make(map[*Conn]struct{})
+		h.rooms = make(map[string]map[*Conn]struct{})
+		h.mu.Unlock()
+
+		var wg sync.WaitGroup
+		for _, conn := range conns {
+			wg.Add(1)
+			go func(conn *Conn) {
+				defer wg.Done()
+				_ = conn.Close(CloseGoingAway, "server shutting down")
+			}(conn)
+		}
+		wg.Wait()
+	})
+	return nil
+}
+
+func (h *Hub) isClosed() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.closed
+}
+
+func (h *Hub) register(conn *Conn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return false
+	}
+	h.conns[conn] = struct{}{}
+	return true
+}
+
+func (h *Hub) unregister(conn *Conn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.conns, conn)
+	for room, members := range h.rooms {
+		if _, ok := members[conn]; !ok {
+			continue
+		}
+		delete(members, conn)
+		if len(members) == 0 {
+			delete(h.rooms, room)
+		}
+	}
+}
+
+func (h *Hub) snapshot(room string) ([]*Conn, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.closed {
+		return nil, true
+	}
+	source := h.conns
+	if room != "" {
+		source = h.rooms[room]
+	}
+	conns := make([]*Conn, 0, len(source))
+	for conn := range source {
+		conns = append(conns, conn)
+	}
+	return conns, false
 }

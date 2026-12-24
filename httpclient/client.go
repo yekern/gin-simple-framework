@@ -233,15 +233,25 @@ func (c *Client) logAttempt(method, displayURL string, status int, duration time
 	logger.Debug("httpclient request", attrs...)
 }
 
+// parseAbsoluteURL parses raw and validates that it is an absolute URL with a
+// scheme and host.
+func parseAbsoluteURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse URL: %w", err)
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return nil, errors.New("URL must be absolute with scheme and host")
+	}
+	return u, nil
+}
+
 // parseURL validates that raw is an absolute URL with a scheme and host and
 // returns its display form.
 func parseURL(raw string) (string, error) {
-	u, err := url.Parse(raw)
+	u, err := parseAbsoluteURL(raw)
 	if err != nil {
-		return invalidURLDisplay, fmt.Errorf("parse URL: %w", err)
-	}
-	if u.Scheme == "" || u.Host == "" {
-		return invalidURLDisplay, errors.New("URL must be absolute with scheme and host")
+		return invalidURLDisplay, err
 	}
 	return displayURL(u), nil
 }

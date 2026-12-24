@@ -1,6 +1,6 @@
-// schedule 用法示例：配置、Call/Exec 任务与一次 schedule:run 执行。
+// schedule 用法示例：配置、Call/Exec 任务、异步/同步模式与一次 schedule:run 执行。
 //
-// 生产环境由系统 cron 每分钟调用一次（后续 console 模块提供 schedule:run 命令）：
+// 生产环境由系统 cron 每分钟调用一次（单二进制应用的 schedule:run 命令）：
 //   - * * * * cd /path/to/app && ./app schedule:run >> /dev/null 2>&1
 //
 // 本示例直接调用 s.Run(ctx) 模拟一次 schedule:run。
@@ -68,14 +68,21 @@ func main() {
 		Between("08:00", "17:00").
 		Timeout(2 * time.Minute)
 
-	// 外部程序任务（不经过 shell，参数原样传递）
+	// 外部程序任务（不经过 shell，参数原样传递）；默认异步，与其它到期任务并发执行
 	s.Exec("echo", "scheduled task").
 		EveryMinute().
+		Async().
 		Timeout(10 * time.Second).
 		OnFailure(func(ctx context.Context, r schedule.Result) error {
 			logging.From(ctx).Error("定时任务失败", "task", r.Task.Name, "err", r.Err)
 			return nil
 		})
+
+	// 同步任务：在 Run 主协程内按注册顺序执行并等待完成，作为后续任务的屏障
+	s.Call("sync-marker", func(ctx context.Context) error {
+		logging.From(ctx).Info("同步任务执行")
+		return nil
+	}).EveryMinute().Sync()
 
 	// 可以链式注册 Job 任务（需要 Config.Queue）：
 	// s.Job(jobs.SendWeeklyDigest{}).EveryFiveMinutes().OnQueue("reports")

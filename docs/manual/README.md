@@ -30,8 +30,9 @@
 - [database](database.md)：多连接、迁移、Schema 构建器、SQL 方言适配器、Factory/Faker/Seeder、DB 命令。
 - [redis](redis.md)：连接管理（standalone/sentinel/cluster）、常用命令与 key 前缀、分布式锁、Lua、日志 Hook。
 - [filesystem](filesystem.md)：local/S3 驱动、多磁盘、流式读写、目录遍历、自定义驱动注册。
-
-后续任务待补齐：`cache.md`、`queue.md`、`schedule.md`
+- [cache](cache.md)：驱动选择与注册、泛型读写、Remember、原子操作、前缀清理。
+- [queue](queue.md)：作业定义与派发、Worker、重试与死信、事件回调、驱动与 database 接线。
+- [schedule](schedule.md)：Call/Job/Exec、频率与约束、异步/同步模式、超时钩子、分布式锁。
 
 ### 安全（待阶段 33 后续任务补齐）
 
@@ -63,9 +64,9 @@
 | `examples/httpclient/` | [httpclient.md](httpclient.md) | [httpclient.md](../httpclient.md) | 出站 HTTP 客户端 |
 | `examples/database/` | [database.md](database.md) | [database.md](../database.md)、[schema.md](../schema.md)、[sql-dialect.md](../sql-dialect.md) | `schema.md`/`sql-dialect.md` 映射到 `database.md` |
 | `examples/redis/` | [redis.md](redis.md) | [redis.md](../redis.md) | 需要本机 Redis |
-| `examples/cache/` | `cache.md` | [cache.md](../cache.md) | 缓存 |
-| `examples/queue/` | `queue.md` | [queue.md](../queue.md) | 需要本机 Redis |
-| `examples/schedule/` | `schedule.md` | [schedule.md](../schedule.md) | 定时任务 |
+| `examples/cache/` | [cache.md](cache.md) | [cache.md](../cache.md) | 缓存 |
+| `examples/queue/` | [queue.md](queue.md) | [queue.md](../queue.md) | 需要本机 Redis |
+| `examples/schedule/` | [schedule.md](schedule.md) | [schedule.md](../schedule.md) | 定时任务 |
 | `examples/filesystem/` | [filesystem.md](filesystem.md) | [filesystem.md](../filesystem.md) | 文件系统 |
 | `examples/auth/` | `auth.md` | [auth.md](../auth.md) | 需要本机 Redis |
 | `examples/cookie/` | `cookie.md` | [cookie.md](../cookie.md) | Cookie |

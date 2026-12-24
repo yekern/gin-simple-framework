@@ -48,6 +48,15 @@ func main() {
 	appLog := logger.With("component", "app")
 	ctx := context.Background()
 
+	// 自定义驱动注册：实现 cache.Store 后注册名字，CACHE_DRIVER 写该名字即可选中。
+	// 这里复用内置 MemoryStore 作为最小示例；生产可替换为第三方缓存实现。
+	if err := cache.RegisterDriver("demo_memory", func(dc cache.DriverContext) (cache.Store, error) {
+		return cache.NewMemory(), nil
+	}); err != nil {
+		appLog.Error("注册缓存驱动失败", "err", err)
+		return
+	}
+
 	// driver=redis 时创建 Redis 连接管理器；driver=memory / file / database 不需要
 	var redisMgr *redis.Manager
 	if cacheCfg.Driver == "redis" {
@@ -145,6 +154,10 @@ func main() {
 	}
 	appLog.Info("hits", "n", n)
 
-	// 清除本缓存前缀下的全部 key（CACHE_PREFIX 为空时会拒绝）
-	// if err := c.ClearPrefix(ctx); err != nil { ... }
+	// 清除本缓存前缀下的全部 key（CACHE_PREFIX 为空时会拒绝并返回 cache.ErrEmptyPrefix）
+	if err := c.ClearPrefix(ctx); err != nil {
+		appLog.Error("清除缓存前缀失败", "err", err)
+		return
+	}
+	appLog.Info("已清除缓存前缀")
 }

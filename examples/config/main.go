@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/yekern/gin-simple-framework/config"
+	"github.com/yekern/gin-simple-framework/logging"
 	"github.com/yekern/gin-simple-framework/web"
 )
 
@@ -18,6 +19,7 @@ func main() {
 
 	// 各组件先从 env 读取自己的配置并填默认值（子系统配置分组）
 	webCfg := web.ConfigFromEnv(env) // 内部读 HTTP_*，返回传给 routing.New(webCfg)
+	logCfg := logging.ConfigFromEnv(env)
 
 	// 业务自己的配置用类型化取值 + 默认值
 	rateLimit := env.Int("RATE_LIMIT", 100)
@@ -35,7 +37,15 @@ func main() {
 		return
 	}
 
-	slog.Info("配置已加载",
+	logger, closeLog, err := logging.New(logCfg)
+	if err != nil {
+		slog.Error("日志初始化失败", "err", err)
+		return
+	}
+	defer closeLog()
+	slog.SetDefault(logger)
+
+	logger.Info("配置已加载",
 		"name", app.Name,
 		"env", app.Env,
 		"debug", app.Debug,

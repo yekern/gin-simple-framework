@@ -100,7 +100,7 @@ docs/           模块设计文档、配置汇总与任务清单
 examples/       各模块可运行示例；examples/app 为单二进制骨架
 ```
 
-更多说明见 [`docs/README.md`](docs/README.md)，全部环境变量见 [`docs/configuration.md`](docs/configuration.md)。
+更多说明见 [`docs/README.md`](docs/README.md)，用户开发者使用手册见 [`docs/manual/README.md`](docs/manual/README.md)，全部环境变量见 [`docs/configuration.md`](docs/configuration.md)。
 
 ## 开发与测试
 

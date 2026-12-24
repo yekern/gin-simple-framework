@@ -45,7 +45,8 @@ func main() {
 		"path", "/api/v1/users",
 		"latency", 350*time.Millisecond,
 	)
-	dbLog.Error("查询失败",
+	// 失败重试场景用 Warn 记录；需要 error 级别时改用 dbLog.Error(...)
+	dbLog.Warn("查询失败",
 		"sql", "SELECT * FROM users WHERE id = ?",
 		"err", errors.New("connection refused"),
 	)

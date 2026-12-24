@@ -1,0 +1,81 @@
+# 用户开发者使用手册
+
+> 状态：已实现｜日期：2026-12-24
+> 设计文档：[docs/manual.md](../manual.md)｜配置参考：[configuration.md](../configuration.md)
+
+按模块、按功能组织的开发者教程：每个模块一页，页内给出可复制代码、运行命令与预期输出。配置键、默认值与接口契约以各模块设计文档和 [`configuration.md`](../configuration.md) 为准，手册只引用、不抄写。
+
+## 分组导航
+
+### 入门
+
+- [快速开始](getting-started.md)：安装 `gsf`、创建项目、编译与版本注入、运行示例、单二进制角色。
+
+### 基础
+
+- [config](config.md)：环境变量与 `.env`、类型化读取、前缀分组、错误聚合、全局 `APP_*`。
+- [logging](logging.md)：基于 `slog` 的日志初始化、文本/JSON、console/文件、daily/single 与 context 传递。
+- [i18n](i18n.md)：Go map 消息表、占位符、回退、`Accept-Language` 与 context locale。
+- [validation](validation.md)：`binding` tag 校验、自定义规则、错误翻译、web/routing 接入。
+
+### HTTP（待阶段 33 后续任务补齐）
+
+`http.md`、`routing.md`、`apidoc.md`、`httpclient.md`
+
+### 数据（待阶段 33 后续任务补齐）
+
+`database.md`、`redis.md`、`cache.md`、`queue.md`、`schedule.md`、`filesystem.md`
+
+### 安全（待阶段 33 后续任务补齐）
+
+`auth.md`、`cookie.md`、`session.md`、`csrf.md`、`captcha.md`
+
+### 扩展（待阶段 33 后续任务补齐）
+
+`websocket.md`、`event.md`、`notification.md`、`view.md`
+
+### 工具与骨架（待阶段 33 后续任务补齐）
+
+`console.md`、`make.md`、`utils.md`、`app.md`
+
+## 页面索引与覆盖矩阵
+
+矩阵覆盖全部 27 个示例目录与 31 份模块设计文档。手册页一列只链接已创建的页面，未创建页面先写纯文本文件名；设计文档已存在，直接链接。
+
+| 示例目录 | 手册页 | 设计文档 | 备注 |
+|---|---|---|---|
+| `examples/config/` | [config.md](config.md) | [config.md](../config.md) | 基础配置 |
+| `examples/logging/` | [logging.md](logging.md) | [logging.md](../logging.md) | 日志 |
+| `examples/i18n/` | [i18n.md](i18n.md) | [i18n.md](../i18n.md) | 多语言 |
+| `examples/validation/` | [validation.md](validation.md) | [validation.md](../validation.md) | 校验与翻译 |
+| `examples/app/` | [getting-started.md](getting-started.md)（骨架入门）、`app.md` | [app.md](../app.md)、[scaffold.md](../scaffold.md)、[build.md](../build.md) | 单二进制骨架；`scaffold.md`/`build.md` 映射到入门与 `make.md` |
+| `examples/make/` | [getting-started.md](getting-started.md)（脚手架）、`make.md` | [make.md](../make.md)、[scaffold.md](../scaffold.md)、[build.md](../build.md) | 生成物汇总 |
+| `examples/http/` | `http.md` | [web.md](../web.md) | `web.md` 拆为 `http.md` 与 `routing.md` |
+| `examples/routing/` | `routing.md` | [routing.md](../routing.md)、[web.md](../web.md) | 路由 |
+| `examples/apidoc/` | `apidoc.md` | [apidoc.md](../apidoc.md) | API 文档 |
+| `examples/httpclient/` | `httpclient.md` | [httpclient.md](../httpclient.md) | 出站 HTTP 客户端 |
+| `examples/database/` | `database.md` | [database.md](../database.md)、[schema.md](../schema.md)、[sql-dialect.md](../sql-dialect.md) | `schema.md`/`sql-dialect.md` 映射到 `database.md` |
+| `examples/redis/` | `redis.md` | [redis.md](../redis.md) | 需要本机 Redis |
+| `examples/cache/` | `cache.md` | [cache.md](../cache.md) | 缓存 |
+| `examples/queue/` | `queue.md` | [queue.md](../queue.md) | 需要本机 Redis |
+| `examples/schedule/` | `schedule.md` | [schedule.md](../schedule.md) | 定时任务 |
+| `examples/filesystem/` | `filesystem.md` | [filesystem.md](../filesystem.md) | 文件系统 |
+| `examples/auth/` | `auth.md` | [auth.md](../auth.md) | 需要本机 Redis |
+| `examples/cookie/` | `cookie.md` | [cookie.md](../cookie.md) | Cookie |
+| `examples/session/` | `session.md` | [session.md](../session.md) | 会话 |
+| `examples/csrf/` | `csrf.md` | [csrf.md](../csrf.md) | CSRF |
+| `examples/captcha/` | `captcha.md` | [captcha.md](../captcha.md) | 人机验证 |
+| `examples/websocket/` | `websocket.md` | [websocket.md](../websocket.md) | WebSocket |
+| `examples/event/` | `event.md` | [event.md](../event.md) | 事件 |
+| `examples/notification/` | `notification.md` | [notification.md](../notification.md) | 通知 |
+| `examples/view/` | `view.md` | [view.md](../view.md) | 视图 |
+| `examples/console/` | `console.md` | [console.md](../console.md) | 命令行 |
+| `examples/utils/` | `utils.md` | [utils.md](../utils.md) | 工具包 |
+
+## 写作约定
+
+- 每个手册页使用同一模板：`## 能做什么`、`## 运行前准备`、`## 快速开始`、至少一个 `## 功能：<名称>`、`## 常见问题`、`## 相关链接`；页首写 `> 状态：已实现｜日期：YYYY-MM-DD`。
+- 每页至少引用一个可访问的 `examples/` 路径；代码片段摘自 `examples/` 当前代码，可复制编译。
+- 运行约定：有 `.env.example` 的示例在示例目录内执行 `cp .env.example .env`，运行后删除临时 `.env`；不要在仓库根目录用 `go run ./examples/<module>`。没有 `.env.example` 的示例直接在该目录运行。
+- 成功判定同时检查预期输出与无异常 `level=ERROR`，不能只看退出码 0。已知例外：`examples/queue` 首次 Redis Lua 脚本缓存回退的 `NOSCRIPT No matching script` 日志。
+- 配置键、默认值、错误码与接口契约只链接到对应设计文档与 [`configuration.md`](../configuration.md)，不在手册重复维护。

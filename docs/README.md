@@ -52,6 +52,7 @@
 | [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–28，T01–T146）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 | [reviews/2026-12-24-websocket-plan/review.md](reviews/2026-12-24-websocket-plan/review.md) | websocket 模块设计与阶段 27 任务规划审查（只读快照） |
+| [reviews/2026-12-24-websocket-review-fixes/review.md](reviews/2026-12-24-websocket-review-fixes/review.md) | 阶段 28 websocket 审查整改（T136–T146）修复结果复审（只读快照） |
 
 ## 使用约定
 

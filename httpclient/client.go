@@ -12,12 +12,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
 )
 
 const (
+	defaultTimeout    = 10 * time.Second
+	retryBaseDelay    = 200 * time.Millisecond
+	retryMaxDelay     = 2 * time.Second
 	maxErrorBodyRunes = 512
 	invalidURLDisplay = "<invalid-url>"
 )
@@ -41,8 +45,10 @@ func (e *Error) Error() string {
 // Client is a lightweight outbound HTTP client. It is read-only after
 // construction and safe for concurrent use; per-call state lives in the call.
 type Client struct {
-	http   *http.Client
-	logger *slog.Logger
+	http    *http.Client
+	logger  *slog.Logger
+	timeout time.Duration
+	retry   int
 }
 
 // Option configures a Client constructed by New.
@@ -56,15 +62,39 @@ func WithLogger(logger *slog.Logger) Option {
 	}
 }
 
+// WithTimeout sets the total timeout for one call, covering all retry
+// attempts. A non-positive duration keeps the default (10s); a shorter
+// deadline already present on the caller's context is preserved.
+func WithTimeout(d time.Duration) Option {
+	return func(c *Client) {
+		c.timeout = d
+	}
+}
+
+// WithRetry sets how many times idempotent requests (GET, HEAD, PUT, DELETE)
+// are retried after a retryable transport error or a 408/429/5xx response.
+// Non-positive values disable retries; POST and PATCH are never retried.
+func WithRetry(n int) Option {
+	return func(c *Client) {
+		c.retry = n
+	}
+}
+
 // New builds a Client with the given options applied in order. A nil logger
-// falls back to slog.Default(); New starts no goroutines and opens no
-// connections.
+// falls back to slog.Default(); a non-positive timeout keeps the default; New
+// starts no goroutines and opens no connections.
 func New(opts ...Option) *Client {
-	c := &Client{http: &http.Client{}}
+	c := &Client{http: &http.Client{}, timeout: defaultTimeout}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(c)
 		}
+	}
+	if c.timeout <= 0 {
+		c.timeout = defaultTimeout
+	}
+	if c.retry < 0 {
+		c.retry = 0
 	}
 	if c.logger == nil {
 		c.logger = slog.Default()
@@ -167,6 +197,11 @@ func (c *Client) send(ctx context.Context, spec sendSpec) error {
 	if err != nil {
 		return fmt.Errorf("httpclient: %s %s: invalid URL: %w", method, invalidURLDisplay, err)
 	}
+	if c.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
 	req, err := http.NewRequestWithContext(ctx, method, spec.rawURL, spec.body)
 	if err != nil {
 		return fmt.Errorf("httpclient: %s %s: %w", method, display, err)
@@ -177,42 +212,72 @@ func (c *Client) send(ctx context.Context, spec sendSpec) error {
 		}
 	}
 
-	start := time.Now()
-	resp, err := c.http.Do(req)
-	if err != nil {
-		clean := sanitizeError(err)
-		c.logAttempt(method, display, 0, time.Since(start), 1, clean)
-		return fmt.Errorf("httpclient: %s %s: %w", method, display, clean)
+	maxAttempts := 1
+	if c.retry > 0 && idempotentMethod(method) {
+		maxAttempts = 1 + c.retry
 	}
-	defer resp.Body.Close()
+	getBody := req.GetBody
+	replayable := req.Body == nil || req.Body == http.NoBody || getBody != nil
 
-	raw, readErr := io.ReadAll(resp.Body)
-	duration := time.Since(start)
-	if readErr != nil {
-		c.logAttempt(method, display, resp.StatusCode, duration, 1, readErr)
-		return fmt.Errorf("httpclient: read %s %s response: %w", method, display, readErr)
-	}
-	c.logAttempt(method, display, resp.StatusCode, duration, 1, nil)
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &Error{
-			Method:     method,
-			URL:        display,
-			StatusCode: resp.StatusCode,
-			Status:     resp.Status,
-			Body:       bodySnippet(raw),
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if attempt > 1 && getBody != nil {
+			body, err := getBody()
+			if err != nil {
+				return fmt.Errorf("httpclient: %s %s: replay request body: %w", method, display, err)
+			}
+			req.Body = body
 		}
-	}
-	if spec.result == nil {
+
+		start := time.Now()
+		resp, err := c.http.Do(req)
+		if err != nil {
+			clean := sanitizeError(err)
+			c.logAttempt(method, display, 0, time.Since(start), attempt, clean)
+			if attempt < maxAttempts && resp == nil && replayable && retryableTransportError(err) {
+				if waitErr := waitRetry(ctx, attempt); waitErr != nil {
+					return fmt.Errorf("httpclient: %s %s: %w", method, display, waitErr)
+				}
+				continue
+			}
+			return fmt.Errorf("httpclient: %s %s: %w", method, display, clean)
+		}
+
+		raw, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		duration := time.Since(start)
+		if readErr != nil {
+			c.logAttempt(method, display, resp.StatusCode, duration, attempt, readErr)
+			return fmt.Errorf("httpclient: read %s %s response: %w", method, display, readErr)
+		}
+		c.logAttempt(method, display, resp.StatusCode, duration, attempt, nil)
+
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			if attempt < maxAttempts && replayable && retryableStatus(resp.StatusCode) {
+				if waitErr := waitRetry(ctx, attempt); waitErr != nil {
+					return fmt.Errorf("httpclient: %s %s: %w", method, display, waitErr)
+				}
+				continue
+			}
+			return &Error{
+				Method:     method,
+				URL:        display,
+				StatusCode: resp.StatusCode,
+				Status:     resp.Status,
+				Body:       bodySnippet(raw),
+			}
+		}
+		if spec.result == nil {
+			return nil
+		}
+		if len(bytes.TrimSpace(raw)) == 0 {
+			return nil
+		}
+		if err := json.Unmarshal(raw, spec.result); err != nil {
+			return fmt.Errorf("httpclient: decode %s %s response: %w", method, display, err)
+		}
 		return nil
 	}
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(raw, spec.result); err != nil {
-		return fmt.Errorf("httpclient: decode %s %s response: %w", method, display, err)
-	}
-	return nil
+	return fmt.Errorf("httpclient: %s %s: retries exhausted", method, display)
 }
 
 func (c *Client) logAttempt(method, displayURL string, status int, duration time.Duration, attempt int, err error) {
@@ -231,6 +296,69 @@ func (c *Client) logAttempt(method, displayURL string, status int, duration time
 		attrs = append(attrs, slog.Any("err", err))
 	}
 	logger.Debug("httpclient request", attrs...)
+}
+
+// idempotentMethod reports whether method may be retried automatically.
+// Method tokens are case-sensitive, so only the standard uppercase methods
+// qualify.
+func idempotentMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+// retryableStatus reports whether an HTTP status warrants a retry.
+func retryableStatus(status int) bool {
+	return status == http.StatusRequestTimeout ||
+		status == http.StatusTooManyRequests ||
+		status >= http.StatusInternalServerError
+}
+
+// retryableTransportError reports whether a transport error warrants a retry.
+// Context cancellation, deadlines and timeout errors are never retried.
+func retryableTransportError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return false
+	}
+	return true
+}
+
+// retryDelay returns the backoff before the given retry (1-based):
+// min(200ms * 2^(retry-1), 2s).
+func retryDelay(retry int) time.Duration {
+	if retry < 1 {
+		retry = 1
+	}
+	delay := retryBaseDelay
+	for i := 1; i < retry && delay < retryMaxDelay; i++ {
+		delay *= 2
+	}
+	if delay > retryMaxDelay {
+		delay = retryMaxDelay
+	}
+	return delay
+}
+
+// waitRetry waits for the backoff before retry, returning early if ctx ends.
+func waitRetry(ctx context.Context, retry int) error {
+	timer := time.NewTimer(retryDelay(retry))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // parseAbsoluteURL parses raw and validates that it is an absolute URL with a

@@ -113,6 +113,20 @@ func TestConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("whitespace table name is invalid", func(t *testing.T) {
+		env := notificationTestEnv(t, map[string]string{
+			"NOTIFICATION_DB_TABLE": " messages ",
+		})
+		cfg := ConfigFromEnv(env)
+		if cfg.DBTable != "notifications" {
+			t.Fatalf("DBTable = %q, want notifications", cfg.DBTable)
+		}
+		err := env.Err()
+		if err == nil || !strings.Contains(err.Error(), "NOTIFICATION_DB_TABLE") {
+			t.Fatalf("env.Err() = %v, want NOTIFICATION_DB_TABLE error", err)
+		}
+	})
+
 	t.Run("new inbox validates inputs and resolves connection", func(t *testing.T) {
 		mgr := openTestManager(t)
 
@@ -122,6 +136,9 @@ func TestConfig(t *testing.T) {
 
 		if _, err := NewInbox(Config{DBTable: "bad-name"}, Dependencies{DB: mgr}); err == nil || !strings.Contains(err.Error(), "bad-name") {
 			t.Fatalf("NewInbox invalid table error = %v", err)
+		}
+		if _, err := NewInbox(Config{DBTable: " messages "}, Dependencies{DB: mgr}); err == nil || !strings.Contains(err.Error(), "invalid table name") {
+			t.Fatalf("NewInbox whitespace table error = %v", err)
 		}
 
 		if _, err := NewInbox(Config{DBConnection: "missing"}, Dependencies{DB: mgr}); err == nil || !strings.Contains(err.Error(), "missing") {

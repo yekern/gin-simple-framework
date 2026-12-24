@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -310,13 +311,13 @@ func TestSend(t *testing.T) {
 		if err := notifier.Send(ctx, nil, &testUser{ID: "u1"}); err == nil {
 			t.Fatalf("Send nil notification = nil error")
 		}
-		called := false
+		typedNilCalls.Store(0)
 		var typedNil *ptrNotification
 		if err := notifier.Send(ctx, typedNil, &testUser{ID: "u1"}); err == nil {
 			t.Fatalf("Send typed nil notification = nil error")
 		}
-		if called {
-			t.Fatalf("typed nil Messages called")
+		if n := typedNilCalls.Load(); n != 0 {
+			t.Fatalf("typed nil Messages called %d times", n)
 		}
 		var nilNotifier *Notifier
 		if err := nilNotifier.Send(ctx, funcNotification[*testUser]{fn: func(u *testUser) (Messages, error) {
@@ -372,13 +373,13 @@ func TestSend(t *testing.T) {
 	})
 }
 
-type ptrNotification struct {
-	called *bool
-}
+var typedNilCalls atomic.Int32
+
+type ptrNotification struct{}
 
 func (p *ptrNotification) Messages(u *testUser) (Messages, error) {
-	if p != nil && p.called != nil {
-		*p.called = true
+	if p == nil {
+		typedNilCalls.Add(1)
 	}
 	return nil, nil
 }

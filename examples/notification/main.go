@@ -1,5 +1,4 @@
-// notification 包的目标用法示例（先定用法，再写设计文档和实现）。
-// 目前 notification 包还没实现，这个文件暂时不能编译；看的是写法风格。
+// notification 包用法示例：建表、发送通知、读取未读并标记已读。
 package main
 
 import (

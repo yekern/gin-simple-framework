@@ -5,7 +5,6 @@ package notification
 import (
 	"fmt"
 	"regexp"
-	"strings"
 
 	"github.com/yekern/gin-simple-framework/config"
 )
@@ -26,7 +25,7 @@ type Config struct {
 func ConfigFromEnv(env *config.Env) Config {
 	cfg := Config{
 		DBConnection: env.String("NOTIFICATION_DB_CONNECTION", ""),
-		DBTable:      strings.TrimSpace(env.String("NOTIFICATION_DB_TABLE", defaultDBTable)),
+		DBTable:      env.String("NOTIFICATION_DB_TABLE", defaultDBTable),
 	}
 	if cfg.DBTable == "" {
 		cfg.DBTable = defaultDBTable
@@ -39,7 +38,6 @@ func ConfigFromEnv(env *config.Env) Config {
 }
 
 func normalizeTableName(table string) (string, error) {
-	table = strings.TrimSpace(table)
 	if table == "" {
 		return defaultDBTable, nil
 	}

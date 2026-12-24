@@ -92,6 +92,37 @@ func TestInbox(t *testing.T) {
 		}
 	})
 
+	t.Run("inbox channel writes text into storage", func(t *testing.T) {
+		inbox, _ := openSQLiteInbox(t)
+		notifier, err := New(Options{Channels: []Channel{
+			InboxChannel(inbox, func(u *testUser) (string, bool) { return u.ID, u.ID != "" }),
+		}})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		notif := funcNotification[*testUser]{fn: func(u *testUser) (Messages, error) {
+			return Messages{ChannelInbox: Text{
+				Type: "welcome", Title: "welcome", Body: "hello", Data: map[string]any{"id": u.ID},
+			}}, nil
+		}}
+		if err := notifier.Send(ctx, notif, &testUser{ID: "user:9"}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		messages, err := inbox.List(ctx, "user:9", ListOptions{})
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if len(messages) != 1 || messages[0].Type != "welcome" || messages[0].Title != "welcome" || messages[0].Body != "hello" {
+			t.Fatalf("stored messages = %+v", messages)
+		}
+		if messages[0].ReadAt != nil {
+			t.Fatalf("ReadAt = %v, want nil", messages[0].ReadAt)
+		}
+		if messages[0].Data["id"] != "user:9" {
+			t.Fatalf("stored data = %#v", messages[0].Data)
+		}
+	})
+
 	t.Run("table helpers validate schema and table name", func(t *testing.T) {
 		_, db := openSQLiteInbox(t)
 		if err := CreateInboxTable(ctx, nil, ""); err == nil {

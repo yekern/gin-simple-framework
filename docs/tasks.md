@@ -1,10 +1,10 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-23
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；T01–T118 全部完成）
-> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T118，阶段 0–23，只读）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；T01–T122 全部完成）
+> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T122，阶段 0–24，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：阶段 24（`gsf build` 编译与版本注入，T119–T122；T119–T121 已完成，T122 待开始）；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：无（阶段 0–24 全部完成）；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -43,13 +43,11 @@
 
 ## 3. 阶段总览
 
-已完成阶段：阶段 0–23（T01–T118），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
-
-进行中：阶段 24（`gsf build` 编译与版本注入，T119–T122），见 §4。
+已完成阶段：阶段 0–24（T01–T122），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
 ## 4. 任务清单
 
-新阶段在此按顺序追加小节与表格，列固定为：
+当前无未完成任务。新阶段在此按顺序追加小节与表格，列固定为：
 
 ```text
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
@@ -57,16 +55,6 @@
 
 阶段全部完成后，把该阶段的标题、说明与任务表整段迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，§3 只保留一行完成记录。
 
-### 阶段 24：`gsf build` 编译与版本注入（T119–T122）
-
-> 设计依据：[`build.md`](build.md)（`已确认`；T122 收尾时改 `已实现`）。固定 `CGO_ENABLED=0`，默认入口 `./cmd/app`，产物落 `build/`，支持多目标交叉编译，`-ldflags "-X main.version=<版本>"` 版本注入。
-
-| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
-|---|---|---|---|---|---|
-| T119 | 可注入版本入口：两套模板与 `examples/app` 的 `cmd/app/main.go` 版本号改为 `var version`（默认值不变：完整版/示例 `1.0.0`、`--mini` `0.1.0`），未注入时 `--version` 输出与构建行为不变；模板与示例保持字节一致、生成文件数不变（21/5） | `examples/app/cmd/app/main.go`、`scaffold/_template/app/cmd/app/main.go`、`scaffold/_template/mini/cmd/app/main.go` | 无 | `go test -count=1 -v ./scaffold -run '^(TestTemplate\|TestGenerate)$'`；`go test -count=1 -v ./examples/app/...`；`go build -o /dev/null ./examples/app/cmd/app` | 已完成 |
-| T120 | `gsf build` 本地构建与版本注入：新增 build 子命令（`--package` 默认 `./cmd/app`、`-o`、`--version`），项目根向上查找、固定 `CGO_ENABLED=0`、默认宿主目标、`build/<name>[.exe]` 产物、`-ldflags "-X main.version=<版本>"`、版本解析（`--version` > `git describe --tags --always --dirty` > `dev`）与空白校验、stdout 两行/错误/退出码契约、根与两套模板 `.gitignore` 增加 `build/`；单元 + 真实构建 E2E（临时 module 版本注入与默认值、`examples/app` 产物 `--version` 输出注入值） | `cmd/gsf/build.go`、`cmd/gsf/build_target.go`、`cmd/gsf/build_version.go`、`cmd/gsf/build_test.go`、`cmd/gsf/build_e2e_test.go`、`.gitignore`、`scaffold/_template/{app,mini}/.gitignore`、`scaffold/scaffold_test.go` | T119 | `go test -count=1 -v ./cmd/gsf -run '^TestBuild'`；`go test -count=1 -v ./scaffold -run '^(TestTemplate\|TestGenerate)$'`；`go vet ./cmd/gsf ./scaffold` | 已完成 |
-| T121 | 交叉编译与多目标：`--os`/`--arch` 单目标（显式空值报错、未给一半取宿主）、可重复 `--target os/arch`（格式/重复/与 `--os`/`--arch` 互斥为用法错误）、多目标按序构建、跨平台/多目标产物命名 `build/<name>-<os>-<arch>[.exe]`、`-o` 多目标用法错误、未知平台交由 go 报错；真实构建临时 module 到 linux/amd64 与 windows/amd64 并校验 ELF/PE 魔数与 `.exe` | `cmd/gsf/build.go`、`cmd/gsf/build_target.go`、`cmd/gsf/build_test.go`、`cmd/gsf/build_e2e_test.go` | T120 | `go test -count=1 -v ./cmd/gsf -run '^TestBuild(Targets\|Errors)'`；`go test -count=1 -v ./cmd/gsf -run '^TestBuild'`；`go vet ./cmd/gsf` | 已完成 |
-| T122 | 收尾：`docs/build.md` 状态改 `已实现`（回填文件布局、输出示例、验收结果，验收表头改「验收」）；`docs/README.md` 索引行去掉草稿并更新当前阶段；`docs/scaffold.md`/`docs/make.md` 命令树补 `gsf build` 引用；`docs/configuration.md` 说明 gsf build 开关是 CLI 参数；`CHANGELOG.md` 1.18.0；`docs/tasks.md` 阶段 24 迁入 `docs/archive/tasks-completed.md` 并更新 §3/§7；最终验收（cmd/gsf、scaffold、examples/app 测试、`go vet`、`gofmt`、文档链接检查与草稿检查） | `docs/build.md`、`docs/README.md`、`docs/scaffold.md`、`docs/make.md`、`docs/configuration.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`、`CHANGELOG.md` | T119–T121 | `go test -count=1 -v ./cmd/gsf -run '^TestBuild'`；`go test -count=1 -v ./scaffold -run '^(TestTemplate\|TestGenerate)$'`；`go test -count=1 -v ./examples/app/...`；`go vet ./cmd/gsf ./scaffold ./examples/app`；`test -z "$(gofmt -l .)"`；§6 文档链接检查与 `! grep -l '^> 状态：草稿' docs/*.md` | 待开始 |
 
 ### 审查整改不立项项（暂不修改 / 未来版本再考虑）
 
@@ -115,7 +103,7 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
-- 阶段 24（`gsf build` 编译与版本注入，T119–T122）进行中：T119–T121 已完成，T122 待开始；设计与默认值见 [`build.md`](build.md)。
-- 阶段 0–23（T01–T118）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+- 全部任务（T01–T122，阶段 0–24）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+- 阶段 24（`gsf build`）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 阶段 23（view）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 新需求流程：先确认设计文档（`docs/<module>.md`）→ 在本文件追加阶段任务 → 逐任务验收 → 阶段完成后迁入归档。

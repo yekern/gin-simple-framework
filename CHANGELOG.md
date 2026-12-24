@@ -2,6 +2,23 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.18.0 - 2026-12-24
+
+### 新增
+
+- **`gsf build` 编译与版本注入命令**：在项目根或任意子目录把 `./cmd/app` 编成目标平台可执行文件；固定 `CGO_ENABLED=0`，默认产物落 `build/<name>[.exe]`；支持 `--package`、`-o/--output`、`--version`、`--os`/`--arch` 与可重复 `--target os/arch` 交叉/多目标编译；版本按 `--version` > `git describe --tags --always --dirty` > `dev` 解析并通过 `-ldflags "-X main.version=<版本>"` 注入；stdout/错误/退出码契约见 `docs/build.md`。
+- **可注入版本入口**：`examples/app` 与两套脚手架模板的 `cmd/app/main.go` 改为 `var version`（默认值不变：完整版/示例 `1.0.0`、`--mini` `0.1.0`），完整版模板与示例保持字节一致；生成文件数 21/5 不变。
+
+### 变更
+
+- 根 `.gitignore` 与两套模板 `.gitignore` 增加 `build/` 忽略项。
+
+### 验证
+
+- `go test -count=1 -v ./cmd/gsf -run '^TestBuild'`；`go test -count=1 -v ./scaffold -run '^(TestTemplate|TestGenerate)$'`；`go test -count=1 -v ./examples/app/...`。
+- `go vet ./cmd/gsf ./scaffold ./examples/app`；`test -z "$(gofmt -l .)"`；§6 文档链接检查与草稿检查通过。
+- 文档同步：`docs/build.md` 状态改为 `已实现`，`docs/README.md`、`docs/scaffold.md`、`docs/make.md`、`docs/configuration.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md` 更新（阶段 24 完成并归档）。
+
 ## 1.17.0 - 2026-12-23
 
 ### 新增

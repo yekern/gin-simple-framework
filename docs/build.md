@@ -1,6 +1,6 @@
 # build 设计（`gsf build` 编译与版本注入）
 
-> 状态：已确认｜日期：2026-12-23
+> 状态：已实现｜日期：2026-12-24
 > 关联代码：`cmd/gsf/`、`examples/app/cmd/app/main.go`、`scaffold/_template/{app,mini}/cmd/app/main.go`
 > 关联文档：[scaffold.md](scaffold.md)、[make.md](make.md)、[app.md](app.md)、[console.md](console.md)
 > 确认方式：按默认决策确认（Q-01～Q-05，2026-12-23）
@@ -11,10 +11,10 @@
 
 ## 1. 背景与问题
 
-- 当前 `gsf` CLI 只有 `gsf new` 与 `gsf make <kind>`，构建靠手工执行 `go build -o myapp ./cmd/app`（见 [app.md](app.md) 与 [scaffold.md](scaffold.md)）。
+- 实现前 `gsf` CLI 只有 `gsf new` 与 `gsf make <kind>`，构建靠手工执行 `go build -o myapp ./cmd/app`（见 [app.md](app.md) 与 [scaffold.md](scaffold.md)）。
 - 交叉编译要自己记 `CGO_ENABLED=0 GOOS=... GOARCH=...`；漏掉 `CGO_ENABLED=0` 可能静默编成本地平台，或撞上 cgo 工具链错误。
 - 产物目录/命名每个项目各写各的，`.gitignore` 也各自处理，没有统一约定。
-- 版本号写死在入口源码里：完整版模板与 `examples/app` 是 `const version = "1.0.0"`，`--mini` 模板是 `app.Options{Version: "0.1.0"}`。发版时要么改源码，要么手工拼 `-ldflags`；而 `const` 根本无法被 `-X` 注入。
+- 实现前版本号写死在入口源码里：完整版模板与 `examples/app` 是 `const version = "1.0.0"`，`--mini` 模板是 `app.Options{Version: "0.1.0"}`。发版时要么改源码，要么手工拼 `-ldflags`；而 `const` 根本无法被 `-X` 注入。
 - 项目已经满足纯 Go 条件（实测证据）：
   - `CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -o /dev/null ./examples/app/cmd/app` 在 linux/amd64、linux/arm64、windows/amd64、darwin/arm64 全部通过；
   - `CGO_ENABLED=0 go list -deps ./examples/app/cmd/app | grep -c runtime/cgo` 为 0；
@@ -86,7 +86,7 @@
 - **FR-08 文档与发布**：
   - 本文件实现完成后状态改为 `已实现` 并回填实际标志、输出示例与验收结果；`docs/README.md` 挂索引；
   - [scaffold.md](scaffold.md)、[make.md](make.md) 的 CLI 命令树处补 `gsf build` 引用（不复制本文件事实）；
-  - `CHANGELOG.md` 记录一条（版本 `1.18.0`，含 `gsf build`、模板 `var version` 与 `.gitignore` 变化）；`docs/tasks.md` 记录任务切片与状态。
+  - `CHANGELOG.md` 记录一条（版本 `1.18.0`，含 `gsf build`、模板 `var version` 与 `.gitignore` 变化）；任务切片与状态先记录在 `docs/tasks.md`，阶段完成后整段迁入 `docs/archive/tasks-completed.md`。
 
 ## 5. 边界与失败
 
@@ -186,11 +186,12 @@ built build/myapp
 
 ```text
 cmd/gsf/
+├── main.go               # 注册 new/make/build 子命令
 ├── build.go              # build 子命令、flag、PreRunE 校验、runBuild、输出与子进程
-├── build_target.go       # 目标解析、重复/冲突校验、产物命名、module 名读取
+├── build_target.go       # 目标解析、重复/冲突校验、产物命名、输出路径、module 名读取
 ├── build_version.go      # 版本解析（--version / git describe / dev）与校验
-├── build_test.go         # 单元：目标解析/命名/版本/输出格式/错误契约（假执行器）
-└── build_e2e_test.go     # 真实 go build：临时 module 版本注入/默认值/交叉目标/示例项目
+├── build_test.go         # 单元：目标规划/命名/版本/输出格式/错误契约（假执行器）
+└── build_e2e_test.go     # 真实 go build：版本注入/交叉多目标/ELF/PE/示例项目
 examples/app/cmd/app/main.go                   # var version（与完整版模板字节一致）
 scaffold/_template/app/cmd/app/main.go         # var version
 scaffold/_template/mini/cmd/app/main.go        # var version
@@ -211,18 +212,20 @@ scaffold/_template/{app,mini}/.gitignore       # + build/
 | Q-04 | 多目标：可重复 `--target os/arch`；`--os`/`--arch` 只用于单目标并与 `--target` 互斥；重复目标报用法错误；默认仅宿主 |
 | Q-05 | 版本注入落点与实现：两套模板 + `examples/app` 改 `var version` 并注入 `main.version`；构建逻辑放 `cmd/gsf/`，不新增框架包、不改 `console`；错误/退出码沿用 `errors.go`；文档新增 `docs/build.md` |
 
-## 8. 验收（计划）
+## 8. 验收
 
 | 场景 | 预期 | 证据 |
 |---|---|---|
 | 参数与规划（纯单元） | 目标解析/冲突/重复/非法、`-o` 限制、产物命名规则、版本优先级与校验、stdout 展示格式、错误分类 | `go test -count=1 -v ./cmd/gsf -run '^TestBuild'` |
 | 版本注入 E2E | 临时最小 module（`var version = "1.0.0"`，无外部依赖）：`gsf build --version v9.9.9` 后运行产物输出 `v9.9.9`；未给 `--version` 时 git 仓库取 `git describe` 输出，非 git 目录回退 `dev`；不注入（`go build` 直编）仍输出 `1.0.0` | `go test -count=1 -v ./cmd/gsf -run '^TestBuildVersion'` |
 | 交叉与多目标 | 临时项目 `--target linux/amd64 --target windows/amd64` 生成 `build/<name>-linux-amd64` 与 `build/<name>-windows-amd64.exe`（ELF/PE 魔数正确）；宿主单目标输出 `build/<name>` 且可执行 | `go test -count=1 -v ./cmd/gsf -run '^TestBuildTargets'` |
-| 本仓库真实示例 | 仓库根 `gsf build --package ./examples/app/cmd/app --version v9.9.9 -o <临时路径>` 成功；产物在 `APP_NAME=my-app` 下 `--version` 输出 `my-app v9.9.9`；默认平台/版本路径通过 `go run ./cmd/gsf build ...` 复验 | `go run ./cmd/gsf build --package ./examples/app/cmd/app --version v9.9.9 -o <临时路径>`（纳入 `TestBuildE2E`） |
+| 本仓库真实示例 | 仓库根 `gsf build --package ./examples/app/cmd/app --version v9.9.9 -o <临时路径>` 成功；产物在 `APP_NAME=my-app` 下 `--version` 输出 `my-app v9.9.9`；默认宿主目标与版本注入路径由临时 module E2E 覆盖 | `go test -count=1 -v ./cmd/gsf -run '^TestBuildE2E$'`；`go test -count=1 -v ./cmd/gsf -run '^(TestBuildVersion|TestBuildTargets)$'` |
 | 模板与示例同步 | `_template/app` 与 `examples/app` 19 个非测试文件字节一致；`_template/mini` 为 `var version`；生成文件数 21/5 不变；三处 `.gitignore` 含 `build/`；未注入时示例 e2e `--version` 仍为 `my-app 1.0.0` | `go test -count=1 -v ./scaffold -run '^(TestTemplate|TestGenerate)$'`；`go test -count=1 -v ./examples/app/...` |
 | CLI 错误契约 | 无 `go.mod`、编译失败 = 退出 1 且仅 `error: `；参数类错误 = 退出 2 且含 usage；帮助退出 0 | `go test -count=1 -v ./cmd/gsf -run '^TestBuildErrors'` |
 | 静态与文档 | `go vet ./cmd/gsf ./scaffold ./examples/app`、`gofmt` 无输出；文档链接可达；`docs/build.md` 状态 `已实现`、索引/`tasks.md`/`CHANGELOG.md` 同步（`1.18.0`） | `go vet ./cmd/gsf ./scaffold ./examples/app`；`test -z "$(gofmt -l .)"`；文档链接检查 |
 
+> 验收结果（2026-12-24）：T119–T122 验收命令全部通过：`go test -count=1 -v ./cmd/gsf -run '^TestBuild'`、`go test -count=1 -v ./scaffold -run '^(TestTemplate|TestGenerate)$'`、`go test -count=1 -v ./examples/app/...`、`go vet ./cmd/gsf ./scaffold ./examples/app`、`test -z "$(gofmt -l .)"`、文档链接检查与草稿检查；无跳过的外部环境用例。
+
 ## 9. 开发任务
 
-任务切片与状态见 [`tasks.md`](tasks.md) 阶段 24：T119（可注入版本入口与模板同步）、T120（`gsf build` 本地构建与版本注入）、T121（交叉编译与多目标）、T122（文档与发布收尾）。
+任务切片与状态见 [`archive/tasks-completed.md`](archive/tasks-completed.md) 阶段 24：T119（可注入版本入口与模板同步）、T120（`gsf build` 本地构建与版本注入）、T121（交叉编译与多目标）、T122（文档与发布收尾）。

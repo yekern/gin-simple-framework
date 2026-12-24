@@ -6,7 +6,7 @@
 > 已实现改版：默认完整版 + `--mini`（T68–T70，Q-11～Q-15 已确认；2026-12-23 按 T65–T67 cobra CLI 与 T71–T72 SQLite 默认栈重新评估后落地）
 > CLI 改版已实现：cobra CLI（T65–T67，见 [make.md](make.md) 的 Q-07～Q-10）
 > 实现：`cmd/gsf/`（CLI）与 `scaffold/`（生成器 + `_template/{app,mini}` 内嵌模板）；样板 `examples/scaffold/` 已在 T54 删除
-> 关联文档：[app.md](app.md)、[console.md](console.md)
+> 关联文档：[app.md](app.md)、[console.md](console.md)、[build.md](build.md)
 > 确认方式：基线按默认决策确认（Q-01～Q-06）；模板模式改版按默认值确认 Q-11～Q-15（A 方案、`--mini` 唯一开关、排在 cobra CLI 与认证 SQLite 改版之后）；框架 `app` 装配改版决策 Q-16～Q-18 已确认（T84–T86 已实现，模板与示例已切换）
 
 ## 一句话
@@ -149,6 +149,7 @@ func Generate(ctx context.Context, opts Options) (*Result, error)
     - 已发布模块：`go install github.com/yekern/gin-simple-framework/cmd/gsf@latest`，随后 `gsf new <dir>` 正常执行 `go mod tidy`，生成的 `go.mod` 指向对应发布版本；
     - 本地源码：先执行 `go run ./cmd/gsf new --no-tidy <dir>`（或本地构建的 `gsf new --no-tidy <dir>`），避免 `go mod tidy` 在加本地 `replace` 前拉取发布版本；在生成项目的 `go.mod` 中加入 `replace github.com/yekern/gin-simple-framework => /path/to/gin-simple-framework`：若尚未写框架 `require`（通常 `(devel)` 构建即如此），补一行 `require github.com/yekern/gin-simple-framework v0.0.0`；若已由分支/commit 形态安装写入 pseudo-version，则保留该 `require` 并加 `replace`；然后再执行 `go mod tidy`/`go build`；
 - `cmd/gsf/make.go` / `cmd/gsf/make_migration.go`：`make` 父命令与 11 个生成器子命令，调用 `scaffold.Make`；`migration` 的 `--create`/`--table` 互斥；参数/flag 校验与错误分类见 [make.md](make.md) 的 CLI 设计；
+- `cmd/gsf/build.go` 等：`gsf build` 编译与版本注入子命令；命令参数、产物命名与错误契约见 [build.md](build.md)。
 - `cmd/gsf/errors.go`：`usageError` 与运行错误分类；`cmd/gsf/project.go`：向上查找 `go.mod`。
 
 ### 6.4 文件布局（CLI 改版后）
@@ -161,8 +162,13 @@ cmd/gsf/
 ├── new.go
 ├── make.go
 ├── make_migration.go
+├── build.go
+├── build_target.go
+├── build_version.go
 ├── new_test.go
-└── make_test.go
+├── make_test.go
+├── build_test.go
+└── build_e2e_test.go
 scaffold/
 ├── scaffold.go
 ├── scaffold_test.go

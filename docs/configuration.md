@@ -402,7 +402,7 @@ FILESYSTEM_PATH_STYLE=false
 
 ### 3.15 命令行与脚手架
 
-`console` 与 `cmd/gsf` 没有独立的 `CONSOLE_*` 环境变量：控制台名称来自 `APP_NAME` 或代码传入的 `console.New` 参数；内置命令复用对应模块配置（`serve` 用 `HTTP_*`，`db:*` 用 `DB_*`，`queue:work` 用 `QUEUE_*`，`schedule:*` 用 `SCHEDULE_*`）。`gsf new` 的 `--module`/`--no-tidy` 是命令行参数，不是环境变量。
+`console` 与 `cmd/gsf` 没有独立的 `CONSOLE_*` 环境变量：控制台名称来自 `APP_NAME` 或代码传入的 `console.New` 参数；内置命令复用对应模块配置（`serve` 用 `HTTP_*`，`db:*` 用 `DB_*`，`queue:work` 用 `QUEUE_*`，`schedule:*` 用 `SCHEDULE_*`）。`gsf new` 的 `--module`/`--no-tidy` 是命令行参数，不是环境变量；`gsf build` 的构建开关（`--package`/`--os`/`--arch`/`--target`/`-o`/`--version`）同样是命令行参数，不是环境变量，详见 [build.md](build.md)。
 
 ### 3.16 测试专用环境变量
 
@@ -429,3 +429,4 @@ FILESYSTEM_PATH_STYLE=false
 | 命令行 | [console.md](console.md) |
 | 应用装配 | [app.md](app.md) |
 | 脚手架 | [scaffold.md](scaffold.md) |
+| 编译与版本注入 | [build.md](build.md) |

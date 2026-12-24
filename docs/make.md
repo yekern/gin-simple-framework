@@ -4,7 +4,7 @@
 > 变更范围：`gsf` CLI 迁至 cobra 并改为 `gsf make <kind>` 子命令；拆分 `cmd/gsf` 与 `scaffold/make.go`；生成器 API 与生成文件内容不变
 > 用法示例：`examples/make/`（生成文件样板不变，含 `admin/role` 子包链）
 > 实现位置：`cmd/gsf/`（CLI）、`scaffold/`（生成器 + 内嵌模板）
-> 关联文档：[scaffold.md](scaffold.md)、[console.md](console.md)、[app.md](app.md)、[database.md](database.md)、[queue.md](queue.md)、[schedule.md](schedule.md)
+> 关联文档：[scaffold.md](scaffold.md)、[build.md](build.md)、[console.md](console.md)、[app.md](app.md)、[database.md](database.md)、[queue.md](queue.md)、[schedule.md](schedule.md)
 > 确认方式：T60–T64 按默认决策确认（Q-01～Q-06）并已实现；本次 CLI 改版按默认决策确认（Q-07～Q-10）并已实现（T65–T67）
 
 ## 一句话
@@ -25,6 +25,7 @@
   ```text
   gsf new [--module path] [--no-tidy] <dir>
   gsf make <kind> <Name> [...flags]
+  gsf build [--package path] [--os goos] [--arch goarch] [--target os/arch]... [-o path] [--version string]
   ```
 
   `<kind>` 为 `model`、`migration`、`repo`、`service`、`handler`、`job`、`task`、`command`、`factory`、`seeder`、`middleware`；`gsf make --help` 列出全部类型。
@@ -214,18 +215,19 @@ func Make(opts MakeOptions) (*MakeResult, error)
 ```text
 gsf
 ├── new [--module path] [--no-tidy] <dir>
-└── make
-    ├── model <Name>
-    ├── migration [--create table|--table table] <name>
-    ├── repo <Name>
-    ├── service <Name>
-    ├── handler <Name>
-    ├── job <Name>
-    ├── task <Name>
-    ├── command <name|TypeName>
-    ├── factory <Name>
-    ├── seeder <Name>
-    └── middleware <Name>
+├── make
+│   ├── model <Name>
+│   ├── migration [--create table|--table table] <name>
+│   ├── repo <Name>
+│   ├── service <Name>
+│   ├── handler <Name>
+│   ├── job <Name>
+│   ├── task <Name>
+│   ├── command <name|TypeName>
+│   ├── factory <Name>
+│   ├── seeder <Name>
+│   └── middleware <Name>
+└── build [--package path] [--os goos] [--arch goarch] [--target os/arch]... [-o path] [--version string]  # 见 build.md
 ```
 
 - root 命令设置 `Version` 并自定义版本模板为 `gsf <version>`；设置 `SilenceUsage`/`SilenceErrors`，由入口统一输出与映射退出码。
@@ -273,8 +275,13 @@ cmd/gsf/
 ├── new.go              # gsf new 子命令
 ├── make.go             # gsf make 父命令、生成器子命令注册、runMake
 ├── make_migration.go   # gsf make migration 的 --create/--table 与互斥校验
+├── build.go            # gsf build 子命令（详见 build.md）
+├── build_target.go
+├── build_version.go
 ├── new_test.go
-└── make_test.go
+├── make_test.go
+├── build_test.go
+└── build_e2e_test.go
 scaffold/
 ├── scaffold.go         # gsf new 项目生成（不改）
 ├── make.go             # Make 编排、MakeKind、MakeOptions/MakeResult
@@ -352,7 +359,7 @@ examples/make/
 | 场景 | 预期 | 验证 |
 |---|---|---|
 | 生成器（行为保持） | `scaffold` 拆分后 `scaffold.Make` API、错误提示与生成内容均不变；各 kind、子包、前置检查、命名/文件安全、示例字节一致与生成项目 E2E 均通过（提示改为 `gsf make model Order` 在 T66 与 CLI 同步验证） | `go test -count=1 -v ./scaffold -run '^TestMake'`；`go test -race -count=1 ./scaffold -run '^TestMakeNames$'`；`go vet ./scaffold` |
-| CLI 命令树 | `gsf --help` 列出 `new`/`make`；`gsf make` 与 `gsf make --help` 列出 11 个子命令并退出 0；`gsf make model User`、`gsf make handler admin/user`、`gsf make migration create_users`、`gsf make migration add_featured_flag --table posts` 均生成正确文件；`gsf completion bash` 成功；`gsf make:model`、`gsf list` 按未知命令退出 2；`-version` 退出 2；`--version` 精确输出 `gsf <version>` | `go test -count=1 -v ./cmd/gsf` |
+| CLI 命令树 | `gsf --help` 列出 `new`/`make`/`build`；`gsf make` 与 `gsf make --help` 列出 11 个子命令并退出 0；`gsf make model User`、`gsf make handler admin/user`、`gsf make migration create_users`、`gsf make migration add_featured_flag --table posts` 均生成正确文件；`gsf completion bash` 成功；`gsf make:model`、`gsf list` 按未知命令退出 2；`-version` 退出 2；`--version` 精确输出 `gsf <version>` | `go test -count=1 -v ./cmd/gsf` |
 | CLI 参数与错误 | 缺/多位置参数、未知子命令、未知 flag、`--create` 与 `--table` 冲突退出 2 且 stderr 含 `error: ` 与**出错命令**的 usage（冲突含中文提示；子命令缺参打印子命令 usage 而非根命令）；找不到 `go.mod`、前置缺失、目标已存在退出 1 且只含 `error: ` 无 usage；成功输出 `created ...` + 可选 `next:`；前置缺失提示 `gsf make model Order`；`gsf new` 成功输出、退出码与 `error:` 前缀保持，帮助与 usage 文本改为 cobra 格式；每次测试构造新的 root command tree | `go test -count=1 -v ./cmd/gsf -run '^(TestMake|TestNew|TestVersion)'`；`go test -count=1 -v ./scaffold -run '^TestMake'` |
 | 示例与构建 | `examples/make/` 样板不变且字节一致；`gsf` 可构建；`examples/make` 可构建 | `go test -count=1 -v ./scaffold -run '^TestMakeExamples$'`；`go build -o /dev/null ./cmd/gsf`；`go build -o /dev/null ./examples/make/...` |
 | 静态与文档 | `go vet ./scaffold ./cmd/gsf`、`gofmt` 无输出；文档相对链接可达；文档状态/任务状态与代码一致；`docs/make.md` 全文无未确认状态残留；CHANGELOG 记录 1.7.0（含破坏性命令改名、移除命令与 cobra 依赖说明） | `go vet ./scaffold ./cmd/gsf`；`test -z "$(gofmt -l .)"`；`! grep -nE '评[审]中|待[确]认' docs/make.md`；§6 文档链接检查 |

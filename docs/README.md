@@ -1,7 +1,7 @@
 # 文档索引
 
-> 当前阶段：阶段 24（`gsf build` 编译与版本注入，T119–T122）进行中（T119–T121 已完成，T122 待开始）；阶段 0–23（T01–T118，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf` 与 `view` 包）已完成。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
-> 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（T01–T118）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
+> 当前阶段：无（阶段 0–24 全部完成）；阶段 0–24（T01–T122，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view` 与 `gsf build`）已完成。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（0–24，T01–T122）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
 
 ## 设计文档
 
@@ -32,7 +32,7 @@
 | [app.md](app.md) | 单二进制应用骨架、框架 `app` 包的装配（`Options`/`App`/`New`/`Run`/`Package`）、示例结构（示例默认 SQLite/memory/database queue，无 Redis；内置模块配置即启用，`Packages` 仅自定义扩展；T84–T86 已实现） |
 | [scaffold.md](scaffold.md) | 新项目脚手架：`gsf new`（默认完整版，`--mini` 最小骨架）、内置模板与生成规则（T84–T86 框架 `app` 装配改版已实现） |
 | [make.md](make.md) | `gsf make` 代码生成（cobra CLI，已实现）：handler/service/repo/model/migration/job/task/command/seeder/factory/middleware |
-| [build.md](build.md) | `gsf build` 编译与版本注入：项目根定位、`CGO_ENABLED=0`、交叉/多目标编译、产物命名、`-ldflags -X main.version`（已确认） |
+| [build.md](build.md) | `gsf build` 编译与版本注入：项目根定位、`CGO_ENABLED=0`、交叉/多目标编译、产物命名、`-ldflags -X main.version`（已实现） |
 | [utils.md](utils.md) | 业务工具包：`str` 字符串、`collection` 切片与 map、`cast` 类型转换、`datetime` 时间 |
 
 ## 配置参考
@@ -45,8 +45,8 @@
 
 | 文档 | 用途 |
 |---|---|
-| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 24 进行中：T119–T121 已完成，T122 待开始；阶段 0–23 已完成并归档） |
-| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–23，T01–T118）的阶段总览、任务表与历史进度记录（只读） |
+| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（当前无未完成任务；阶段 0–24 已完成并归档） |
+| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–24，T01–T122）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 
 ## 使用约定

@@ -2,6 +2,26 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.24.0 - 2026-12-24
+
+### 新增
+
+- **`apidoc` 接入 `app` 装配（配置即启用）**：配置任意 `API_DOCS_*` 键后，`app.New` 在 `opts.Routes` 之后自动调用 `apidoc.Mount` 挂载文档端点（全局中间件生效，隐藏端点不进入自身 spec），自动注册 `docs:generate` 命令，`App.APIDoc` 指向解析后的 `apidoc.Config`；未配置任何 `API_DOCS_*` 键时不读取、不挂载、不注册命令，`App.APIDoc` 为 nil。
+  - 新增 `app.Options.APIDoc *apidoc.Options` 定制文档信息与安全方案（Title/Version/Description/BaseURL/SecuritySchemes），同时作用于运行时端点、Scalar 页面与 `docs:generate`；设置 `Options.APIDoc` 但未配置任意 `API_DOCS_*` 键时启动报错；非法 `API_DOCS_*` 值在 `app.New` 统一的 `env.Err()` 检查中报错。
+  - 非 `app` 项目或需自定义挂载位置/中间件时仍可手动 `apidoc.Mount` + `apidoc.Command`。
+- 新增 `app/app_test.go` `TestAPIDocAssembly`（未配置禁用、前缀启用挂载与命令导出、`Options.APIDoc` 生效、`UI=none`、非法值启动报错、`Options.APIDoc` 依赖配置报错）。
+
+### 升级须知
+
+- 若环境中残留任意 `API_DOCS_*` 键（显式空串也算），升级后 `app.New` 会自动挂载文档端点并注册 `docs:generate`；不需要文档时请删除这些键。
+- 已手动在 `Options.Commands` 注册 `apidoc.Command` 且同时配置了 `API_DOCS_*` 的项目会出现同名命令 `docs:generate` 重复注册导致启动失败，请移除手动注册（或删除 `API_DOCS_*` 键改用纯手动装配）。
+
+### 验证
+
+- `go test -count=1 -v ./app -run '^TestAPIDocAssembly$'`；`go test -count=1 ./app ./apidoc/... ./routing`。
+- `go build -o /dev/null ./examples/apidoc`；`go vet ./app ./apidoc/... ./routing ./examples/apidoc`；`test -z "$(gofmt -l app apidoc routing examples/apidoc)"`。
+- 文档同步：`docs/apidoc.md`、`docs/app.md`、`docs/configuration.md`、`docs/console.md`、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md` 更新。
+
 ## 1.23.0 - 2026-12-24
 
 ### 新增

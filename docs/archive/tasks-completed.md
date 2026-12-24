@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T156）
+# 已完成任务归档（T01–T157）
 
 > 状态：已废弃｜日期：2026-12-24
-> 说明：阶段 0–30（T01–T156）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–31（T01–T157）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–30，T01–T156）
+（原 `docs/tasks.md` §3；阶段 0–31，T01–T157）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -48,9 +48,10 @@ WebSocket整改：T136 关闭码 1013 → T137 web.Timeout 文档 → T138 房�
 Captcha：  T147 配置/接口/图片模式 → T148 行为模式 → T149 校验/一次性/并发/TTL → T150 示例/文档/CHANGELOG 收尾
 API 文档：  T151 routing 路由文档元数据 → T152 DTO Schema 反射 → T153 OpenAPI 3.0.3 生成
           → T154 配置/Scalar/运行时挂载 → T155 docs:generate CLI → T156 示例/文档/CHANGELOG 收尾
+API 文档装配：T157 apidoc 接入 app 装配（API_DOCS_* 配置即启用）
 ```
 
-## 历史任务清单（阶段 0–30）
+## 历史任务清单（阶段 0–31）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -422,8 +423,17 @@ API 文档：  T151 routing 路由文档元数据 → T152 DTO Schema 反射 →
 | T155 | CLI `docs:generate`：`apidoc.Command(r, opts)` 返回 `console.Command`（命令名 `docs:generate`，`--out` 自动建父目录写文件、默认 stdout，`--format` 仅 `json` 其他报错）；运行先 `engine.Build()`（错误透传），nil 引擎报错；复用 `Generate` + `MarshalJSON`；命令位于 `apidoc` 包内，不放入 `console/commands` | `apidoc/command.go`、`apidoc/command_test.go` | T153 | `go test -count=1 -v ./apidoc -run '^TestDocsGenerate$'` | 已完成 |
 | T156 | 收尾：`examples/apidoc` 编译通过（路由链文档元数据 + `Mount`）；`docs/apidoc.md` 状态改 `已实现`；`docs/configuration.md` 新增 `API_DOCS_*` 汇总与手动接入清单；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md`（1.23.0）同步；全量测试与静态检查 | `examples/apidoc/**`、`docs/apidoc.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T151–T155 | `go test -count=1 -v ./apidoc ./routing -run '^(TestConfig\|TestRouteDocs\|TestGenerate\|TestOperationID\|TestScalarHTML\|TestMount\|TestDocsGenerate)$'`；`go test -count=1 -v ./apidoc/internal/schema -run '^TestSchema$'`；`go build -o /dev/null ./examples/apidoc`；`go vet ./apidoc/... ./routing ./examples/apidoc`；`test -z "$(gofmt -l apidoc routing examples/apidoc)"` | 已完成 |
 
+### 阶段 31：apidoc 接入 app 装配（T157，已完成）
+
+> 设计依据：[`apidoc.md`](../apidoc.md)、[`app.md`](../app.md)、[`configuration.md`](../configuration.md)（均为 `已实现`）。配置任意 `API_DOCS_*` 键时 `app` 自动装配 apidoc（`Mount` + `docs:generate`），`App.APIDoc` 非 nil；未配置时不读取、不挂载、不注册命令；文档信息/安全方案经 `app.Options.APIDoc` 传入。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T157 | `apidoc` 接入 `app` 配置即启用：`readBuiltinConfigs` 按 `API_DOCS_` 前缀读取 `apidoc.ConfigFromEnv`（在统一 `env.Err()` 之前）；`app.Options.APIDoc *apidoc.Options` 定制文档信息/安全方案（未配置 `API_DOCS_*` 时设置报错）；`App.APIDoc *apidoc.Config`（配置时非 nil）；`New` 在 `opts.Routes` 之后调用 `apidoc.Mount(r, cfg, opts.APIDoc)`（`cfg.Logger = logger`，失败启动报错）；`docs:generate` 按配置自动注册；未配置时不读取、不挂载、不注册；`docs/apidoc.md`、`docs/app.md`、`docs/configuration.md`、`docs/console.md`、`CHANGELOG.md`（1.24.0）同步 | `app/app.go`、`app/app_test.go`、`docs/apidoc.md`、`docs/app.md`、`docs/configuration.md`、`docs/console.md`、`docs/README.md`、`CHANGELOG.md` | T151–T156、T84–T86 | `go test -count=1 -v ./app -run '^TestAPIDocAssembly$'`；`go test -count=1 ./app ./apidoc/... ./routing`；`go build -o /dev/null ./examples/apidoc`；`go vet ./app ./apidoc/... ./routing ./examples/apidoc`；`test -z "$(gofmt -l app apidoc routing examples/apidoc)"` | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- API 文档装配：`docs/apidoc.md` 已实现（阶段 31，T157 已完成并归档）。`apidoc` 按配置前缀进入 `app` 装配：任意 `API_DOCS_*` 键配置即启用，`app.New` 在 `opts.Routes` 之后自动 `apidoc.Mount` 并注册 `docs:generate`，新增 `app.Options.APIDoc` / `App.APIDoc`；未配置不读取、不挂载、不注册；`TestAPIDocAssembly` 覆盖禁用/启用/定制/UI=none/错误路径；`docs/apidoc.md`、`docs/app.md`、`docs/configuration.md`、`docs/console.md` 同步；`CHANGELOG.md` 1.24.0。
 - API 文档：`docs/apidoc.md` 已实现（阶段 30，T151–T156 已完成并归档）。新增可选独立 `apidoc` 包（`Options`/`SecurityScheme`、`Generate`/`MarshalJSON`、`Config`/`DefaultConfig`/`ConfigFromEnv`、`ScalarHTML`、`Mount`、`Command`；`routing` 新增 `RouteDocs`/`RouteResponseDoc`/`RouteErrorDoc` 与 `Route` 链式文档方法、`RouteInfo.Raw/Docs`；`apidoc/internal/schema` DTO 反射与 `apidoc/internal/openapi` 生成器）；不进入 `app` 装配；`API_DOCS_*` 仅在 `apidoc.ConfigFromEnv` 读取；`examples/apidoc` 可编译；`docs/configuration.md` 新增 `API_DOCS_*` 汇总；`CHANGELOG.md` 1.23.0。
 - Captcha：`docs/captcha.md` 已实现（阶段 29，T147–T150 已完成并归档）。新增可选独立 `captcha` 包（`Config`/`DefaultConfig`/`ConfigFromEnv`、`Payload`、`Captcha`、`New`；image 模式基于 `base64Captcha` 的 digit/char/math/audio，behavior 模式基于 `go-captcha` 的 slide/drag/click/rotate；答案存 `captcha:image:<id>`/`captcha:behavior:<id>`，`Verify` 以 `cache.Pull` 原子一次性消费；容差校验、TTL、并发安全）；不进入 `app` 装配；`examples/captcha` 可编译；`docs/configuration.md` 新增 `CAPTCHA_*` 汇总；`CHANGELOG.md` 1.22.0。
 - WebSocket 审查整改：阶段 28（T136–T146）已完成并归档。T136 统一 `Conn.Close` 接受 1013；T137 修正 `web.Timeout` 禁配理由；T138–T139、T143–T145 补齐房间隔离/背压/数据所有权/配置与子协议/Close 超时回归测试；T140–T142 修正示例、日志与写泵文档并删除未使用的 `Conn.logger`；T146 收尾（`CHANGELOG.md` 1.21.1，文档与任务表同步）。

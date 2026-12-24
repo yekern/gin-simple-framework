@@ -19,6 +19,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/yekern/gin-simple-framework/apidoc"
 	"github.com/yekern/gin-simple-framework/cache"
 	"github.com/yekern/gin-simple-framework/config"
 	"github.com/yekern/gin-simple-framework/console"
@@ -38,7 +39,7 @@ func newAppTestEnv(t *testing.T, values map[string]string) *config.Env {
 
 	prefixes := []string{
 		"APP_", "LOG_", "HTTP_", "CORS_", "SCHEDULE_",
-		"DB_", "REDIS_", "CACHE_", "QUEUE_", "FILESYSTEM_", "JWT_",
+		"DB_", "REDIS_", "CACHE_", "QUEUE_", "FILESYSTEM_", "JWT_", "API_DOCS_",
 	}
 	matches := func(key string) bool {
 		for _, prefix := range prefixes {
@@ -1560,6 +1561,189 @@ func TestConfigErrors(t *testing.T) {
 		})
 		if err == nil || !strings.Contains(err.Error(), "dup") {
 			t.Fatalf("error = %v, want duplicate command error", err)
+		}
+	})
+}
+
+func TestAPIDocAssembly(t *testing.T) {
+	ctx := context.Background()
+
+	isNotFound := func(t *testing.T, rec *httptest.ResponseRecorder) bool {
+		t.Helper()
+		return rec.Code == http.StatusNotFound || strings.Contains(rec.Body.String(), "40400")
+	}
+
+	helpOf := func(t *testing.T, a *App) string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		a.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
+		if err := a.Console.Execute(ctx, []string{"--help"}); err != nil {
+			t.Fatalf("--help: %v", err)
+		}
+		return out.String()
+	}
+
+	serve := func(t *testing.T, a *App, path string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		a.Engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec
+	}
+
+	newWithDocs := func(t *testing.T, values map[string]string, opts Options) *App {
+		t.Helper()
+		opts.Env = newAppTestEnv(t, values)
+		a, err := New(ctx, opts)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		t.Cleanup(func() { _ = a.Close() })
+		return a
+	}
+
+	t.Run("disabled without API_DOCS keys", func(t *testing.T) {
+		a := newWithDocs(t, nil, Options{})
+		if a.APIDoc != nil {
+			t.Fatalf("APIDoc = %+v, want nil", a.APIDoc)
+		}
+		if help := helpOf(t, a); strings.Contains(help, "docs:generate") {
+			t.Fatalf("help unexpectedly lists docs:generate:\n%s", help)
+		}
+		if rec := serve(t, a, "/openapi.json"); !isNotFound(t, rec) {
+			t.Fatalf("GET /openapi.json = %d %s, want not found", rec.Code, rec.Body.String())
+		}
+		if rec := serve(t, a, "/docs"); !isNotFound(t, rec) {
+			t.Fatalf("GET /docs = %d %s, want not found", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("API_DOCS prefix mounts endpoints and registers docs:generate", func(t *testing.T) {
+		a := newWithDocs(t, map[string]string{
+			"API_DOCS_PATH":      "/reference",
+			"API_DOCS_SPEC_PATH": "/spec.json",
+		}, Options{
+			Routes: func(r *routing.Engine, a *App) error {
+				r.GET("/ping", func(*web.Context) (any, error) {
+					return map[string]string{"message": "pong"}, nil
+				}).Name("ping").Summary("Ping")
+				return nil
+			},
+		})
+		if a.APIDoc == nil || a.APIDoc.Path != "/reference" || a.APIDoc.SpecPath != "/spec.json" {
+			t.Fatalf("APIDoc = %+v", a.APIDoc)
+		}
+
+		rec := serve(t, a, "/spec.json")
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+			t.Fatalf("GET /spec.json = %d %q", rec.Code, rec.Header().Get("Content-Type"))
+		}
+		if rec.Header().Get("X-Request-ID") == "" {
+			t.Fatal("global middleware not applied to docs endpoint")
+		}
+		var doc struct {
+			OpenAPI string `json:"openapi"`
+			Info    struct {
+				Title   string `json:"title"`
+				Version string `json:"version"`
+			} `json:"info"`
+			Paths map[string]any `json:"paths"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatalf("spec JSON: %v", err)
+		}
+		if doc.OpenAPI != "3.0.3" || doc.Info.Title != "API" || doc.Info.Version != "dev" {
+			t.Fatalf("doc header = %+v", doc.Info)
+		}
+		if _, ok := doc.Paths["/ping"]; !ok {
+			t.Fatalf("paths missing /ping: %#v", doc.Paths)
+		}
+		for _, hidden := range []string{"/spec.json", "/reference"} {
+			if _, ok := doc.Paths[hidden]; ok {
+				t.Fatalf("docs endpoint %q leaked into spec", hidden)
+			}
+		}
+
+		page := serve(t, a, "/reference")
+		if page.Code != http.StatusOK || !strings.HasPrefix(page.Header().Get("Content-Type"), "text/html") {
+			t.Fatalf("GET /reference = %d %q", page.Code, page.Header().Get("Content-Type"))
+		}
+		if body := page.Body.String(); !strings.Contains(body, `data-url="/spec.json"`) || !strings.Contains(body, "<title>API</title>") {
+			t.Fatalf("scalar page = %s", body)
+		}
+
+		if help := helpOf(t, a); !strings.Contains(help, "docs:generate") {
+			t.Fatalf("help missing docs:generate:\n%s", help)
+		}
+		target := filepath.Join(t.TempDir(), "nested", "openapi.json")
+		var out, errOut bytes.Buffer
+		a.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
+		if err := a.Console.Execute(ctx, []string{"docs:generate", "--out", target}); err != nil {
+			t.Fatalf("docs:generate: %v (stderr=%q)", err, errOut.String())
+		}
+		data, err := os.ReadFile(target)
+		if err != nil {
+			t.Fatalf("read generated file: %v", err)
+		}
+		var generated struct {
+			Paths map[string]any `json:"paths"`
+		}
+		if err := json.Unmarshal(data, &generated); err != nil {
+			t.Fatalf("generated JSON: %v", err)
+		}
+		if _, ok := generated.Paths["/ping"]; !ok {
+			t.Fatalf("generated paths missing /ping: %#v", generated.Paths)
+		}
+	})
+
+	t.Run("custom APIDoc options apply to runtime and CLI", func(t *testing.T) {
+		a := newWithDocs(t, map[string]string{"API_DOCS_UI": "scalar"}, Options{
+			APIDoc: &apidoc.Options{Title: "Custom Docs", Version: "9.9.9"},
+		})
+		rec := serve(t, a, "/openapi.json")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /openapi.json = %d %s", rec.Code, rec.Body.String())
+		}
+		if body := rec.Body.String(); !strings.Contains(body, `"title": "Custom Docs"`) || !strings.Contains(body, `"version": "9.9.9"`) {
+			t.Fatalf("spec = %s", body)
+		}
+		page := serve(t, a, "/docs")
+		if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "<title>Custom Docs</title>") {
+			t.Fatalf("GET /docs = %d %s", page.Code, page.Body.String())
+		}
+		var out, errOut bytes.Buffer
+		a.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
+		if err := a.Console.Execute(ctx, []string{"docs:generate"}); err != nil {
+			t.Fatalf("docs:generate: %v", err)
+		}
+		if !strings.Contains(out.String(), `"title": "Custom Docs"`) || !strings.Contains(out.String(), `"version": "9.9.9"`) {
+			t.Fatalf("cli output = %s", out.String())
+		}
+	})
+
+	t.Run("UI none registers spec only", func(t *testing.T) {
+		a := newWithDocs(t, map[string]string{"API_DOCS_UI": "none"}, Options{})
+		if rec := serve(t, a, "/openapi.json"); rec.Code != http.StatusOK {
+			t.Fatalf("GET /openapi.json = %d", rec.Code)
+		}
+		if rec := serve(t, a, "/docs"); !isNotFound(t, rec) {
+			t.Fatalf("GET /docs = %d %s, want not found", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("invalid API_DOCS value fails startup", func(t *testing.T) {
+		_, err := New(ctx, Options{Env: newAppTestEnv(t, map[string]string{"API_DOCS_UI": "swagger"})})
+		if err == nil || !strings.Contains(err.Error(), "API_DOCS_UI") {
+			t.Fatalf("error = %v, want API_DOCS_UI error", err)
+		}
+	})
+
+	t.Run("APIDoc options require API_DOCS config", func(t *testing.T) {
+		_, err := New(ctx, Options{
+			Env:    newAppTestEnv(t, nil),
+			APIDoc: &apidoc.Options{Title: "Custom"},
+		})
+		if err == nil || !strings.Contains(err.Error(), "API_DOCS_") {
+			t.Fatalf("error = %v, want API_DOCS_* requirement error", err)
 		}
 	})
 }

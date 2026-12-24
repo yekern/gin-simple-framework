@@ -1,7 +1,7 @@
 # 文档索引
 
-> 当前阶段：阶段 30 apidoc（T151–T156）已完成；阶段 0–30（T01–T156，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event`、`gsf build`、`websocket` 及阶段 28 websocket 审查整改、`captcha`、`apidoc`）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
-> 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（0–30，T01–T156）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
+> 当前阶段：阶段 31 apidoc 接入 `app` 装配（T157）已完成；阶段 0–31（T01–T157，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event`、`gsf build`、`websocket` 及阶段 28 websocket 审查整改、`captcha`、`apidoc`、`apidoc` app 装配）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（0–31，T01–T157）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
 
 ## 设计文档
 
@@ -15,7 +15,7 @@
 | [validation.md](validation.md) | go-playground/validator 封装、`binding` tag、错误翻译 |
 | [web.md](web.md) | gin 增强 Context、Wrap、中间件、CORS、HTTP Server |
 | [routing.md](routing.md) | gin 路由增强：Route 链式、命名路由、约束、Resource、Without、Build |
-| [apidoc.md](apidoc.md) | API 文档：路由链文档元数据、DTO 反射生成 OpenAPI 3.0.3、Scalar UI、docs:generate（已实现） |
+| [apidoc.md](apidoc.md) | API 文档：路由链文档元数据、DTO 反射生成 OpenAPI 3.0.3、Scalar UI、docs:generate；配置任意 `API_DOCS_*` 时由 `app` 自动装配（已实现） |
 | [database.md](database.md) | GORM 连接管理器、DSN、日志、迁移、Factory/Faker/Seeder |
 | [schema.md](schema.md) | 自研 Schema 构建器（MySQL/PostgreSQL/SQLite） |
 | [sql-dialect.md](sql-dialect.md) | 跨模块 SQL 方言适配器：`database.Dialect` 方言识别、标识符引用、占位符重写、能力判断（已实现） |
@@ -34,7 +34,7 @@
 | [websocket.md](websocket.md) | 可选 WebSocket 连接与房间广播：基于 gorilla/websocket 的连接封装、心跳、慢客户端策略、Hub 房间广播（已实现） |
 | [filesystem.md](filesystem.md) | 本地/S3 文件系统、多磁盘管理器、驱动注册表 |
 | [console.md](console.md) | 自定义命令行与框架自带命令 |
-| [app.md](app.md) | 单二进制应用骨架、框架 `app` 包的装配（`Options`/`App`/`New`/`Run`/`Package`）、示例结构（示例默认 SQLite/memory/database queue，无 Redis；内置模块配置即启用，`Packages` 仅自定义扩展；T84–T86 已实现） |
+| [app.md](app.md) | 单二进制应用骨架、框架 `app` 包的装配（`Options`/`App`/`New`/`Run`/`Package`）、示例结构（示例默认 SQLite/memory/database queue，无 Redis；内置模块配置即启用（含 `API_DOCS_*` 启用 apidoc），`Packages` 仅自定义扩展；T84–T86 已实现） |
 | [scaffold.md](scaffold.md) | 新项目脚手架：`gsf new`（默认完整版，`--mini` 最小骨架）、内置模板与生成规则（T84–T86 框架 `app` 装配改版已实现） |
 | [make.md](make.md) | `gsf make` 代码生成（cobra CLI，已实现）：handler/service/repo/model/migration/job/task/command/seeder/factory/middleware |
 | [build.md](build.md) | `gsf build` 编译与版本注入：项目根定位、`CGO_ENABLED=0`、交叉/多目标编译、产物命名、`-ldflags -X main.version`（已实现） |

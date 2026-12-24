@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/yekern/gin-simple-framework/apidoc"
 	"github.com/yekern/gin-simple-framework/cache"
 	"github.com/yekern/gin-simple-framework/config"
 	"github.com/yekern/gin-simple-framework/console"
@@ -53,6 +54,9 @@ type Options struct {
 	Jobs []any
 	// Seeders 是填充器列表（seeders.All()，需要配置 Database：任意 DB_* 键）。
 	Seeders []database.Seeder
+	// APIDoc 定制 OpenAPI 文档信息与安全方案（Title/Version/Description/BaseURL/SecuritySchemes）。
+	// 仅在配置任意 API_DOCS_* 键时生效；nil 使用 apidoc 默认值（Title "API"、Version "dev"）。
+	APIDoc *apidoc.Options
 	// Commands 返回业务自定义命令（依赖从 App 取）。
 	Commands func(a *App) []console.Command
 	// Configure 在所有组件和命令装配完成后调用，用于最后的校验或调整。
@@ -73,6 +77,7 @@ type App struct {
 	Queue      *queue.Queue        // 配置了任意 QUEUE_* 键时非 nil
 	Filesystem *filesystem.Manager // 始终装配（默认 local）
 	Schedule   *schedule.Schedule  // 核心模块，始终可用
+	APIDoc     *apidoc.Config      // 配置了任意 API_DOCS_* 键时非 nil（已挂载文档端点并注册 docs:generate）
 
 	Engine  *routing.Engine
 	Server  *web.Server
@@ -84,14 +89,16 @@ type App struct {
 
 // builtinConfigs 保存按配置读取的内置模块配置及启用判定。
 type builtinConfigs struct {
-	dbConfigured    bool
-	db              database.Config
-	redisNeeded     bool
-	redis           redis.Config
-	cache           cache.Config
-	queueConfigured bool
-	queue           queue.Config
-	filesystem      filesystem.Config
+	dbConfigured      bool
+	db                database.Config
+	redisNeeded       bool
+	redis             redis.Config
+	cache             cache.Config
+	queueConfigured   bool
+	queue             queue.Config
+	filesystem        filesystem.Config
+	apiDocsConfigured bool
+	apiDocs           apidoc.Config
 }
 
 // readBuiltinConfigs 读取内置模块配置。未配置的 DB/Queue 不读取也不校验；
@@ -102,6 +109,10 @@ func readBuiltinConfigs(env *config.Env) builtinConfigs {
 		queueConfigured: env.HasPrefix("QUEUE_"),
 		cache:           cache.ConfigFromEnv(env),
 		filesystem:      filesystem.ConfigFromEnv(env),
+	}
+	cfg.apiDocsConfigured = env.HasPrefix("API_DOCS_")
+	if cfg.apiDocsConfigured {
+		cfg.apiDocs = apidoc.ConfigFromEnv(env)
 	}
 	if cfg.dbConfigured {
 		cfg.db = database.ConfigFromEnv(env)
@@ -120,7 +131,8 @@ func readBuiltinConfigs(env *config.Env) builtinConfigs {
 
 // New 装配应用。核心组件始终初始化；内置模块按配置自动装配：
 // 任意 DB_* 键装配 Database，任意 REDIS_* 键或 cache/queue 选择 redis 驱动时装配 Redis，
-// 任意 QUEUE_* 键装配 Queue；Cache 与 Filesystem 始终装配。Options.Packages 仅用于自定义扩展：
+// 任意 QUEUE_* 键装配 Queue，任意 API_DOCS_* 键装配 API 文档（挂载端点并注册 docs:generate）；
+// Cache 与 Filesystem 始终装配。Options.Packages 仅用于自定义扩展：
 // Configure 先于统一 env.Err()，Init 在内置模块之后按列表顺序执行。
 func New(ctx context.Context, opts Options) (*App, error) {
 	env := opts.Env
@@ -136,6 +148,10 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	corsCfg := web.CORSConfigFromEnv(env)
 	schedCfg := schedule.ConfigFromEnv(env)
 	builtins := readBuiltinConfigs(env)
+	docsOpts := apidoc.Options{}
+	if opts.APIDoc != nil {
+		docsOpts = *opts.APIDoc
+	}
 
 	seen := make(map[string]bool, len(opts.Packages))
 	for _, m := range opts.Packages {
@@ -209,6 +225,9 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	}
 	if (len(opts.Jobs) > 0 || opts.QueueEvents != nil) && !builtins.queueConfigured {
 		return fail(errors.New("Options.Jobs / QueueEvents 需要配置 Queue（任意 QUEUE_* 环境变量）"))
+	}
+	if opts.APIDoc != nil && !builtins.apiDocsConfigured {
+		return fail(errors.New("Options.APIDoc 需要配置 API 文档（任意 API_DOCS_* 环境变量）"))
 	}
 
 	// 5. 按固定顺序装配内置模块：Database → Redis → Cache → Queue → Filesystem，
@@ -316,6 +335,14 @@ func New(ctx context.Context, opts Options) (*App, error) {
 			return fail(fmt.Errorf("路由注册失败: %w", err))
 		}
 	}
+	if builtins.apiDocsConfigured {
+		docsCfg := builtins.apiDocs
+		docsCfg.Logger = logger
+		if err := apidoc.Mount(r, docsCfg, docsOpts); err != nil {
+			return fail(fmt.Errorf("API 文档初始化失败: %w", err))
+		}
+		a.APIDoc = &docsCfg
+	}
 
 	// 9. Console：核心命令 + 条件内置命令 + 自定义 CommandPackage 命令 + 业务命令
 	c := console.New(appCfg.Name, opts.Version, logger)
@@ -336,6 +363,9 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	}
 	if a.Queue != nil {
 		cmds = append(cmds, consolecommands.QueueWork(a.Queue))
+	}
+	if builtins.apiDocsConfigured {
+		cmds = append(cmds, apidoc.Command(a.Engine, docsOpts))
 	}
 	for _, m := range opts.Packages {
 		if cm, ok := m.(CommandPackage); ok {

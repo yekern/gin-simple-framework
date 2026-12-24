@@ -5,15 +5,15 @@
 > 模块装配：内置模块「配置即启用」，不再提供 `Database()/Redis()/Cache()/Queue()/Filesystem()` 构造函数；`Packages` 仅保留给开发者自定义扩展（见「配置即启用」）
 > 默认栈：SQLite + memory cache + database queue + local filesystem + 数据库 `refresh_tokens`（无 Redis 默认依赖）；默认迁移同时包含 `cache_entries`（切换 `CACHE_DRIVER=database` 即可用，无需另写迁移）
 > 用法示例：`examples/app/`
-> 关联文档：[config.md](config.md)、[logging.md](logging.md)、[web.md](web.md)、[routing.md](routing.md)、[database.md](database.md)、[redis.md](redis.md)、[cache.md](cache.md)、[queue.md](queue.md)、[schedule.md](schedule.md)、[auth.md](auth.md)、[filesystem.md](filesystem.md)、[console.md](console.md)、[validation.md](validation.md)、[i18n.md](i18n.md)
+> 关联文档：[config.md](config.md)、[logging.md](logging.md)、[web.md](web.md)、[routing.md](routing.md)、[database.md](database.md)、[redis.md](redis.md)、[cache.md](cache.md)、[queue.md](queue.md)、[schedule.md](schedule.md)、[auth.md](auth.md)、[filesystem.md](filesystem.md)、[console.md](console.md)、[validation.md](validation.md)、[i18n.md](i18n.md)、[apidoc.md](apidoc.md)
 
 ## 一句话
 
 **一个二进制 + 一份 `Options` 装配 + console 子命令决定进程角色**（参考 laravel-go 的 `laravel.Options` / `laravel.Run`）：
 
 - 所有角色都是同一个二进制的子命令：不带参数（默认 `serve`）、`serve`、`queue:work`、`schedule:run`、`schedule:work`、`db:*`、业务自定义命令；
-- 装配只写在一处：框架 `app` 包的 `Options` + `New`（`github.com/yekern/gin-simple-framework/app`）。`main.go` 只填 `Options` 并调用 `app.Run`，不写装配流程；生成项目不拷贝 `internal/application`；核心模块（config/logging/i18n/validation/web/console/schedule）不依赖任何外部服务，内置模块按配置自动装配（`DB_*`/`REDIS_*`/`QUEUE_*` 前缀存在才装配 Database/Redis/Queue，Cache/Filesystem 始终装配默认 memory/local），**不配置 MySQL/Redis 也能启动只提供 API 的服务**；`Options.Packages` 仅用于自定义扩展；`auth`/JWT 不属于应用骨架，需要时由业务手动构造并注入；
-- 每个子系统在 `Options` 里有一个明确的注册入口（`Routes`、`Jobs`、`Commands`、`Schedule`、`QueueEvents`、`Messages`、`Validation`、`Configure`），新增功能改 `Options` 或新增文件，不再往 `main` 里堆 `if`/`switch` 和连接初始化。
+- 装配只写在一处：框架 `app` 包的 `Options` + `New`（`github.com/yekern/gin-simple-framework/app`）。`main.go` 只填 `Options` 并调用 `app.Run`，不写装配流程；生成项目不拷贝 `internal/application`；核心模块（config/logging/i18n/validation/web/console/schedule）不依赖任何外部服务，内置模块按配置自动装配（`DB_*`/`REDIS_*`/`QUEUE_*` 前缀存在才装配 Database/Redis/Queue，`API_DOCS_*` 前缀存在才装配 API 文档端点与 `docs:generate`，Cache/Filesystem 始终装配默认 memory/local），**不配置 MySQL/Redis 也能启动只提供 API 的服务**；`Options.Packages` 仅用于自定义扩展；`auth`/JWT 不属于应用骨架，需要时由业务手动构造并注入；
+- 每个子系统在 `Options` 里有一个明确的注册入口（`Routes`、`Jobs`、`Commands`、`Schedule`、`QueueEvents`、`Messages`、`Validation`、`APIDoc`、`Configure`），新增功能改 `Options` 或新增文件，不再往 `main` 里堆 `if`/`switch` 和连接初始化。
 
 与 laravel-go 的差别：配置仍按模块通过 `config.Env` 读取（不设全局大 `Config`），路由/控制器仍是我们自己的 `routing.Engine`（gin 之上）+ `(any, error)` 处理器，不引入包注册表/依赖注入容器/scope 单例。
 
@@ -201,6 +201,7 @@ type Options struct {
 	QueueEvents func(q *queue.Queue) *queue.Queue        // 队列成功/失败/重试/死信回调（需配置 Queue：任意 QUEUE_* 键）
 	Jobs        []any                                    // 队列作业类型（需配置 Queue）
 	Seeders     []database.Seeder                        // 数据填充器（需配置 Database：任意 DB_* 键）
+	APIDoc      *apidoc.Options                           // 文档信息/安全方案（需配置 API_DOCS_*：任意键；nil 用默认值）
 	Commands    func(a *App) []console.Command           // 业务自定义命令
 	Configure   func(a *App) error                       // 全部装配完成后的最后调整/校验
 }
@@ -218,6 +219,7 @@ type App struct {
 	Queue      *queue.Queue        // 配置了任意 QUEUE_* 键时非 nil
 	Filesystem *filesystem.Manager // 始终装配（默认 local）
 	Schedule   *schedule.Schedule  // 核心模块，始终可用（Locker/Queue 视启用情况为 nil 或实例）
+	APIDoc     *apidoc.Config      // 配置了任意 API_DOCS_* 键时非 nil（已挂载文档端点并注册 docs:generate）
 
 	Engine  *routing.Engine
 	Server  *web.Server
@@ -230,15 +232,15 @@ type App struct {
 
 `New(ctx, opts)` 的装配顺序固定（任一步失败都会关闭已打开资源并返回错误）：
 
-1. `config.NewEnv(".env")`（或 `opts.Env`）→ 读核心配置（`APP_*`/`LOG_*`/`HTTP_*`/`CORS_*`/`SCHEDULE_*`）与内置模块配置（按配置前缀判定：`DB_*`/`QUEUE_*` 未配置不读取；Cache/Filesystem 始终读取；Redis 在出现 `REDIS_*` 或 cache/queue 选 redis 驱动时读取）；校验自定义 `opts.Packages`（nil/无名/重名报错）→ **for 循环**每个自定义包 `m.Configure(env)` → 统一检查一次 `env.Err()`；
+1. `config.NewEnv(".env")`（或 `opts.Env`）→ 读核心配置（`APP_*`/`LOG_*`/`HTTP_*`/`CORS_*`/`SCHEDULE_*`）与内置模块配置（按配置前缀判定：`DB_*`/`QUEUE_*`/`API_DOCS_*` 未配置不读取；Cache/Filesystem 始终读取；Redis 在出现 `REDIS_*` 或 cache/queue 选 redis 驱动时读取）；校验自定义 `opts.Packages`（nil/无名/重名报错）→ **for 循环**每个自定义包 `m.Configure(env)` → 统一检查一次 `env.Err()`；
 2. `logging.New` → 得到 logger；不在 `New` 里改全局 `slog.Default`（测试友好）；`Run` 在成功创建 `app` 后调用 `slog.SetDefault(app.Logger)`；
 3. `i18n.New` + `opts.Messages` → `validation.New(WithTranslator, WithDefaultLocale)` + `opts.Validation` → 赋给 `webCfg.Validator`、`webCfg.Logger = logger`、`webCfg.Server.Logger = logger`；
-4. 校验注册项依赖：`Seeders` 非空要求 Database 已配置（任意 `DB_*` 键），`Jobs`/`QueueEvents` 非空要求 Queue 已配置（任意 `QUEUE_*` 键），否则返回错误并关闭已开资源；
+4. 校验注册项依赖：`Seeders` 非空要求 Database 已配置（任意 `DB_*` 键），`Jobs`/`QueueEvents` 非空要求 Queue 已配置（任意 `QUEUE_*` 键），`APIDoc` 非 nil 要求 API 文档已配置（任意 `API_DOCS_*` 键），否则返回错误并关闭已开资源；
 5. 按固定顺序装配内置模块：Database（已配置时）→ Redis（需要时）→ Cache（始终）→ Queue（已配置时）→ Filesystem（始终）；打开的资源用 `a.OnClose` 登记关闭；mysql/postgres 与 Redis 不在 `Open` 建立连接，SQLite 仍由驱动在 `database.Open` 初始化；任一模块失败即按已登记关闭栈逆序清理并返回错误；
 6. **for 循环**按列表顺序执行自定义包 `m.Init(ctx, app)`（此时内置模块已装配，可访问 `a.DB`/`a.Cache` 等）；失败按关闭栈逆序清理；
 7. `schedule.New`（全局 `APP_TIMEZONE`/`APP_ENV`；`a.Redis != nil` 才装 Locker，`a.Queue` 可为 nil）→ `opts.Schedule` → `Check`；无外部依赖也能工作（仅限制使用 Locker/Job 任务）；
-8. `routing.New(webCfg)`（gin 模式/代理/validator/Recovery/logger）→ `web.CORS(corsCfg)` 校验并构造跨域中间件 → 全局中间件 `RequestID`/`AccessLog`/`CORS`/`Locale` → `web.NewServer` → `opts.Routes(r, a)`（返回 error 则启动失败，例如业务手动构造的 auth guard 校验失败）；
-9. `console.New` → 注册核心命令（`HTTPServe`、`RouteList(a.Engine)`、`ScheduleRun`、`ScheduleWork`）→ 按配置条件注册内置命令（`a.DB != nil` 时 `db:*`，`a.Queue != nil` 时 `queue:work`）→ **for 循环**调用实现 `CommandPackage` 的自定义包 `Commands(a)` → 再注册 `opts.Commands(a)` → 最后执行 `opts.Configure(a)`（可选）。
+8. `routing.New(webCfg)`（gin 模式/代理/validator/Recovery/logger）→ `web.CORS(corsCfg)` 校验并构造跨域中间件 → 全局中间件 `RequestID`/`AccessLog`/`CORS`/`Locale` → `web.NewServer` → `opts.Routes(r, a)`（返回 error 则启动失败，例如业务手动构造的 auth guard 校验失败）→ 若配置了任意 `API_DOCS_*` 键：`apidoc.Mount(r, cfg, opts.APIDoc)`（`cfg.Logger = logger`，失败启动报错）并赋 `a.APIDoc`；
+9. `console.New` → 注册核心命令（`HTTPServe`、`RouteList(a.Engine)`、`ScheduleRun`、`ScheduleWork`）→ 按配置条件注册内置命令（`a.DB != nil` 时 `db:*`，`a.Queue != nil` 时 `queue:work`，`API_DOCS_*` 已配置时 `docs:generate`）→ **for 循环**调用实现 `CommandPackage` 的自定义包 `Commands(a)` → 再注册 `opts.Commands(a)` → 最后执行 `opts.Configure(a)`（可选）。
 
 ```go
 func Run(ctx context.Context, args []string, opts Options) int {
@@ -279,20 +281,21 @@ func Run(ctx context.Context, args []string, opts Options) int {
 | `cache` | 始终装配（默认 `CACHE_DRIVER=memory`） | 使用 memory，无需外部依赖 | `CACHE_DRIVER=database` 需要 database 已配置；`redis` 需要 Redis（会自动启用）；否则启动报错 |
 | `queue` | 出现任意 `QUEUE_*` 键 | `App.Queue == nil`；不注册 `queue:work` | `QUEUE_DRIVER=database` 需要 database 已配置；`redis` 自动启用 Redis；`Jobs`/`QueueEvents` 非空但 queue 未配置启动报错；`QUEUE_*` 未设 `QUEUE_DRIVER` 时沿用默认 `redis` |
 | `filesystem` | 始终装配（默认 local 磁盘 `storage/app`） | 使用本地默认磁盘，无需外部依赖 | `FILESYSTEM_*` 配置非法或 driver 依赖缺失时启动报错 |
+| `apidoc` | 出现任意 `API_DOCS_*` 环境变量键 | `App.APIDoc == nil`；不挂载文档端点；不注册 `docs:generate`；`apidoc.ConfigFromEnv` 不被调用 | 配置非法（路径/UI/JS URL）在 `env.Err()` 启动报错；`Options.APIDoc` 非 nil 但未配置 `API_DOCS_*` 启动报错 |
 
-- 未配置的 `DB`/`Redis`/`Queue` 为 `nil`；`Cache`/`Filesystem` 始终非 nil，`Schedule` 始终可用，调度锁/队列派发仅在对应模块非 nil 时启用。
-- 配置读取随判定走：未配置的 DB/Queue 不校验、不打开、不产生 `env.Err()`；已配置模块的非法键仍在启动时一次报错。mysql/postgres 与 Redis 连接仍为惰性（首次使用报错）；SQLite 仍由驱动在 `Open` 初始化。
-- 命令注册随配置走：`db:*` 仅在 database 已配置时注册，`queue:work` 仅在 queue 已启用时注册；`serve`/`route:list`/`schedule:run`/`schedule:work` 始终注册。
-- 简单 API（没有 `DB_*`/`REDIS_*`/`QUEUE_*` 配置）只使用 memory cache 与 local filesystem；`App.DB`/`Redis`/`Queue` 为 nil，`--help` 只列核心命令。
+- 未配置的 `DB`/`Redis`/`Queue`/`APIDoc` 为 `nil`；`Cache`/`Filesystem` 始终非 nil，`Schedule` 始终可用，调度锁/队列派发仅在对应模块非 nil 时启用。
+- 配置读取随判定走：未配置的 DB/Queue/API_DOCS 不校验、不打开、不产生 `env.Err()`；已配置模块的非法键仍在启动时一次报错。mysql/postgres 与 Redis 连接仍为惰性（首次使用报错）；SQLite 仍由驱动在 `Open` 初始化。
+- 命令注册随配置走：`db:*` 仅在 database 已配置时注册，`queue:work` 仅在 queue 已启用时注册，`docs:generate` 仅在 apidoc 已启用时注册；`serve`/`route:list`/`schedule:run`/`schedule:work` 始终注册。
+- 简单 API（没有 `DB_*`/`REDIS_*`/`QUEUE_*` 配置）只使用 memory cache 与 local filesystem；`App.DB`/`Redis`/`Queue` 为 nil，`--help` 只列核心命令；需要 API 文档时配置任意 `API_DOCS_*` 键即自动挂载端点并注册 `docs:generate`。
 
 **装配顺序**
 
 1. 读取核心配置与内置模块配置；校验自定义 `Options.Packages` 列表（nil/无名/重名返回错误），调用每个自定义包的 `m.Configure(env)`；统一检查一次 `env.Err()`；
 2. 初始化 logger、i18n、validation；
-3. 校验注册项依赖：`Seeders` 需要 database 已配置，`Jobs`/`QueueEvents` 需要 queue 已启用；
+3. 校验注册项依赖：`Seeders` 需要 database 已配置，`Jobs`/`QueueEvents` 需要 queue 已启用，`Options.APIDoc` 需要 apidoc 已启用（任意 `API_DOCS_*` 键）；
 4. 按固定顺序装配内置模块：Database（已配置时）→ Redis（需要时）→ Cache（始终）→ Queue（已配置时）→ Filesystem（始终）；失败按已打开资源逆序关闭；
 5. 按 `Options.Packages` 列表顺序执行自定义包 `m.Init(ctx, app)`（此时内置模块已装配，可访问 `a.DB`/`a.Cache` 等）；失败按关闭栈逆序清理；
-6. 装配 schedule、routing、console（核心命令 + 条件内置命令 + 自定义 `CommandPackage` 命令 + `Options.Commands`）；
+6. 装配 schedule、routing、console（核心命令 + 条件内置命令 + 自定义 `CommandPackage` 命令 + `Options.Commands`）；routing 阶段在 `Options.Routes` 之后按 `API_DOCS_*` 自动挂载 apidoc 端点并注册 `docs:generate`；
 7. 执行 `Options.Configure(a)`。
 
 **自定义扩展入口（保留 `Packages`）**
@@ -327,7 +330,7 @@ HTTP_PORT=8080
 
 `./app` 即可启动；此时 `./app --help` 只列 `serve`、`route:list`、`schedule:run`、`schedule:work`，没有 `db:*`/`queue:work` 命令，`App.DB`/`Redis`/`Queue` 为 nil，`App.Cache`（memory）与 `App.Filesystem`（local）非 nil。日志默认仍写 `storage/logs` 并输出 console（没有外部依赖）。
 
-启用某个外部模块只需要它的配置：`DB_*` 启用 Database，`REDIS_*` 启用 Redis，`QUEUE_*` 启用 Queue；Cache/Filesystem 始终装配，`CACHE_DRIVER`/`FILESYSTEM_DRIVER` 只选择驱动。Cache 选 `redis` 或已配置 Queue 选 `redis` 时会自动启用 Redis；Cache/Queue 选 `database` 但未配置 `DB_*` 时启动失败并关闭已打开资源。**认证（JWT）不在框架装配里**：没有用户概念的系统不用引入，需要时在业务路由/服务里手动构造 guard。
+启用某个外部模块只需要它的配置：`DB_*` 启用 Database，`REDIS_*` 启用 Redis，`QUEUE_*` 启用 Queue，`API_DOCS_*` 启用 apidoc（自动挂载文档端点并注册 `docs:generate`）；Cache/Filesystem 始终装配，`CACHE_DRIVER`/`FILESYSTEM_DRIVER` 只选择驱动。Cache 选 `redis` 或已配置 Queue 选 `redis` 时会自动启用 Redis；Cache/Queue 选 `database` 但未配置 `DB_*` 时启动失败并关闭已打开资源。**认证（JWT）不在框架装配里**：没有用户概念的系统不用引入，需要时在业务路由/服务里手动构造 guard。
 
 ### 路由如何接入
 
@@ -412,6 +415,7 @@ JWT_SECRET=change-me-to-a-long-random-secret-at-least-32-bytes
 | `CACHE_*` | [cache.md](cache.md) |
 | `QUEUE_*` | [queue.md](queue.md) |
 | `FILESYSTEM_*` | [filesystem.md](filesystem.md) |
+| `API_DOCS_*` | [apidoc.md](apidoc.md) |
 | `JWT_*` | [auth.md](auth.md) |
 | `SCHEDULE_*` | [schedule.md](schedule.md) |
 
@@ -421,7 +425,7 @@ JWT_SECRET=change-me-to-a-long-random-secret-at-least-32-bytes
 - 必需项只有未设就无法启动的：如 MySQL/PostgreSQL 的 `DB_DATABASE`；`JWT_SECRET` 只在业务手动接入 auth 时由业务代码 `Require`（应用骨架不读）；其它键缺失都用默认值；
 - 覆盖项只在需要改变默认值时添加：如 `REDIS_CONNECTIONS`/DB 划分、`REDIS_PASSWORD`、`CORS_ALLOWED_ORIGINS`、`HTTP_HOST`/`HTTP_PORT`、`LOG_LEVEL`、驱动切换、多数据源/多磁盘/多 Redis 连接等；
 - 调试开关只有全局 `APP_DEBUG`：web 的 gin 模式/错误回显、database 的 SQL 详细日志与参数值、redis 的命令调试日志都由它派生；`LOG_LEVEL` 是独立的日志最低级别（默认 `info`），不随 `APP_DEBUG` 改变；不再有 `HTTP_MODE`、`DB_LOG_SQL_VALUES`；
-- 配置读取随启用判定：未配置 `DB_*`/`QUEUE_*` 时不读取也不校验对应键；任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算已配置（残留旧键会启用模块并可能校验失败）；Cache/Filesystem 始终读取；`JWT_*` 仅在业务代码手动接入 auth 时读取；已配置模块的必需项缺失会阻止启动；`CORS_*` 属核心 web 配置，非法值在 `env.Err()` 中体现；
+- 配置读取随启用判定：未配置 `DB_*`/`QUEUE_*`/`API_DOCS_*` 时不读取也不校验对应键；任意 `DB_*`/`REDIS_*`/`QUEUE_*`/`API_DOCS_*` 键都算已配置（残留旧键会启用模块并可能校验失败）；Cache/Filesystem 始终读取；`JWT_*` 仅在业务代码手动接入 auth 时读取；已配置模块的必需项缺失会阻止启动；`CORS_*` 属核心 web 配置，非法值在 `env.Err()` 中体现；
 - 简单 API 只保留核心配置（`APP_*`、`LOG_*`、`HTTP_*`、`CORS_*`、`SCHEDULE_*`），甚至可以完全不写 `.env`（全部走默认值）；不配置 `DB_*`/`REDIS_*`/`QUEUE_*` 等外部模块键；
 - `Options.Env` 可注入自定义 `*config.Env`（测试用）；配置结构本身仍由各模块 `ConfigFromEnv` 提供。
 

@@ -168,7 +168,7 @@ func New(cfg Config, c *cache.Cache) (Captcha, error)
   - `slide`：`x` 或 `x,y`；只给 `x` 时 `y` 取预期值；用 `slide.Validate(x, y, targetX, targetY, tolerance)`；
   - `drag`：必须 `x,y` 两个坐标；
   - `click`：有序点击中心 `x0,y0,x1,y1,...`，数量必须等于目标点数；逐点用 `click.Validate(x, y, dot.X, dot.Y, dot.Width, dot.Height, tolerance)`；
-  - `rotate`：整数角度；用 `rotate.Validate(angle, targetAngle, tolerance)`（客户端提交旋转角度，容差内通过）。
+  - `rotate`：整数角度；服务端存初始旋转角 `targetAngle`，客户端提交回正角度 `360 - targetAngle` 附近的值；校验调用 `rotate.Validate(angle, targetAngle, tolerance)`，要求 `angle + targetAngle` 落在 `[360 - tolerance, 360 + tolerance]` 内（负角度或取模后的等价角度不被接受）。
 - 答案解析失败（非数字、坐标个数不对、空串）均为校验失败并消耗挑战。
 
 ## 实现来源（复用 axon-framework 评估）

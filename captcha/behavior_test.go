@@ -3,7 +3,9 @@ package captcha
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"testing"
@@ -132,6 +134,22 @@ func TestBehavior(t *testing.T) {
 		}
 		if len(bgImages) == 0 || len(slideTiles) == 0 || len(clickFonts) == 0 {
 			t.Fatalf("empty behavior assets: bg=%d tiles=%d fonts=%d", len(bgImages), len(slideTiles), len(clickFonts))
+		}
+	})
+
+	t.Run("store error is wrapped", func(t *testing.T) {
+		boom := errors.New("boom")
+		c := cache.New(putFailStore{Store: cache.NewMemory(), err: boom}, "", slog.New(slog.DiscardHandler))
+		cp, err := New(behaviorConfig("slide"), c)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if _, _, err := cp.Generate(context.Background()); err == nil {
+			t.Fatal("expected store error")
+		} else if !errors.Is(err, boom) {
+			t.Fatalf("error %q does not wrap the store error", err)
+		} else if !strings.Contains(err.Error(), "captcha:") {
+			t.Fatalf("error %q is not captcha-wrapped", err)
 		}
 	})
 }

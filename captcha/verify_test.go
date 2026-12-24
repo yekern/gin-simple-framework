@@ -2,6 +2,7 @@ package captcha
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -62,6 +63,25 @@ func openRedisCache(t *testing.T) (*cache.Cache, *miniredis.Miniredis) {
 		t.Fatalf("redis.Client: %v", err)
 	}
 	return cache.New(cache.NewRedis(client), "", slog.New(slog.DiscardHandler)), mr
+}
+
+type pullFailStore struct {
+	cache.Store
+	err error
+}
+
+func (s pullFailStore) Pull(context.Context, string) ([]byte, bool, error) {
+	return nil, false, s.err
+}
+
+type countingPullStore struct {
+	cache.Store
+	pulls atomic.Int32
+}
+
+func (s *countingPullStore) Pull(ctx context.Context, key string) ([]byte, bool, error) {
+	s.pulls.Add(1)
+	return s.Store.Pull(ctx, key)
 }
 
 func generateBehavior(t *testing.T, cp Captcha) (string, behaviorAnswer) {
@@ -214,6 +234,19 @@ func TestVerify(t *testing.T) {
 		if cp.Verify(ctx, id, "a,b") {
 			t.Fatal("malformed click answer accepted")
 		}
+
+		// Order is positional: swapping two targets must fail. Use
+		// deterministic dots so the assertion cannot flake on random layout.
+		ordered := []behaviorDot{
+			{X: 10, Y: 10, Width: 20, Height: 20},
+			{X: 100, Y: 100, Width: 20, Height: 20},
+		}
+		if !verifyClick(ordered, "20,20,110,110", 5) {
+			t.Fatal("ordered synthetic click answer rejected")
+		}
+		if verifyClick(ordered, "110,110,20,20", 5) {
+			t.Fatal("reordered click answer accepted")
+		}
 	})
 
 	t.Run("rotate angle within tolerance", func(t *testing.T) {
@@ -272,6 +305,49 @@ func TestVerify(t *testing.T) {
 		}
 		if cp.Verify(ctx, id, fmt.Sprintf("%d,%d", ans.X, ans.Y)) {
 			t.Fatal("challenge was not consumed by empty answer")
+		}
+	})
+
+	t.Run("cache pull error is treated as a miss", func(t *testing.T) {
+		boom := errors.New("boom")
+		configs := []Config{
+			{Type: "digit"},
+			behaviorConfig("slide"),
+		}
+		for _, cfg := range configs {
+			c := cache.New(pullFailStore{Store: cache.NewMemory(), err: boom}, "", slog.New(slog.DiscardHandler))
+			cp, err := New(cfg, c)
+			if err != nil {
+				t.Fatalf("New(%s): %v", cfg.Mode, err)
+			}
+			id, _, err := cp.Generate(ctx)
+			if err != nil {
+				t.Fatalf("Generate(%s): %v", cfg.Mode, err)
+			}
+			if cp.Verify(ctx, id, "anything") {
+				t.Fatalf("%s verify accepted answer despite pull error", cfg.Mode)
+			}
+		}
+	})
+
+	t.Run("empty id does not touch cache", func(t *testing.T) {
+		configs := []Config{
+			{Type: "digit"},
+			behaviorConfig("slide"),
+		}
+		for _, cfg := range configs {
+			store := &countingPullStore{Store: cache.NewMemory()}
+			c := cache.New(store, "", slog.New(slog.DiscardHandler))
+			cp, err := New(cfg, c)
+			if err != nil {
+				t.Fatalf("New(%s): %v", cfg.Mode, err)
+			}
+			if cp.Verify(ctx, "", "anything") {
+				t.Fatalf("%s empty id accepted", cfg.Mode)
+			}
+			if store.pulls.Load() != 0 {
+				t.Fatalf("%s Verify called Pull %d times for empty id, want 0", cfg.Mode, store.pulls.Load())
+			}
 		}
 	})
 }

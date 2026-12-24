@@ -24,6 +24,54 @@ func hostBuildTarget() buildTarget {
 	return buildTarget{OS: runtime.GOOS, Arch: runtime.GOARCH}
 }
 
+// resolveBuildTargets 解析目标：--target 列表优先，否则 --os/--arch（缺省宿主），保持给出顺序。
+func resolveBuildTargets(targets []string, osValue, archValue string, osSet, archSet bool) ([]buildTarget, error) {
+	if (osSet || archSet) && len(targets) > 0 {
+		return nil, errors.New("--os/--arch 与 --target 不能同时使用")
+	}
+	if osSet && osValue == "" {
+		return nil, errors.New("--os 不能为空")
+	}
+	if archSet && archValue == "" {
+		return nil, errors.New("--arch 不能为空")
+	}
+	if len(targets) == 0 {
+		target := hostBuildTarget()
+		if osSet {
+			target.OS = osValue
+		}
+		if archSet {
+			target.Arch = archValue
+		}
+		return []buildTarget{target}, nil
+	}
+	seen := make(map[buildTarget]bool, len(targets))
+	resolved := make([]buildTarget, 0, len(targets))
+	for _, raw := range targets {
+		target, ok := parseBuildTarget(raw)
+		if !ok {
+			return nil, fmt.Errorf("无效的目标平台 %q（应为 os/arch）", raw)
+		}
+		if seen[target] {
+			return nil, fmt.Errorf("重复的目标平台: %s", target)
+		}
+		seen[target] = true
+		resolved = append(resolved, target)
+	}
+	return resolved, nil
+}
+
+func parseBuildTarget(raw string) (buildTarget, bool) {
+	if strings.Count(raw, "/") != 1 {
+		return buildTarget{}, false
+	}
+	parts := strings.Split(raw, "/")
+	if parts[0] == "" || parts[1] == "" {
+		return buildTarget{}, false
+	}
+	return buildTarget{OS: parts[0], Arch: parts[1]}, true
+}
+
 // projectBinaryName 返回默认二进制名：module 路径最后一段；无法作为文件名时回退项目根目录名。
 func projectBinaryName(root string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
@@ -86,32 +134,53 @@ func isUsableBinaryName(name string) bool {
 	return true
 }
 
-func defaultBuildOutput(root, name string, target buildTarget) string {
+func defaultBuildOutput(root, name string, target buildTarget, platformSuffix bool) string {
+	if platformSuffix {
+		name += "-" + target.OS + "-" + target.Arch
+	}
 	if target.OS == "windows" {
 		name += ".exe"
 	}
 	return filepath.Join(root, "build", name)
 }
 
-func resolveBuildOutput(root, name, output string) (string, error) {
-	var out string
-	switch {
-	case output == "":
-		out = defaultBuildOutput(root, name, hostBuildTarget())
-	case filepath.IsAbs(output):
-		out = filepath.Clean(output)
-	default:
-		out = filepath.Join(root, output)
+// resolveBuildOutputs 解析每个目标的产物路径并创建父目录。
+func resolveBuildOutputs(root, name, output string, targets []buildTarget) ([]string, error) {
+	if output != "" {
+		var out string
+		if filepath.IsAbs(output) {
+			out = filepath.Clean(output)
+		} else {
+			out = filepath.Join(root, output)
+		}
+		if err := prepareBuildOutput(out); err != nil {
+			return nil, err
+		}
+		return []string{out}, nil
 	}
+	host := hostBuildTarget()
+	multi := len(targets) > 1
+	outputs := make([]string, 0, len(targets))
+	for _, target := range targets {
+		out := defaultBuildOutput(root, name, target, multi || target != host)
+		if err := prepareBuildOutput(out); err != nil {
+			return nil, err
+		}
+		outputs = append(outputs, out)
+	}
+	return outputs, nil
+}
+
+func prepareBuildOutput(out string) error {
 	if info, err := os.Stat(out); err == nil {
 		if info.IsDir() {
-			return "", fmt.Errorf("输出路径不能是目录: %s", out)
+			return fmt.Errorf("输出路径不能是目录: %s", out)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("检查输出路径失败: %w", err)
+		return fmt.Errorf("检查输出路径失败: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-		return "", fmt.Errorf("创建输出目录失败: %w", err)
+		return fmt.Errorf("创建输出目录失败: %w", err)
 	}
-	return out, nil
+	return nil
 }

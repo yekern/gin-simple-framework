@@ -53,6 +53,16 @@ func lastEnvValue(env []string, key string) string {
 	return value
 }
 
+func expectedBuildOutput(root, name string, target buildTarget, multi bool) string {
+	if multi || target != hostBuildTarget() {
+		name += "-" + target.OS + "-" + target.Arch
+	}
+	if target.OS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(root, "build", name)
+}
+
 func TestBuild(t *testing.T) {
 	t.Run("builds host target with default package and injected version", func(t *testing.T) {
 		dir := newBuildModule(t, "example.com/acme/demo")
@@ -215,6 +225,173 @@ func TestBuild(t *testing.T) {
 	})
 }
 
+func TestBuildTargetPlanning(t *testing.T) {
+	t.Run("os flag uses host arch and platform suffix", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/acme/demo")
+		t.Chdir(dir)
+		var got goBuildSpec
+		replaceGoBuild(t, func(_ context.Context, spec goBuildSpec, _, _ io.Writer) error {
+			got = spec
+			return nil
+		})
+
+		code, out, errOut := runApp(t, "dev", "build", "--os", "linux", "--version", "v1")
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit = %d, stderr = %q", code, errOut)
+		}
+		target := buildTarget{OS: "linux", Arch: runtime.GOARCH}
+		if got.Target != target {
+			t.Errorf("target = %s, want %s", got.Target, target)
+		}
+		wantPath := expectedBuildOutput(dir, "demo", target, false)
+		if got.Output != wantPath {
+			t.Errorf("output = %q, want %q", got.Output, wantPath)
+		}
+		display := filepath.ToSlash(filepath.Join("build", filepath.Base(wantPath)))
+		wantOut := fmt.Sprintf("build %s: go build -ldflags \"-X main.version=v1\" -o %s ./cmd/app\nbuilt %s\n", target, display, display)
+		if out != wantOut {
+			t.Fatalf("stdout = %q, want %q", out, wantOut)
+		}
+	})
+
+	t.Run("arch flag uses host os", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/acme/demo")
+		t.Chdir(dir)
+		var got goBuildSpec
+		replaceGoBuild(t, func(_ context.Context, spec goBuildSpec, _, _ io.Writer) error {
+			got = spec
+			return nil
+		})
+
+		code, _, errOut := runApp(t, "dev", "build", "--arch", "amd64", "--version", "v1")
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit = %d, stderr = %q", code, errOut)
+		}
+		target := buildTarget{OS: runtime.GOOS, Arch: "amd64"}
+		if got.Target != target {
+			t.Errorf("target = %s, want %s", got.Target, target)
+		}
+		if want := expectedBuildOutput(dir, "demo", target, false); got.Output != want {
+			t.Errorf("output = %q, want %q", got.Output, want)
+		}
+	})
+
+	t.Run("single target equal to host has no platform suffix", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/acme/demo")
+		t.Chdir(dir)
+		var got goBuildSpec
+		replaceGoBuild(t, func(_ context.Context, spec goBuildSpec, _, _ io.Writer) error {
+			got = spec
+			return nil
+		})
+
+		code, _, errOut := runApp(t, "dev", "build", "--target", hostBuildTarget().String(), "--version", "v1")
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit = %d, stderr = %q", code, errOut)
+		}
+		if got.Target != hostBuildTarget() {
+			t.Errorf("target = %s, want %s", got.Target, hostBuildTarget())
+		}
+		if want := filepath.Join(dir, "build", hostBinaryName("demo")); got.Output != want {
+			t.Errorf("output = %q, want %q", got.Output, want)
+		}
+	})
+
+	t.Run("repeatable targets build in order with platform suffixes", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/acme/demo")
+		t.Chdir(dir)
+		var specs []goBuildSpec
+		replaceGoBuild(t, func(_ context.Context, spec goBuildSpec, _, _ io.Writer) error {
+			specs = append(specs, spec)
+			return nil
+		})
+
+		code, out, errOut := runApp(t, "dev", "build", "--version", "v1", "--target", "linux/amd64", "--target", "windows/amd64")
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit = %d, stderr = %q", code, errOut)
+		}
+		if len(specs) != 2 {
+			t.Fatalf("goBuild calls = %d, want 2", len(specs))
+		}
+		wantTargets := []buildTarget{{OS: "linux", Arch: "amd64"}, {OS: "windows", Arch: "amd64"}}
+		for i, want := range wantTargets {
+			if specs[i].Target != want {
+				t.Errorf("spec[%d].Target = %s, want %s", i, specs[i].Target, want)
+			}
+			if wantPath := expectedBuildOutput(dir, "demo", want, true); specs[i].Output != wantPath {
+				t.Errorf("spec[%d].Output = %q, want %q", i, specs[i].Output, wantPath)
+			}
+		}
+		wantOut := "build linux/amd64: go build -ldflags \"-X main.version=v1\" -o build/demo-linux-amd64 ./cmd/app\n" +
+			"built build/demo-linux-amd64\n" +
+			"build windows/amd64: go build -ldflags \"-X main.version=v1\" -o build/demo-windows-amd64.exe ./cmd/app\n" +
+			"built build/demo-windows-amd64.exe\n"
+		if out != wantOut {
+			t.Fatalf("stdout = %q, want %q", out, wantOut)
+		}
+	})
+
+	t.Run("host target is also suffixed in multi-target build", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/acme/demo")
+		t.Chdir(dir)
+		host := hostBuildTarget()
+		other := buildTarget{OS: "linux", Arch: "amd64"}
+		if other == host {
+			other = buildTarget{OS: "windows", Arch: "amd64"}
+		}
+		var specs []goBuildSpec
+		replaceGoBuild(t, func(_ context.Context, spec goBuildSpec, _, _ io.Writer) error {
+			specs = append(specs, spec)
+			return nil
+		})
+
+		code, _, errOut := runApp(t, "dev", "build", "--version", "v1", "--target", host.String(), "--target", other.String())
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit = %d, stderr = %q", code, errOut)
+		}
+		if len(specs) != 2 || specs[0].Target != host || specs[1].Target != other {
+			t.Fatalf("specs = %+v", specs)
+		}
+		for i, target := range []buildTarget{host, other} {
+			want := expectedBuildOutput(dir, "demo", target, true)
+			if specs[i].Output != want {
+				t.Errorf("spec[%d].Output = %q, want %q", i, specs[i].Output, want)
+			}
+		}
+	})
+
+	t.Run("failure stops subsequent targets", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/acme/demo")
+		t.Chdir(dir)
+		calls := 0
+		replaceGoBuild(t, func(_ context.Context, spec goBuildSpec, _, _ io.Writer) error {
+			calls++
+			if calls == 2 {
+				return errors.New("boom")
+			}
+			return nil
+		})
+
+		code, out, errOut := runApp(t, "dev", "build", "--version", "v1",
+			"--target", "linux/amd64", "--target", "windows/amd64", "--target", "linux/arm64")
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1; stderr = %q", code, errOut)
+		}
+		if calls != 2 {
+			t.Errorf("goBuild calls = %d, want 2", calls)
+		}
+		if strings.Contains(out, "linux/arm64") {
+			t.Errorf("stdout contains target after failure:\n%s", out)
+		}
+		if !strings.Contains(out, "built build/demo-linux-amd64") || !strings.Contains(out, "build windows/amd64:") {
+			t.Errorf("stdout = %q", out)
+		}
+		if !strings.Contains(errOut, "error: 构建 windows/amd64 失败: boom") || strings.Contains(errOut, "Usage:") {
+			t.Errorf("stderr = %q", errOut)
+		}
+	})
+}
+
 func TestBuildErrors(t *testing.T) {
 	t.Run("missing go.mod is a runtime error", func(t *testing.T) {
 		t.Chdir(t.TempDir())
@@ -318,12 +495,111 @@ func TestBuildErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("os or arch conflicts with target", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/demo")
+		t.Chdir(dir)
+		for _, args := range [][]string{
+			{"--os", "linux", "--target", "linux/amd64"},
+			{"--arch", "amd64", "--target", "linux/amd64"},
+			{"--os", "linux", "--arch", "amd64", "--target", "linux/amd64"},
+		} {
+			code, out, errOut := runApp(t, "dev", append([]string{"build"}, args...)...)
+			if code != 2 {
+				t.Errorf("%v exit = %d, want 2; stderr = %q", args, code, errOut)
+				continue
+			}
+			if out != "" {
+				t.Errorf("%v stdout = %q, want empty", args, out)
+			}
+			if !strings.Contains(errOut, "error: --os/--arch 与 --target 不能同时使用") || !strings.Contains(errOut, "Usage:\n  gsf build") {
+				t.Errorf("%v stderr = %q", args, errOut)
+			}
+		}
+	})
+
+	t.Run("explicit empty os or arch is a usage error", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/demo")
+		t.Chdir(dir)
+		for _, tc := range []struct {
+			flag string
+			want string
+		}{
+			{flag: "--os", want: "--os 不能为空"},
+			{flag: "--arch", want: "--arch 不能为空"},
+		} {
+			code, out, errOut := runApp(t, "dev", "build", tc.flag, "")
+			if code != 2 {
+				t.Errorf("%s empty exit = %d, want 2; stderr = %q", tc.flag, code, errOut)
+				continue
+			}
+			if out != "" {
+				t.Errorf("%s empty stdout = %q, want empty", tc.flag, out)
+			}
+			if !strings.Contains(errOut, "error: "+tc.want) || !strings.Contains(errOut, "Usage:\n  gsf build") {
+				t.Errorf("%s empty stderr = %q", tc.flag, errOut)
+			}
+		}
+	})
+
+	t.Run("invalid target formats are usage errors", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/demo")
+		t.Chdir(dir)
+		for _, raw := range []string{"", "linux", "/amd64", "linux/", "a/b/c"} {
+			code, out, errOut := runApp(t, "dev", "build", "--target", raw)
+			if code != 2 {
+				t.Errorf("target %q exit = %d, want 2; stderr = %q", raw, code, errOut)
+				continue
+			}
+			if out != "" {
+				t.Errorf("target %q stdout = %q, want empty", raw, out)
+			}
+			want := fmt.Sprintf("error: 无效的目标平台 %q（应为 os/arch）", raw)
+			if !strings.Contains(errOut, want) || !strings.Contains(errOut, "Usage:\n  gsf build") {
+				t.Errorf("target %q stderr = %q, want %q", raw, errOut, want)
+			}
+		}
+	})
+
+	t.Run("duplicate targets are usage errors", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/demo")
+		t.Chdir(dir)
+		code, out, errOut := runApp(t, "dev", "build", "--target", "linux/amd64", "--target", "linux/amd64")
+		if code != 2 {
+			t.Fatalf("exit = %d, want 2; stderr = %q", code, errOut)
+		}
+		if out != "" {
+			t.Errorf("stdout = %q, want empty", out)
+		}
+		if !strings.Contains(errOut, "error: 重复的目标平台: linux/amd64") || !strings.Contains(errOut, "Usage:\n  gsf build") {
+			t.Errorf("stderr = %q", errOut)
+		}
+	})
+
+	t.Run("multi target build rejects -o", func(t *testing.T) {
+		dir := newBuildModule(t, "example.com/demo")
+		t.Chdir(dir)
+		for _, outputArgs := range [][]string{{"-o", "out"}, {"--output", ""}} {
+			args := append([]string{"build", "--target", "linux/amd64", "--target", "windows/amd64"}, outputArgs...)
+			code, out, errOut := runApp(t, "dev", args...)
+			if code != 2 {
+				t.Errorf("%v exit = %d, want 2; stderr = %q", outputArgs, code, errOut)
+				continue
+			}
+			if out != "" {
+				t.Errorf("%v stdout = %q, want empty", outputArgs, out)
+			}
+			if !strings.Contains(errOut, "error: 多目标构建不能使用 -o") || !strings.Contains(errOut, "Usage:\n  gsf build") {
+				t.Errorf("%v stderr = %q", outputArgs, errOut)
+			}
+		}
+	})
+
 	t.Run("help lists build flags", func(t *testing.T) {
 		code, out, errOut := runApp(t, "dev", "build", "--help")
 		if code != 0 || errOut != "" {
 			t.Fatalf("exit = %d, stderr = %q", code, errOut)
 		}
-		for _, want := range []string{"Usage:", "gsf build", "--package", "-o", "--output", "--version"} {
+		for _, want := range []string{"Usage:", "gsf build", "--package", "--os", "--arch", "--target", "-o", "--output", "--version"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("help missing %q:\n%s", want, out)
 			}

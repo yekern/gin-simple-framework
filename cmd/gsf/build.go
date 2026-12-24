@@ -13,12 +13,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const buildUsage = "gsf build [--package path] [-o path] [--version string]"
+const buildUsage = "gsf build [--package path] [--os goos] [--arch goarch] [--target os/arch]... [-o path] [--version string]"
 
 type buildOptions struct {
-	pkg     string
-	output  string
-	version string
+	pkg      string
+	output   string
+	version  string
+	os       string
+	arch     string
+	targets  []string
+	resolved []buildTarget
 }
 
 // goBuildSpec 描述一次 go build 调用的输入。
@@ -49,12 +53,12 @@ func goBuildEnv(target buildTarget) []string {
 	return append(os.Environ(), "CGO_ENABLED=0", "GOOS="+target.OS, "GOARCH="+target.Arch)
 }
 
-// newBuildCommand 实现 `gsf build [--package path] [-o path] [--version string]`。
+// newBuildCommand 实现 `gsf build [--package path] [--os goos] [--arch goarch] [--target os/arch]... [-o path] [--version string]`。
 func newBuildCommand() *cobra.Command {
 	opts := &buildOptions{}
 	cmd := &cobra.Command{
-		Use:   "build [--package path] [-o path] [--version string]",
-		Short: "编译应用（纯 Go，支持版本注入）",
+		Use:   "build [--package path] [--os goos] [--arch goarch] [--target os/arch]... [-o path] [--version string]",
+		Short: "编译应用（纯 Go，支持版本注入与多目标）",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return &usageError{msg: "用法: " + buildUsage, cmd: cmd}
@@ -65,6 +69,14 @@ func newBuildCommand() *cobra.Command {
 			if cmd.Flags().Changed("version") && !validBuildVersion(opts.version) {
 				return &usageError{msg: "版本号不能为空或包含空白/换行", cmd: cmd}
 			}
+			targets, err := resolveBuildTargets(opts.targets, opts.os, opts.arch, cmd.Flags().Changed("os"), cmd.Flags().Changed("arch"))
+			if err != nil {
+				return &usageError{msg: err.Error(), cmd: cmd}
+			}
+			if cmd.Flags().Changed("output") && len(targets) > 1 {
+				return &usageError{msg: "多目标构建不能使用 -o", cmd: cmd}
+			}
+			opts.resolved = targets
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -72,7 +84,10 @@ func newBuildCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&opts.pkg, "package", "./cmd/app", "要编译的 main 包路径（相对项目根）")
-	cmd.Flags().StringVarP(&opts.output, "output", "o", "", "输出路径（仅单目标；相对项目根解析）")
+	cmd.Flags().StringVar(&opts.os, "os", "", "目标操作系统（默认宿主；显式空值报错）")
+	cmd.Flags().StringVar(&opts.arch, "arch", "", "目标架构（默认宿主；显式空值报错）")
+	cmd.Flags().StringArrayVar(&opts.targets, "target", nil, "目标平台 os/arch（可重复；与 --os/--arch 互斥）")
+	cmd.Flags().StringVarP(&opts.output, "output", "o", "", "输出路径（仅单目标可用；相对项目根解析）")
 	cmd.Flags().StringVar(&opts.version, "version", "", "注入应用版本（默认取 git describe，失败回退 dev）")
 	return cmd
 }
@@ -86,26 +101,27 @@ func runBuild(cmd *cobra.Command, opts *buildOptions) error {
 	if err != nil {
 		return err
 	}
-	target := hostBuildTarget()
 	version := selectBuildVersion(cmd.Context(), root, opts.version, cmd.Flags().Changed("version"))
-	out, err := resolveBuildOutput(root, name, opts.output)
+	outputs, err := resolveBuildOutputs(root, name, opts.output, opts.resolved)
 	if err != nil {
 		return err
 	}
-	display := displayBuildPath(root, out)
 	stdout := cmd.OutOrStdout()
 	stderr := cmd.ErrOrStderr()
-	fmt.Fprintf(stdout, "build %s: %s\n", target, formatBuildCommand(opts.pkg, display, version))
-	if err := goBuild(cmd.Context(), goBuildSpec{
-		Root:    root,
-		Package: opts.pkg,
-		Output:  out,
-		Version: version,
-		Target:  target,
-	}, stdout, stderr); err != nil {
-		return fmt.Errorf("构建 %s 失败: %w", target, err)
+	for i, target := range opts.resolved {
+		display := displayBuildPath(root, outputs[i])
+		fmt.Fprintf(stdout, "build %s: %s\n", target, formatBuildCommand(opts.pkg, display, version))
+		if err := goBuild(cmd.Context(), goBuildSpec{
+			Root:    root,
+			Package: opts.pkg,
+			Output:  outputs[i],
+			Version: version,
+			Target:  target,
+		}, stdout, stderr); err != nil {
+			return fmt.Errorf("构建 %s 失败: %w", target, err)
+		}
+		fmt.Fprintf(stdout, "built %s\n", display)
 	}
-	fmt.Fprintf(stdout, "built %s\n", display)
 	return nil
 }
 

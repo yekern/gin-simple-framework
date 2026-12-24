@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"os/exec"
@@ -133,6 +135,81 @@ func TestBuildVersion(t *testing.T) {
 		binary := filepath.Join(dir, "build", hostBinaryName("builddemo"))
 		if got := runBuiltBinaryVersion(t, binary); got != "v1.2.3" {
 			t.Fatalf("detected version = %q, want v1.2.3", got)
+		}
+	})
+}
+
+func TestBuildTargets(t *testing.T) {
+	t.Run("host single target builds executable", func(t *testing.T) {
+		dir := writeBuildModule(t, "example.com/builddemo", "1.0.0")
+		t.Chdir(dir)
+
+		code, out, errOut := runApp(t, "dev", "build", "--version", "v1")
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit = %d, stderr = %q", code, errOut)
+		}
+		artifact := hostBinaryName("builddemo")
+		wantOut := fmt.Sprintf("build %s/%s: go build -ldflags \"-X main.version=v1\" -o build/%s ./cmd/app\nbuilt build/%s\n",
+			runtime.GOOS, runtime.GOARCH, artifact, artifact)
+		if out != wantOut {
+			t.Fatalf("stdout = %q, want %q", out, wantOut)
+		}
+		if got := runBuiltBinaryVersion(t, filepath.Join(dir, "build", artifact)); got != "v1" {
+			t.Fatalf("host binary version = %q, want v1", got)
+		}
+	})
+
+	t.Run("cross compiles linux amd64 and windows amd64", func(t *testing.T) {
+		dir := writeBuildModule(t, "example.com/builddemo", "1.0.0")
+		t.Chdir(dir)
+
+		code, out, errOut := runApp(t, "dev", "build", "--version", "v1",
+			"--target", "linux/amd64", "--target", "windows/amd64")
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit = %d, stderr = %q", code, errOut)
+		}
+		wantOut := "build linux/amd64: go build -ldflags \"-X main.version=v1\" -o build/builddemo-linux-amd64 ./cmd/app\n" +
+			"built build/builddemo-linux-amd64\n" +
+			"build windows/amd64: go build -ldflags \"-X main.version=v1\" -o build/builddemo-windows-amd64.exe ./cmd/app\n" +
+			"built build/builddemo-windows-amd64.exe\n"
+		if out != wantOut {
+			t.Fatalf("stdout = %q, want %q", out, wantOut)
+		}
+
+		linuxData, err := os.ReadFile(filepath.Join(dir, "build", "builddemo-linux-amd64"))
+		if err != nil {
+			t.Fatalf("read linux artifact: %v", err)
+		}
+		if !bytes.HasPrefix(linuxData, []byte{0x7f, 'E', 'L', 'F'}) {
+			t.Fatalf("linux artifact missing ELF magic")
+		}
+
+		windowsData, err := os.ReadFile(filepath.Join(dir, "build", "builddemo-windows-amd64.exe"))
+		if err != nil {
+			t.Fatalf("read windows artifact: %v", err)
+		}
+		if len(windowsData) < 0x40 || string(windowsData[:2]) != "MZ" {
+			t.Fatalf("windows artifact missing MZ header")
+		}
+		peOffset := int(binary.LittleEndian.Uint32(windowsData[0x3c:0x40]))
+		if peOffset+4 > len(windowsData) || string(windowsData[peOffset:peOffset+4]) != "PE\x00\x00" {
+			t.Fatalf("windows artifact missing PE signature (offset %d)", peOffset)
+		}
+	})
+
+	t.Run("unknown platform is rejected by go build", func(t *testing.T) {
+		dir := writeBuildModule(t, "example.com/builddemo", "1.0.0")
+		t.Chdir(dir)
+
+		code, out, errOut := runApp(t, "dev", "build", "--version", "v1", "--target", "bogusos/bogusarch")
+		if code != 1 {
+			t.Fatalf("exit = %d, want 1; stderr = %q", code, errOut)
+		}
+		if !strings.Contains(out, "build bogusos/bogusarch:") || strings.Contains(out, "built ") {
+			t.Errorf("stdout = %q", out)
+		}
+		if !strings.Contains(errOut, "error: 构建 bogusos/bogusarch 失败:") || strings.Contains(errOut, "Usage:") {
+			t.Errorf("stderr = %q", errOut)
 		}
 	})
 }

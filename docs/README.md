@@ -1,6 +1,6 @@
 # 文档索引
 
-> 当前阶段：阶段 24（`gsf build` 编译与版本注入，T119–T122）进行中（T119–T120 已完成，T121–T122 待开始）；阶段 0–23（T01–T118，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf` 与 `view` 包）已完成。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 当前阶段：阶段 24（`gsf build` 编译与版本注入，T119–T122）进行中（T119–T121 已完成，T122 待开始）；阶段 0–23（T01–T118，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf` 与 `view` 包）已完成。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
 > 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（T01–T118）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
 
 ## 设计文档
@@ -45,7 +45,7 @@
 
 | 文档 | 用途 |
 |---|---|
-| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 24 进行中：T119–T120 已完成，T121–T122 待开始；阶段 0–23 已完成并归档） |
+| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 24 进行中：T119–T121 已完成，T122 待开始；阶段 0–23 已完成并归档） |
 | [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–23，T01–T118）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 

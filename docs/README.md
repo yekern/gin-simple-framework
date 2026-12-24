@@ -1,7 +1,7 @@
 # 文档索引
 
-> 当前阶段：阶段 0–27（T01–T135，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event`、`gsf build` 与 `websocket`）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
-> 任务状态来源：已完成阶段（0–27，T01–T135）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）；新需求流程见 [`tasks.md`](tasks.md)
+> 当前阶段：阶段 0–28（T01–T146，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event`、`gsf build`、`websocket` 及阶段 28 websocket 审查整改）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 任务状态来源：已完成阶段（0–28，T01–T146）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）；新需求流程见 [`tasks.md`](tasks.md)
 
 ## 设计文档
 
@@ -48,8 +48,8 @@
 
 | 文档 | 用途 |
 |---|---|
-| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 0–27 全部完成并归档） |
-| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–27，T01–T135）的阶段总览、任务表与历史进度记录（只读） |
+| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 0–28 全部完成并归档） |
+| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–28，T01–T146）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 | [reviews/2026-12-24-websocket-plan/review.md](reviews/2026-12-24-websocket-plan/review.md) | websocket 模块设计与阶段 27 任务规划审查（只读快照） |
 

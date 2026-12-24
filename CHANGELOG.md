@@ -2,6 +2,21 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.21.1 - 2026-12-24
+
+### 修复
+
+- **`websocket.Conn.Close` 接受 `1013`（`CloseTryAgainLater`）**：`validCloseCode` 接受 1013，与关闭码常量及文档一致；其余非法码（1004–1006、1012、1014 等）继续返回 `ErrInvalidCloseCode`。
+- **文档修正**：`docs/websocket.md` 修正 `web.Timeout` 禁配理由（连接上下文经 `context.WithoutCancel` 剥离请求上下文的 deadline/取消，`web.Timeout` 不会取消已升级的连接，仅可能在连接结束超过超时后记录误导性的 `request timed out` 日志）；示例描述改为实际演示的 `Read`/`ReadJSON`/`SendMessage`/`Broadcast`；收窄 `Config.Logger` 日志说明（仅升级失败与 handler error/panic 由包内记录，连接级读写/心跳/慢客户端错误通过 `Read` 错误与 `Context` 暴露）；写泵并发模型改为写泵负责数据消息与 Ping，Close 帧由终止路径或 `CloseHandler` 通过允许并发调用的 `WriteControl` 写出。
+- **内部清理**：删除未使用的 `Conn.logger` 字段及 `newConn` 的 logger 参数，不改变日志行为。
+- **补齐回归测试**：房间隔离与 `room==""` 全量广播的区分；接收队列 16 条背压与消息顺序；`Read` 侧 `Message.Data` 所有权；`WEBSOCKET_PONG_WAIT` 非法值回退 60s 与 `Subprotocols` 协商响应；`Conn.Close` 等待 pending 写入且受 `WriteTimeout` 上界约束、返回 `nil`、客户端收到 `1000`。
+
+### 验证
+
+- `go test -count=1 -v ./websocket -run '^(TestConfig|TestUpgrade|TestConn|TestHeartbeat|TestLifecycle|TestHub)$'`；`go test -race -count=1 ./websocket -run '^(TestConn|TestHub|TestLifecycle)$'`。
+- `go build -o /dev/null ./examples/websocket`；`go vet ./websocket ./examples/websocket`；`test -z "$(gofmt -l websocket examples/websocket)"`。
+- 文档同步：核对 `docs/websocket.md`、`docs/configuration.md` 无失实；`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`（阶段 28 归档）更新。
+
 ## 1.21.0 - 2026-12-24
 
 ### 新增

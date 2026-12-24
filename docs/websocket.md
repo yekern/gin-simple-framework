@@ -279,7 +279,7 @@ websocket/
 | 握手与来源 | 同源默认放行/拒绝、无 `Origin` 放行、`AllowedOrigins` 精确匹配（scheme+host 大小写不敏感）、`CheckOrigin` 覆盖；非升级请求返回 HTTP 4xx 且不写 JSON 封套；路由中间件认证失败不升级；成功升级后 handler 返回 `(nil,nil)` 不写成功封套 | `go test -count=1 -v ./websocket -run '^TestUpgrade$'` |
 | 连接读写 | 文本/二进制 `Read`+`SendMessage`；`ReadJSON` 编码/解码与非法 JSON 不关闭连接；`Send` JSON 编码错误不关闭连接；`ReadLimit` 触发 `1009`；发送队列满返回 `ErrSendQueueFull` 并以 `1013` 关闭；对端断开取消上下文；`Read`/`ReadJSON` 单消费者、`Send`/`SendMessage`/`Close` 并发（`-race`）；`SendMessage` 复制数据；非法消息类型校验 | `go test -count=1 -v ./websocket -run '^TestConn$'`；`go test -race -count=1 ./websocket -run '^TestConn$'` |
 | 心跳与超时 | Ping 按间隔发送、Pong/数据帧续期；无活动超过 `PongWait` 以 `1001` 关闭并取消上下文；写超时关闭连接 | `go test -count=1 -v ./websocket -run '^TestHeartbeat$'` |
-| 生命周期与关闭 | handler 返回 nil 关闭 `1000`；返回 error 与 panic 均记录日志并关闭 `1011`；连接关闭取消上下文且 `c.Request.Context()` 同步取消；`Conn.Close` 阻塞到 Close 帧写出且幂等；非法关闭码/原因被拒绝 | `go test -count=1 -v ./websocket -run '^TestLifecycle$'` |
+| 生命周期与关闭 | handler 返回 nil 关闭 `1000`；返回 error 与 panic 均记录日志并关闭 `1011`；连接关闭取消上下文且 `c.Request.Context()` 同步取消；`Conn.Close` 阻塞到 Close 帧写出且幂等；`Close(1013)` 透传 1013；非法关闭码/原因被拒绝 | `go test -count=1 -v ./websocket -run '^TestLifecycle$'` |
 | Hub 房间与广播 | `Join`/`Leave` 幂等与空房间忽略；房间隔离；`Broadcast` 编码一次、编码失败不发送、返回入队数；`BroadcastMessage` 原样文本/二进制；`room==""` 广播全部登记连接；`Count`；连接关闭后自动从房间与登记表移除；慢客户端被关闭并跳过；`Hub.Close` 以 `1001` 关闭全部连接并等待，之后新请求在升级前返回 `ErrClosed`、`Broadcast` 返回 `ErrClosed`、`Count` 为 0；并发 `Join/Leave/Broadcast/Close` 通过 `-race` | `go test -count=1 -v ./websocket -run '^TestHub$'`；`go test -race -count=1 ./websocket -run '^TestHub$'` |
 | 示例构建 | `examples/websocket/main.go` 可编译 | `go build -o /dev/null ./examples/websocket` |
 

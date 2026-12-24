@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T135）
+# 已完成任务归档（T01–T146）
 
 > 状态：已废弃｜日期：2026-12-24
-> 说明：阶段 0–27（T01–T135）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–28（T01–T146）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–27，T01–T135）
+（原 `docs/tasks.md` §3；阶段 0–28，T01–T146）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -42,9 +42,12 @@ Notification：T123 配置/站内消息存储 → T124 频道/通知发送 → T
 Event：    T127 事件分发核心 → T128 队列监听 → T129 示例/文档/CHANGELOG 收尾
 WebSocket：T130 配置/来源/构造 → T131 握手升级/生命周期 → T132 读写泵/慢客户端
           → T133 心跳/超时 → T134 房间/广播/停机 → T135 示例/文档/CHANGELOG 收尾
+WebSocket整改：T136 关闭码 1013 → T137 web.Timeout 文档 → T138 房间隔离测试 → T139 接收队列背压测试
+          → T140 示例描述 → T141 日志文档/死字段 → T142 写泵文档 → T143 Data 所有权测试
+          → T144 配置/子协议测试 → T145 Close 阻塞测试 → T146 收尾
 ```
 
-## 历史任务清单（阶段 0–27）
+## 历史任务清单（阶段 0–28）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -358,8 +361,43 @@ WebSocket：T130 配置/来源/构造 → T131 握手升级/生命周期 → T13
 | T134 | Hub 房间、广播与停机：`Join`/`Leave` 幂等、空房间名忽略、已关闭连接 no-op；房间区分大小写与隔离；`Broadcast(room, payload)` JSON 编码一次（编码错误返回且不发送）、返回成功入队数、慢客户端/已关闭连接跳过；`BroadcastMessage` 原样文本/二进制；`room==""` 广播全部登记连接；`Count(room)`（`""` 为全部）；经 `Hub.Handler` 升级的连接自动登记、关闭后自动从全部房间与登记表移除；`Hub.Close` 幂等、以 `1001` 关闭全部连接并等待（受 `WriteTimeout` 约束），关闭后新请求在升级前返回 `ErrClosed`、`Broadcast` 返回 `ErrClosed`、`Count` 为 0；并发 `Join`/`Leave`/`Broadcast`/`Close` 通过 `-race` | `websocket/hub.go`（房间/广播部分）、`websocket/hub_test.go` | T131、T132 | `go test -count=1 -v ./websocket -run '^TestHub$'`；`go test -race -count=1 ./websocket -run '^TestHub$'` | 已完成 |
 | T135 | 收尾：`examples/websocket` 编译通过（`/ws/echo` 与 `/ws/rooms/:room`、停机关闭）；`docs/websocket.md` 状态改 `已实现`；`docs/configuration.md` 新增 `WEBSOCKET_*` 汇总与「仅在业务代码手动接入」清单；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md`（1.21.0）同步 | `examples/websocket/**`、`docs/websocket.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T130–T134 | `go test -count=1 -v ./websocket -run '^(TestConfig\|TestUpgrade\|TestConn\|TestHeartbeat\|TestLifecycle\|TestHub)$'`；`go test -race -count=1 ./websocket -run '^(TestConn\|TestHub)$'`；`go build -o /dev/null ./examples/websocket`；`go vet ./websocket ./examples/websocket`；`test -z "$(gofmt -l websocket examples/websocket)"` | 已完成 |
 
+### 阶段 28：websocket 审查整改（T136–T146，已完成）
+
+> 来源：两轮 websocket 架构/源码审查与独立复核。范围仅限 `websocket` 模块的契约修正、文档修正与回归测试补齐；不推翻现有 `Hub`/`Conn`/读写泵架构，不修改 `web`/`routing`/`app` 等其他模块，不新增功能。
+
+**问题 → 任务映射**
+
+| 问题 | 分类 | 任务 | 说明 |
+|---|---|---|---|
+| P1-1 `CloseTryAgainLater=1013` 与 `Conn.Close` 校验/文档/测试矛盾 | **必须修复** | T136 | 统一 1013 的接受范围与测试、文档 |
+| P2-1 `web.Timeout` 禁配理由失实 | **必须修复** | T137 | 仅修 `docs/websocket.md` 表述，不改中间件 |
+| P2-2 T134 房间隔离 / `room==""` 全量广播缺区分性测试 | **必须修复** | T138 | 补测试，不改实现 |
+| P2-3 T132 接收队列 16 背压无测试 | **必须修复** | T139 | 补测试，不改实现 |
+| P3-1 文档声称示例演示 `Send` 但示例未调用 | 建议修复 | T140 | 收窄文档描述，不改示例行为 |
+| P3-2 `Config.Logger` 覆盖描述大于实现，`Conn.logger` 未使用 | 建议修复 | T141 | 收窄文档并删除死字段，不新增日志行为 |
+| P3-3 写泵“独占写 Close 帧”描述与实现不符 | 建议修复 | T142 | 仅修并发模型文档表述 |
+| P3-4 `Message.Data` 由调用方拥有缺 `Read` 侧测试 | 建议修复 | T143 | 补测试 |
+| P3-5 `WEBSOCKET_PONG_WAIT` 非法回退 / `Subprotocols` 协商无测试 | 建议修复 | T144 | 补测试，不改实现 |
+| P3-6 `Conn.Close` 阻塞/`WriteTimeout` 验收未直接断言 | 建议修复 | T145 | 补测试 |
+| 整改收尾（文档/CHANGELOG/归档） | **必须修复（收尾）** | T146 | 依赖 T136–T145 |
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T136 | 【必须修复】P1-1 统一关闭码 1013 契约：`validCloseCode` 接受 `CloseTryAgainLater=1013`（其余非法码 1004–1006、1012、1014 等保持拒绝）；`lifecycle_test.go` 将 1013 移入合法表并断言 `Close(1013,"")` 客户端收到 `1013`，删除 1013 非法断言；同步 `Conn.Close` GoDoc 与 `docs/websocket.md` 两处接受范围（1000–1003、1007–1011、1013、3000–4999）并保持常量“供业务传给 `Conn.Close`”说明；不新增其他关闭码/API | `websocket/conn.go`、`websocket/lifecycle_test.go`、`docs/websocket.md` | 无 | `go test -count=1 -v ./websocket -run '^(TestLifecycle\|TestConn)$'`；`go test -race -count=1 ./websocket -run '^TestLifecycle$'`；`go vet ./websocket`；`test -z "$(gofmt -l websocket)"`；回归 `go test -count=1 ./websocket` | 已完成 |
+| T137 | 【必须修复】P2-1 修正 `docs/websocket.md:224` 的 `web.Timeout` 理由：说明连接上下文经 `context.WithoutCancel` 剥离 deadline/取消，`web.Timeout` 不会取消已升级连接，只会在连接结束超过超时后产生误导性 `request timed out` 日志；保留“不要同用”的结论与心跳/读超时负责存活性的说明；不改 `web/middleware.go` | `docs/websocket.md` | T136 | `! grep -q "长连接到点被取消" docs/websocket.md`；`grep -q "WithoutCancel" docs/websocket.md && grep -q "request timed out" docs/websocket.md`；回归 `go test -count=1 -v ./websocket -run '^TestLifecycle$'`、`go test -count=1 ./websocket` | 已完成 |
+| T138 | 【必须修复】P2-2 补 T134 房间隔离与全量广播区分性测试：在 `TestHub` 新增子测试，建立 `room=a`、`room=b` 与未加入任何房间的三个连接；`Broadcast("a", ...)` 仅 `a` 连接收到，`b`/未入房间连接读取超时无消息；`Broadcast("", ...)` 三个连接均收到；不修改 `Hub` 实现 | `websocket/hub_test.go` | T136 | `go test -count=1 -v ./websocket -run '^TestHub$'`；`go test -race -count=1 ./websocket -run '^TestHub$'`；回归 `go test -count=1 ./websocket` | 已完成 |
+| T139 | 【必须修复】P2-3 补 T132 接收队列 16 背压测试：在 `TestConn` 新增子测试，handler 先不读、客户端发送超过 16 条消息；断言服务端接收队列长度达到并维持 `recvQueueSize`（16）且读泵满队后暂停（不丢消息），随后 handler 依次读取全部消息且内容/顺序完整；使用 `recvQueueSize` 常量，不修改读写泵实现 | `websocket/conn_test.go` | T136 | `go test -count=1 -v ./websocket -run '^TestConn$'`；`go test -race -count=1 ./websocket -run '^TestConn$'`；回归 `go test -count=1 ./websocket` | 已完成 |
+| T140 | 【建议修复】P3-1 修正 `docs/websocket.md:78` 示例描述：改为示例实际演示的 `Read`/`ReadJSON`/`SendMessage`/`Broadcast`，不再声称演示 `Send`；不改 `examples/websocket/main.go` 行为 | `docs/websocket.md` | T137 | `grep -n "完整示例见" docs/websocket.md`（确认不再声称演示 `Send`）；回归 `go build -o /dev/null ./examples/websocket`、`go test -count=1 ./websocket` | 已完成 |
+| T141 | 【建议修复】P3-2 收窄日志文档并清理死字段：将 `docs/websocket.md:100,251` 改为“升级失败、handler error/panic 由包内记录（`component=websocket`，不记录消息内容）；连接级读写/心跳/慢客户端错误通过 `Read` 错误与 `Context` 暴露”；删除 `Conn.logger` 未使用字段及 `newConn` 的 `logger` 参数/`Hub.Handler` 对应传参（纯内部清理，不新增连接级日志） | `websocket/conn.go`、`websocket/hub.go`、`docs/websocket.md` | T136、T137 | `go test -count=1 -v ./websocket -run '^(TestConfig\|TestLifecycle)$'`；`go vet ./websocket`；`test -z "$(gofmt -l websocket)"`；`grep -n "Config.Logger" docs/websocket.md`；回归 `go test -count=1 ./websocket` | 已完成 |
+| T142 | 【建议修复】P3-3 修正 `docs/websocket.md:228` 写泵并发模型描述：写泵负责数据消息与 Ping；Close 帧由终止路径/`CloseHandler` 通过 gorilla 允许并发调用的 `WriteControl` 写出，底层写互斥由 gorilla 保证；不修改代码 | `docs/websocket.md` | T140 | `grep -n "写泵" docs/websocket.md` 核对新表述；回归 `go test -count=1 ./websocket` | 已完成 |
+| T143 | 【建议修复】P3-4 补 `Read` 侧 `Message.Data` 所有权测试：在 `TestConn` 新增子测试，客户端发送两条消息，handler 保存第一条 `Data` 后继续读取第二条，断言第一条数据内容未被后续读取复用/篡改；不修改实现 | `websocket/conn_test.go` | T139 | `go test -count=1 -v ./websocket -run '^TestConn$'`；`go test -race -count=1 ./websocket -run '^TestConn$'`；回归 `go test -count=1 ./websocket` | 已完成 |
+| T144 | 【建议修复】P3-5 补齐配置与子协议边界测试：`TestConfig` 非法值表加入 `WEBSOCKET_PONG_WAIT: "bogus"`，断言 `env.Err()` 含 `WEBSOCKET_PONG_WAIT` 且回退 60s；新增子协议协商测试，服务端 `Config.Subprotocols` 与客户端请求匹配时响应 `Sec-WebSocket-Protocol` 为协商值（按 gorilla 行为）；不修改实现 | `websocket/config_test.go`、`websocket/hub_test.go` | T138、T143 | `go test -count=1 -v ./websocket -run '^(TestConfig\|TestUpgrade)$'`；`go test -race -count=1 ./websocket -run '^TestUpgrade$'`；回归 `go test -count=1 ./websocket` | 已完成 |
+| T145 | 【建议修复】P3-6 补 `Conn.Close` 阻塞与 `WriteTimeout` 断言：在 `TestLifecycle` 新增慢客户端场景（缩小读缓冲、不读），`WriteTimeout` 设为短时长，handler 先 `Send` 大 payload 再 `Conn.Close(CloseNormal,"")`；断言 Close 确实等待 pending 写入且耗时受 `WriteTimeout` 上界约束、返回 `nil`，客户端读到 `1000`；仿照 `TestHub/hub_close_waits_bounded_by_write_timeout`，不改实现 | `websocket/lifecycle_test.go` | T136 | `go test -count=1 -v ./websocket -run '^TestLifecycle$'`；`go test -race -count=1 ./websocket -run '^TestLifecycle$'`；回归 `go test -count=1 ./websocket` | 已完成 |
+| T146 | 【必须修复（收尾）】阶段 28 收尾：`CHANGELOG.md` 新增 1.21.1 记录 T136–T145（只写已落地修复，不写计划）；核对 `docs/websocket.md` 状态/验收表与实现、`docs/configuration.md` 引用无失实；`docs/README.md` 阶段说明与索引同步；全部任务完成后将阶段 28 任务表整段迁入 `docs/archive/tasks-completed.md`，`docs/tasks.md` §3/§7 更新 | `CHANGELOG.md`、`docs/websocket.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md` | T136–T145 | `go test -count=1 -v ./websocket -run '^(TestConfig\|TestUpgrade\|TestConn\|TestHeartbeat\|TestLifecycle\|TestHub)$'`；`go test -race -count=1 ./websocket -run '^(TestConn\|TestHub\|TestLifecycle)$'`；`go build -o /dev/null ./examples/websocket`；`go vet ./websocket ./examples/websocket`；`test -z "$(gofmt -l websocket examples/websocket)"`；`grep -q "^## 1.21.1" CHANGELOG.md`；回归 `go test -count=1 ./websocket` | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- WebSocket 审查整改：阶段 28（T136–T146）已完成并归档。T136 统一 `Conn.Close` 接受 1013；T137 修正 `web.Timeout` 禁配理由；T138–T139、T143–T145 补齐房间隔离/背压/数据所有权/配置与子协议/Close 超时回归测试；T140–T142 修正示例、日志与写泵文档并删除未使用的 `Conn.logger`；T146 收尾（`CHANGELOG.md` 1.21.1，文档与任务表同步）。
 - WebSocket：`docs/websocket.md` 已实现（阶段 27，T130–T135 已完成）。新增可选独立 `websocket` 包（`Config`/`DefaultConfig`/`ConfigFromEnv`、`New`、`Hub.Handler`/`Join`/`Leave`/`Broadcast`/`BroadcastMessage`/`Count`/`Close`、`Conn.Read`/`ReadJSON`/`Send`/`SendMessage`/`Close`/`Context`/`Done`/`RemoteAddr`、`Message`/`MessageType`/`CloseError`；gorilla/websocket 内部封装、同源/允许来源校验、读写泵、心跳与超时、有界发送队列/慢客户端 1013、房间广播与停机 1001）；不进入 `app` 装配；`examples/websocket` 可编译；`docs/configuration.md` 新增 `WEBSOCKET_*` 汇总；`CHANGELOG.md` 1.21.0。
 
 - Event：`docs/event.md` 已实现（阶段 26，T127–T129 已完成）。新增可选独立 `event` 包（`Listener`、`Listen[E]`、`ListenQueued[E,J]`、`ContinueOnError`、`Info`、`Dispatcher`、`New`、`Dispatch`、`HasListeners`、`Listeners`、`ErrNilEvent`；精确/接口/`any` 匹配、注册顺序同步派发、首错停止、`ContinueOnError` 合并错误、队列监听）；不进入 `app` 装配、不读环境变量；`examples/event` 可编译；`CHANGELOG.md` 1.20.0。

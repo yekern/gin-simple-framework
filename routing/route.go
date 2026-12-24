@@ -23,6 +23,7 @@ type Route struct {
 	without    []string
 	handler    web.DataHandlerFunc
 	rawHandler http.Handler
+	docs       RouteDocs
 }
 
 // Name sets the full route name under the current group name prefix. An empty

@@ -230,6 +230,8 @@ type RouteInfo struct {
 	Path       string
 	Name       string
 	Middleware []string
+	Raw        bool
+	Docs       RouteDocs
 }
 
 func routeParamSet(path string) map[string]bool {
@@ -448,6 +450,8 @@ func (e *Engine) Routes() []RouteInfo {
 			Path:       route.path,
 			Name:       route.name,
 			Middleware: route.effectiveNamedMiddleware(),
+			Raw:        route.rawHandler != nil,
+			Docs:       cloneRouteDocs(route.docs),
 		})
 	}
 	return infos

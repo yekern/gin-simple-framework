@@ -72,12 +72,26 @@ func (g *RouterGroup) Resource(name string, r Resource)
 func (g *RouterGroup) Fallback(h web.DataHandlerFunc)
 
 // 单条路由的链式配置
-type Route struct { /* 方法、路径、名称、中间件、约束、超时、handler */ }
+type Route struct { /* 方法、路径、名称、中间件、约束、超时、handler、docs */ }
 func (r *Route) Name(name string) *Route
 func (r *Route) Middleware(mw ...gin.HandlerFunc) *Route // 路由级中间件，追加在组中间件之后
 func (r *Route) Where(param string, c Constraint) *Route
 func (r *Route) Timeout(d time.Duration) *Route
 func (r *Route) Without(names ...string) *Route
+
+// 文档元数据（只定义数据，不 import apidoc；生成器读取 Routes()）
+func (r *Route) Summary(s string) *Route
+func (r *Route) Description(s string) *Route
+func (r *Route) Tags(tags ...string) *Route // 追加；去空白、忽略空串、按首次出现去重
+func (r *Route) Deprecated() *Route
+func (r *Route) Hidden() *Route
+func (r *Route) Query(model any) *Route    // struct 零值；nil 清除
+func (r *Route) Request(model any) *Route  // struct 零值；nil 清除
+func (r *Route) Response(description string, body any) *Route // 仅一个成功响应；后者覆盖
+func (r *Route) Error(code int, description string) *Route    // 追加业务错误码
+func (r *Route) Security(name string) *Route         // 要求安全方案
+func (r *Route) SecurityOptional(name string) *Route // 可选安全方案（与 Security 共用槽位，最后调用生效）
+func (r *Route) Doc(docs RouteDocs) *Route           // 整体替换（slice/Response 指针拷贝）
 
 // Engine 方法（转发到 root RouterGroup，另有 gin 原生方法通过 e.Engine.* 访问）
 func (e *Engine) Group(path string, handlers ...gin.HandlerFunc) *RouterGroup
@@ -104,8 +118,36 @@ type RouteInfo struct {
     Path       string   // 完整路径，如 /api/v1/users/:id
     Name       string   // 完整路由名，可能为空
     Middleware []string // 最终生效的命名中间件名（已应用 Without 过滤，按执行顺序；未命名的不列出）
+    Raw        bool     // 通过 Handle 注册的原始 http.Handler 路由
+    Docs       RouteDocs // 路由链文档元数据（slice 与 Response 指针已拷贝）
+}
+
+type RouteDocs struct {
+    Summary          string
+    Description      string
+    Tags             []string
+    Deprecated       bool
+    Hidden           bool
+    Query            any
+    Request          any
+    Response         *RouteResponseDoc
+    ErrorCodes       []RouteErrorDoc
+    Security         string
+    SecurityOptional bool
+}
+
+type RouteResponseDoc struct {
+    Description string
+    Body        any
+}
+
+type RouteErrorDoc struct {
+    Code        int
+    Description string
 }
 ```
+
+- `Routes()` 返回的 `Docs` 是独立拷贝（`Tags`/`ErrorCodes` slice 与 `Response` 指针内容均复制），修改返回值不影响引擎；`Raw` 由 `Handle` 注册标记，用于文档生成器跳过原始路由。
 
 #### 注册、Build 与兼容
 
@@ -230,6 +272,7 @@ routing/
 ├── engine.go      // Engine（嵌入 *gin.Engine + root RouterGroup）、显式转发方法、New、Build、URL、Routes、NoRoute/NoMethod/Fallback
 ├── group.go       // RouterGroup（Group/Use/UseNamed/Name/Where/Timeout/Without/Resource/Match/Handle）
 ├── route.go       // Route（Name/Middleware/Where/Timeout/Without）
+├── docs.go        // RouteDocs/RouteResponseDoc/RouteErrorDoc 与 Route 链式文档方法
 ├── constraint.go  // Constraint、Number/Alpha/AlphaNumeric/UUID/ULID/In/Matches
 ├── resource.go    // Resource、资源路由
 └── *_test.go
@@ -256,6 +299,7 @@ routing/
 | Without 命名中间件 | `UseNamed("auth", mw)` 加组中间件；组 `Without("auth")` 全组排除；路由 `Without("auth")` 只跳过该路由；其余中间件顺序不变；无名中间件不可排除；空名/非法名/重复名 Build 报错；未知名字忽略 | `go test ./routing -run TestWithout` |
 | 超时 | 组 Timeout 与路由覆盖（路由 > 最近组）；handler 等 ctx 返回 DeadlineExceeded → 50400；handler 超过 deadline 且未写响应 → Timeout 中间件补 50400；已写响应不改写；`Timeout(0)` 无超时 | `go test ./routing -run TestTimeout` |
 | Build 校验与启动 | 重复方法+路径、重复路由名、非法约束、gin 参数冲突等在 Build 返回 error；`web.Server.Run/Serve` 在监听前调用 Build、失败不监听；`Engine.ServeHTTP` 惰性 Build 失败返回 50000 | `go test ./routing -run TestBuild` |
+| 路由文档元数据 | `Route` 链式文档方法可链式并写入 `RouteInfo.Docs`；`Tags` 去空白/去空/去重；`Query(nil)`/`Request(nil)` 清除；`Response` 后者覆盖；`Security`/`SecurityOptional` 共用槽位；`Doc` 整体替换并拷贝输入；`Routes()` 返回隔离拷贝；`Handle` 路由 `Raw=true` | `go test ./routing -run TestRouteDocs` |
 | 配置与调试 | `New(cfg)` 校验代理；空代理传 `nil` 给 gin（XFF 不改变 ClientIP）；`cfg.Validator` nil/传入实例均被 InstallGin；`cfg.Debug` 映射 gin Debug/Release 并影响未知错误回显；`cfg.Logger` 进入 Recovery/404/405/Wrap 日志；`ConfigFromEnv` 在 `web` 包 | `go test ./routing -run TestConfigDebug` |
 
 ## 默认值（已确认）

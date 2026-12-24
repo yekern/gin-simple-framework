@@ -1,0 +1,384 @@
+# apidoc 设计（OpenAPI 3.0 文档 + Scalar UI）
+
+> 状态：已确认｜日期：2026-12-24
+> 用法示例：`examples/apidoc/main.go`、`examples/apidoc/.env.example`（待实现后可编译）
+> 包路径：`github.com/yekern/gin-simple-framework/apidoc`；路由元数据在 `routing`；CLI 命令由 `apidoc.Command` 提供（不进入 `console/commands`/`app` 装配）
+> 第三方依赖：无（仅标准库）；文档 UI 使用固定版本 Scalar standalone bundle（默认 CDN，可配站内路径）
+> 模块装配：不进入 `app` 装配（无 `App.APIDoc`）；业务手动 `apidoc.Mount(r, cfg, opts)` 挂载运行时端点，并在 `app.Options.Commands` 注册 `apidoc.Command(r, opts)`；`API_DOCS_*` 仅在 `apidoc.ConfigFromEnv` 中读取。示例见 `examples/apidoc/`。
+> 关联文档：[routing.md](routing.md)、[web.md](web.md)、[validation.md](validation.md)、[console.md](console.md)、[app.md](app.md)、[configuration.md](configuration.md)
+
+## 一句话
+
+`apidoc` 是**可选的 OpenAPI 3.0.3 文档包**：路由链上的文档元数据（`routing.Route` 的 `.Summary/.Tags/.Query/.Request/.Response/.Error/...`）是唯一事实源，DTO struct 通过反射生成 JSON Schema（复用 `json`/`query`/`form`/`binding`/`doc`/`example` tag），输出标准 OpenAPI 3.0.3 JSON；运行时可选挂载 `/openapi.json` 与 Scalar UI `/docs`，CLI 用 `docs:generate` 导出文件。不进入 `app` 装配；不解析注释注解、不引入第三方 OpenAPI 库、不支持 YAML。
+
+## 怎么用
+
+### 1. 在路由链上声明文档元数据
+
+```go
+type listUsersQuery struct {
+    Page   int    `query:"page" binding:"min=1" doc:"页码，从 1 开始" example:"1"`
+    Limit  int    `query:"limit" binding:"min=1,max=100" doc:"每页条数" example:"20"`
+    Search string `query:"q" binding:"max=50" doc:"按名称搜索"`
+}
+
+type createUserRequest struct {
+    Name  string `json:"name" binding:"required,min=2,max=50" doc:"用户名" example:"Alice"`
+    Email string `json:"email" binding:"required,email" doc:"邮箱" example:"alice@example.com"`
+    Age   *int   `json:"age,omitempty" binding:"gte=0,lte=150" doc:"年龄" example:"28"`
+}
+
+type userResponse struct {
+    ID        uint64    `json:"id" example:"1001"`
+    Name      string    `json:"name" example:"Alice"`
+    Email     string    `json:"email" example:"alice@example.com"`
+    CreatedAt time.Time `json:"created_at"`
+}
+
+api := r.Name("api.").Group("/api/v1")
+
+api.GET("/users", listUsers).
+    Name("users.index").
+    Summary("用户列表").
+    Description("分页返回用户列表，可按名称搜索").
+    Tags("users").
+    Query(listUsersQuery{}).
+    Response("用户列表", listUsersResponse{}).
+    Error(42200, "参数校验失败")
+
+api.POST("/users", createUser).
+    Name("users.store").
+    Summary("创建用户").
+    Tags("users").
+    Request(createUserRequest{}).
+    Response("创建成功", userResponse{}).
+    Error(40000, "请求参数格式错误").
+    Error(42200, "参数校验失败")
+```
+
+| 方法 | 作用 | 备注 |
+|---|---|---|
+| `.Summary(s)` / `.Description(s)` | operation 摘要/详细说明 | |
+| `.Tags(tags...)` | OpenAPI tags | 可多次调用（追加）；去空白、忽略空串并按首次出现去重；未设置默认 `default` |
+| `.Deprecated()` | 标记接口废弃 | JSON `deprecated:true` |
+| `.Hidden()` | 从文档排除 | 与 `Raw` 路由、ANY 路由一起被生成器跳过 |
+| `.Query(model)` | query 参数模型（struct 零值） | 字段名 `query` > `form` > `json` > Go 字段名；`binding` 推导 required 与约束；`nil` 清除 query 元数据 |
+| `.Request(model)` | JSON 请求体模型（struct 零值） | 固定生成 `application/json`，`required:true`；`nil` 清除请求体元数据 |
+| `.Response(description, body)` | 成功响应文档 | `body` 为响应 `data` 的 DTO 零值；`body` 为 nil 时 `data` 为通用空 schema；多次调用后者覆盖（仅一个 200 成功响应） |
+| `.Error(code, description)` | 业务错误码说明 | 可多次调用；生成 `x-error-codes: [{"code":40000,"description":"..."}]`，`description` 去空白、为空时省略；`code` 必须为正整数 |
+| `.Security(name)` | 要求安全方案 | 生成 `security: [{"<name>": []}]`；`name` 必须在 `apidoc.Options.SecuritySchemes` 中定义 |
+| `.SecurityOptional(name)` | 可选安全方案 | 生成 `security: [{"<name>": []}, {}]`（允许匿名）；与 `.Security` 共用同一槽位，同一路由多次调用最后一次生效 |
+| `.Doc(routing.RouteDocs{...})` | 批量设置文档元数据 | 整体替换此前设置的文档元数据（slice/`Response` 拷贝） |
+
+`routing` 只定义与 OpenAPI 无关的数据结构 `RouteDocs`/`RouteResponseDoc`/`RouteErrorDoc`（不 import `apidoc`）；`RouteInfo` 增加 `Raw bool` 与 `Docs RouteDocs`。生成器读取 `Engine.Routes()`。
+
+### 2. 挂载运行时端点（可选）
+
+```go
+docsCfg := apidoc.ConfigFromEnv(env) // API_DOCS_PATH / API_DOCS_SPEC_PATH / API_DOCS_UI / API_DOCS_SCALAR_JS_URL
+...
+if err := apidoc.Mount(r, docsCfg, apidoc.Options{
+    Title:       "示例 API",
+    Version:     "1.0.0",
+    Description: "gin-simple-framework apidoc 用法示例",
+}); err != nil {
+    return err
+}
+```
+
+- `GET <API_DOCS_SPEC_PATH>`（默认 `/openapi.json`）：OpenAPI 3.0.3 JSON（`application/json; charset=utf-8`）。
+- `GET <API_DOCS_PATH>`（默认 `/docs`）：Scalar 页面（`text/html; charset=utf-8`），仅 `API_DOCS_UI=scalar` 时注册。
+- 两个端点注册为**隐藏原始路由**（`r.Handle(...).Hidden()`）：直接写 HTTP 响应（不经过 `web.Wrap` 的 `{code,msg,data}` 封套）；路由仍按注册链执行全局/组/路由中间件（若全局挂了认证/会话，文档端点同样受其约束，可用 `.Without("中间件名")` 排除）；原始路由与隐藏路由都不会出现在自身生成的文档中。
+- 必须在 `Build()` 之前挂载；文档在首次请求时惰性生成并缓存（首次请求发生在 Build 之后，因此包含全部 Build 前注册的路由），生成失败记录 error 日志并返回 HTTP 500 纯文本（不泄漏内部细节）。
+- Scalar 页面标题使用解析后的 `Options.Title`（空则 `API`），与文档 `info.title` 一致。
+- `Mount` 不检查 `APP_ENV`：是否在生产暴露由业务决定（生产环境建议不挂载，或用中间件保护）。
+
+### 3. CLI 导出（可选）
+
+```go
+// 在 app.Options.Commands 中手动注册
+Commands: func(a *app.App) []console.Command {
+    return []console.Command{
+        apidoc.Command(a.Engine, apidoc.Options{
+            Title:   a.Config.Name + " API",
+            Version: opts.Version,
+        }),
+    }
+},
+```
+
+```bash
+./app docs:generate --out docs/openapi.json   # 写入文件（自动创建父目录）
+./app docs:generate                           # 输出到 stdout
+./app docs:generate --format yaml             # 报错：仅支持 json
+```
+
+`apidoc.Command` 返回名为 `docs:generate` 的 `console.Command`；执行时先调用 `engine.Build()` 校验路由，再用与运行时相同的 `Generate` + `MarshalJSON`。
+
+完整示例见 `examples/apidoc/main.go`、`examples/apidoc/.env.example`。
+
+## 配置（已确认）
+
+`Config` 零值字段取默认值；`ConfigFromEnv` 读取下列 `API_DOCS_*` 键：空串按默认值（不记错），非空非法值记入 `env.Err()` 并回退默认值。四个键无论 `UI` 取值都校验（`UI=none` 也校验路径与 `SCALAR_JS_URL`）。`Mount` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，非空非法值返回含字段名的错误）。文档信息（Title/Version/Description/BaseURL）与安全方案定义通过 `Options` 代码传入，不读环境变量。`Logger` 为代码字段，不读环境变量，nil 用 `slog.Default()`。
+
+| 配置键 | 默认 | 说明 |
+|---|---|---|
+| `API_DOCS_PATH` | `/docs` | Scalar UI 路径；必须以 `/` 开头、不含空白、且不等于 `SPEC_PATH`（`UI=none` 时仍校验） |
+| `API_DOCS_SPEC_PATH` | `/openapi.json` | OpenAPI JSON 路径；必须以 `/` 开头、不含空白 |
+| `API_DOCS_UI` | `scalar` | `scalar` \| `none`；`none` 只注册 JSON 端点 |
+| `API_DOCS_SCALAR_JS_URL` | 固定版本 CDN（见下） | Scalar standalone 脚本地址；解析后必须非空，且为站内路径（以 `/` 开头、非 `//`、不含 `\` 与空白）或绝对 `http(s)://` URL（host 非空）；`UI=none` 时仍校验 |
+
+```go
+const DefaultScalarJSURL = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.2/dist/browser/standalone.js"
+
+type Config struct {
+    Path        string        // API_DOCS_PATH，默认 /docs
+    SpecPath    string        // API_DOCS_SPEC_PATH，默认 /openapi.json
+    UI          string        // API_DOCS_UI，默认 scalar
+    ScalarJSURL string        // API_DOCS_SCALAR_JS_URL，默认 DefaultScalarJSURL
+    Logger      *slog.Logger  // 仅代码字段，不读环境变量；nil 用 slog.Default()；记录文档生成失败
+}
+
+func DefaultConfig() Config
+func ConfigFromEnv(env *config.Env) Config
+```
+
+生产/内网可下载同一 pinned bundle 到生成的静态目录（如 `public/scalar/standalone.js`），把 `API_DOCS_SCALAR_JS_URL` 配成站内路径；框架不在仓库内嵌约 4.9MB JS。
+
+## 类型与 API
+
+```go
+package apidoc
+
+const OpenAPIVersion = "3.0.3"
+
+type Options struct {
+    Title           string                    // 默认 "API"
+    Version         string                    // 默认 "dev"
+    Description     string
+    BaseURL         string                    // 非空时生成 servers:[{url: BaseURL}]
+    SecuritySchemes map[string]SecurityScheme // 被 .Security/.SecurityOptional 引用的方案定义
+}
+
+type SecurityScheme struct {
+    Type         string // http | apiKey
+    Scheme       string // http：bearer | basic
+    BearerFormat string // http bearer：如 JWT
+    In           string // apiKey：header | query | cookie
+    Name         string // apiKey：参数名
+    Description  string
+}
+
+// OpenAPI 3.0.3 文档结构（与 axon 同：强类型 struct，字段顺序与键稳定）
+type Document struct { /* openapi, info, servers, tags, paths, components */ }
+type Info struct { /* title, version, description */ }
+type Server struct { /* url, description */ }
+type Tag struct { /* name, description */ }
+type Operation struct { /* operationId, summary, description, tags, deprecated, parameters, requestBody, responses, security, x-error-codes */ }
+type Parameter struct { /* name, in, description, required, schema */ }
+type RequestBody struct { /* required, content */ }
+type MediaType struct { /* schema */ }
+type Response struct { /* description, content */ }
+type Components struct { /* schemas, securitySchemes */ }
+
+// Generate 从路由元数据生成文档：Raw、Hidden 与方法为 "*"（ANY/Handle 空方法）的路由跳过。
+func Generate(routes []routing.RouteInfo, opts Options) (*Document, error)
+
+// MarshalJSON 输出带缩进、末尾换行的 JSON。
+func MarshalJSON(doc *Document) ([]byte, error)
+
+// Mount 校验 Config 并注册隐藏原始路由；nil 引擎返回错误。
+func Mount(r *routing.Engine, cfg Config, opts Options) error
+
+// Command 返回 docs:generate 命令（--out、--format json）；nil 引擎在运行时报错。
+func Command(r *routing.Engine, opts Options) console.Command
+
+// ScalarHTML 用 html/template 渲染 Scalar 页面；JS URL 为空返回错误。
+func ScalarHTML(specPath, scalarJSURL, title string) ([]byte, error)
+```
+
+路由元数据类型（`routing` 包）：
+
+```go
+type RouteDocs struct {
+    Summary          string
+    Description      string
+    Tags             []string
+    Deprecated       bool
+    Hidden           bool
+    Query            any
+    Request          any
+    Response         *RouteResponseDoc
+    ErrorCodes       []RouteErrorDoc
+    Security         string
+    SecurityOptional bool
+}
+
+type RouteResponseDoc struct {
+    Description string
+    Body        any
+}
+
+type RouteErrorDoc struct {
+    Code        int
+    Description string
+}
+
+type RouteInfo struct {
+    Methods    []string // 规范大写去重；ANY/Handle 空方法表示为 ["*"]
+    Path       string   // Gin 风格完整路径，如 /api/v1/users/:id
+    Name       string   // 完整路由名，可能为空
+    Middleware []string // 最终生效的命名中间件名
+    Raw        bool     // 通过 Handle 注册的原始 http.Handler 路由
+    Docs       RouteDocs // 路由链文档元数据（slice 已拷贝）
+}
+```
+
+## 响应与封套（适配当前框架）
+
+当前 `web` 封套是：成功与失败都返回 **HTTP 200**，`{"code":0,"msg":"success","data":...}`，失败为 `{"code":<非0>,"msg":"...","data":null}`；业务错误码见 [web.md](web.md)（40000/41300/42200/50400/50000 与 `BizError` 自定义码）。因此文档不生成 4xx/5xx 状态响应，而是：
+
+- 每个 operation 只有一个 `200` 响应；默认 `description: "OK"`，`schema` 为成功封套：
+  ```json
+  {
+    "type": "object",
+    "properties": {
+      "code": {"type": "integer", "enum": [0]},
+      "msg": {"type": "string"},
+      "data": {}
+    },
+    "required": ["code", "msg", "data"]
+  }
+  ```
+  `.Response(desc, body)` 的 `body` 反射为 `data`；未声明 `body` 时 `data` 为 `{}`（任意类型）。
+- 失败封套固定为组件 `ErrorEnvelope`（始终注册到 `components.schemas`）：
+  ```json
+  {
+    "type": "object",
+    "properties": {
+      "code": {"type": "integer", "description": "业务错误码，非 0"},
+      "msg": {"type": "string"},
+      "data": {"nullable": true, "description": "恒为 null"}
+    },
+    "required": ["code", "msg", "data"]
+  }
+  ```
+- 业务错误码写在 operation 的扩展字段 `x-error-codes`（由 `.Error(code, description)` 按声明顺序生成；`description` 去空白，为空时省略该字段）；`code <= 0` 报错。
+- 不内置分页/游标组件（当前框架没有统一分页封套）。
+
+## Schema 推导（DTO 反射）
+
+复用 axon `apidoc/internal/schema` 的字段收集/递归/重名消歧逻辑，唯一 tag 适配：校验规则读 **`binding`**（当前仓库 `validation` 约定），不读 `validate`。
+
+| 类型/tag | OpenAPI schema |
+|---|---|
+| `string` / `bool` / int / uint / float | `type:string` / `boolean` / `integer`（int32/int64）/ `number`（float/double）；uint 带 `minimum:0` |
+| `time.Time` / `[]byte` | `string` + `format:date-time` / `format:byte`（base64） |
+| `encoding.TextMarshaler` | `string` |
+| `[]T` / `[N]T` / `map[string]T` | `array` + `items` / `object` + `additionalProperties` |
+| 命名 struct | `$ref: #/components/schemas/<Type>`；递归/自引用安全终止；重名追加包名/序号；匿名 struct 内联 |
+| 指针 | `nullable:true`（`$ref` 用 `allOf` 包裹） |
+| `json:"-"` | 忽略字段 |
+| 匿名嵌入 struct | 提升字段（按 encoding/json 规则消歧） |
+| `doc:"..."` / `example:"..."` | `description` / `example` |
+| `binding:"required"` | schema `required` 数组包含该字段 |
+| `min`/`max`/`len` | string：minLength/maxLength；number：minimum/maximum；array：minItems/maxItems；object：minProperties/maxProperties |
+| `gte`/`lte`/`gt`/`lt` | 数字边界或字符串长度边界（`gt`/`lt` 用 exclusiveMinimum/exclusiveMaximum） |
+| `oneof="a b c"` | `enum`（按类型转换值） |
+| `email` / `url` / `uuid` | `format: email` / `uri` / `uuid` |
+| `alpha` / `alphanum` / `numeric` | 常用 pattern |
+
+- Query 参数：反射 `.Query(model)` struct（或指向 struct 的指针）；字段名优先级 `query` > `form` > `json` > Go 字段名；`binding:"required"` 决定参数 required；非 struct 模型报错。
+- 未列出的规则（含 `validation` 的 `mobile`/`id_card` 及业务自定义规则）忽略不报错。
+- 不支持的 Go 类型（chan/func/complex 等）返回包含字段路径的错误；非字符串 key 的 map 报错。
+- 标准组件名 `ErrorEnvelope` 保留；业务 DTO 同名时自动改名，不覆盖标准组件。
+
+## 操作、路径与 ID
+
+- **路径参数**：Gin 路径 `/users/:id`、`/files/*rest` 转为 `/users/{id}`、`/files/{rest}`，声明为 required 的 `string` path 参数（位于 query 参数之前）。
+- **operationId**：
+  - 单方法路由且 `.Name` 非空：`Name`；
+  - 多方法路由（如 Resource update 的 `PUT`+`PATCH`）且 `.Name` 非空：`<Name>_<method>`（小写）；
+  - 未命名：`<method>_<sanitizedPath>`（非字母数字转 `_`、去首尾 `_`、数字开头加 `_`），冲突时追加 `_2`、`_3`…；
+  - 显式名称与已用 operationId 冲突报错；显式名称预留给未命名路由避让。
+- **跳过规则**：`RouteInfo.Raw`、`Docs.Hidden`、`Methods` 为 `["*"]` 的路由不生成 operation；重复的 `method+path` 报错。
+- **tags**：`.Tags` 追加时去空白、忽略空串并按首次出现去重；收集所有使用到的 tag 排序写入 `document.tags`；operation 未声明时用 `["default"]`。
+- **security**：`.Security(name)` 生成 `[{name: []}]`；`.SecurityOptional(name)` 生成 `[{name: []}, {}]`；引用的方案必须存在于 `Options.SecuritySchemes` 且定义合法（http 需 `Scheme`；apiKey 需 `In` 为 header/query/cookie 且 `Name` 非空），只输出被引用的方案。
+- **默认值**：`Options.Title` 为空用 `"API"`（Scalar 页面标题同为该解析值）；`Version` 为空用 `"dev"`；`BaseURL` 去尾部 `/`；`Info.Description` 去空白。
+- JSON 输出由强类型 struct + `encoding/json` 生成，map 键自动排序，稳定可复现；`MarshalJSON` 追加末尾换行。
+
+## 实现来源（复用 axon-framework 评估）
+
+参考实现：`/Users/maple/Code/axon-framework/apidoc/`、`docs/architecture/api-docs.md`、`bootstrap/internal/routerwire/apidocs.go`、`bootstrap/internal/cli/apidocs.go`。
+
+| axon 部分 | 结论 | 本仓库适配 |
+|---|---|---|
+| `apidoc/internal/schema/schema.go` 反射器（类型映射、嵌入消歧、递归、重名、query 解析、`doc`/`example`、校验规则映射） | 基本可直接复用 | `validate` tag → `binding` tag；模块路径；其余逻辑与测试用例思路保留 |
+| `apidoc/scalar.go` | 可直接复用 | 包名/错误前缀一致（`apidoc:`）；页面模板与转义行为不变 |
+| `apidoc/internal/openapi/openapi.go` 的 OpenAPI 类型、JSON 序列化、path 转换、tags、operationId 冲突处理、`MarshalJSON` | 结构复用，生成逻辑需改写 | 输入改为 `routing.RouteInfo`（`Methods []string` 多方法、`Raw`/`Docs`）；删除 auth/guard/perm/CSRF 自动推导；响应改为当前 HTTP 200 封套 + `x-error-codes`（去掉 4xx/401/403 自动补全、`Pagination`/`CursorPagination`）；删除 `router.Auth*` 依赖 |
+| `apidoc/apidoc.go` facade（类型别名、Options、Generate、MarshalJSON） | 部分复用 | `Options` 增加 `SecuritySchemes`；`OpenAPIVersion` 保持 `3.0.3` |
+| axon `router.RouteDocs` 的 `Auth/AuthOptional/Guard/Perm/NoCSRF` 与 `RouteInfo.{Raw,Upgrade,Auth,...}` | 不直接复用 | 本仓库认证/CSRF 是手动中间件、无路由级 guard 概念；改为显式 `.Security/.SecurityOptional` + `Options.SecuritySchemes`；`RouteInfo` 只增 `Raw`/`Docs`；websocket 升级路由无 `Upgrade` 标记，需显式 `.Hidden()` |
+| `bootstrap/internal/routerwire/apidocs.go`、`bootstrap/internal/cli/apidocs.go`、TOML `[api_docs]` | 不直接复用 | 改为 `apidoc.Mount` + `apidoc.Command`（`docs:generate`）+ `API_DOCS_*` env（cobra/zap/Application 启动链不适用）；不自动按 `APP_ENV` 拒绝 |
+| `docs/architecture/api-docs.md`、`docs/manual/api-docs.md` | 参考 | 文档结构与示例流程参考，契约按本仓库封套与路由模型重写 |
+
+无新增第三方依赖；`apidoc` 只依赖 `routing`、`config`、`console` 与标准库（内部 `internal/schema`、`internal/openapi` 不反向 import `apidoc`；`console` 不 import `apidoc`）。命令放在 `apidoc` 自身而非 `console/commands`，避免 `app` 通过 `console/commands` 传递依赖可选包。
+
+## 文件布局
+
+```text
+routing/docs.go            // RouteDocs/RouteResponseDoc/RouteErrorDoc 与 Route 链式文档方法
+routing/route.go           // Route 增加 docs 字段
+routing/engine.go          // RouteInfo 增加 Raw/Docs；Routes() 返回拷贝
+apidoc/
+├── apidoc.go              // 常量、Options、SecurityScheme、OpenAPI 类型别名、Generate、MarshalJSON
+├── config.go              // Config、DefaultConfig、ConfigFromEnv、路径/UI/JS URL 校验
+├── mount.go               // Mount、隐藏原始路由、首次请求懒生成缓存、错误日志/500
+├── scalar.go              // ScalarHTML
+├── command.go             // Command(r, opts)：docs:generate 命令（--out / --format）
+├── internal/schema/schema.go     // DTO 反射 → JSON Schema
+├── internal/openapi/openapi.go   // OpenAPI 结构、operation/response/security 生成、MarshalJSON
+└── *_test.go
+```
+
+示例：`examples/apidoc/main.go`、`examples/apidoc/.env.example`。文档同步：实现阶段更新 [routing.md](routing.md)（`RouteInfo`/Route 链式方法）、[console.md](console.md)（`docs:generate`）、[configuration.md](configuration.md)（`API_DOCS_*`）与 [README.md](../docs/README.md) 索引。
+
+## 边界与不做
+
+- 不进入 `app` 装配，不提供 `App.APIDoc`；不自动挂载端点、不自动注册 `docs:generate` 命令；不修改 scaffold 模板（如需让新项目默认接入另立项）。
+- 不解析注释注解（无 swag/go-swagger），不维护第二份路由定义；不做 YAML 输出（`--format` 仅 `json`）。
+- 不自动推导认证/权限/CSRF（本仓库中间件不携带路由级元数据）；需要标注时显式 `.Security`/`.SecurityOptional` 并在 `Options.SecuritySchemes` 定义方案。
+- 不生成 header/cookie 参数、多 content-type 请求体或文件上传 schema；query 只支持 struct 反射。
+- 不内置 Scalar JS 资源（默认 pinned CDN；可配站内路径）；不提供静态 HTML 导出（`docs:generate` 只输出 JSON）。
+- 不自动识别文件下载/流式/WebSocket 路由（需 `.Hidden()`；`r.Handle` 原始路由自动跳过）。
+- 不做 `APP_ENV=production` 自动拒绝；生产环境是否暴露由业务控制。
+- 不做多文档/版本化 spec 管理。
+
+## 验收（计划）
+
+| 场景 | 预期 | 证据 |
+|---|---|---|
+| 配置与构造 | `DefaultConfig` 默认值；`ConfigFromEnv` 读取 4 个 `API_DOCS_*` 键：空串取默认，非空非法 UI/路径/JS URL 记 `env.Err()` 回退；无论 `UI` 取值都校验全部键；`Mount` 拒绝 nil 引擎、非法路径（不以 `/` 开头/含空白）、`PATH==SPEC_PATH`、未知 UI、空/非法 `ScalarJSURL`（`//`、反斜杠、空白、非 http(s)） | `go test -count=1 -v ./apidoc -run '^TestConfig$'` |
+| 路由文档元数据 | `routing.Route` 链式 `.Summary/.Description/.Tags/.Deprecated/.Hidden/.Query/.Request/.Response/.Error/.Security/.SecurityOptional/.Doc` 可链式；`Routes()` 暴露 `Docs` 与 `Raw`（`Handle` 路由）；返回的 `Docs` 拷贝 slice、`Response` 指针与 `ErrorCodes`，改返回值不影响引擎 | `go test -count=1 -v ./routing -run '^TestRouteDocs$'` |
+| 文档生成 | info/servers/tags/paths/components 正确；path 参数转换；query 参数与 required；requestBody `application/json`；成功封套 `data` 引用 DTO；`ErrorEnvelope` 组件；`x-error-codes` 顺序与空描述省略；`.Security`/`.SecurityOptional` 生效且互相覆盖（最后调用生效）、scheme 定义（只输出被引用方案）；`.Query(nil)`/`.Request(nil)` 清除元数据；`.Tags` 去空白/去重；Raw/Hidden/ANY 路由跳过；重复 `method+path`、重复显式 operationId、未知 scheme、`Error(<=0)` 报错；空路由生成有效文档 | `go test -count=1 -v ./apidoc -run '^TestGenerate$'` |
+| Schema 推导 | 基本类型/指针/时间/`[]byte`/slice/array/map/TextMarshaler；嵌入字段提升与消歧；匿名 struct 内联；递归 `$ref`；重名消歧；`json:"-"`；`doc`/`example`；`binding` 规则映射（required/min/max/len/gte/lte/gt/lt/oneof/email/url/uuid/alpha/alphanum/numeric）；query tag 优先级；保留名 `ErrorEnvelope` 不被覆盖；非法 query 模型与不支持类型报错 | `go test -count=1 -v ./apidoc/internal/schema -run '^TestSchema$'` |
+| operationId | 命名单方法用 Name；多方法 `Name_method`；未命名 `method_sanitizedPath`；碰撞追加 `_2`；显式名预留避让未命名；重复显式名报错 | `go test -count=1 -v ./apidoc -run '^TestOperationID$'` |
+| Scalar 页面 | `ScalarHTML` 输出 `api-reference` + `data-url` + JS script；默认 spec 路径 `/openapi.json`；标题/URL 经 `html/template` 转义；空标题回退 `API Documentation`；空 JS URL 报错 | `go test -count=1 -v ./apidoc -run '^TestScalarHTML$'` |
+| 运行时挂载 | `Mount` 注册隐藏原始路由：`/openapi.json` 返回 `application/json; charset=utf-8` 且为有效文档、`/docs` 返回 `text/html; charset=utf-8` 且引用 spec、页面标题与 `Options.Title` 一致（空则 `API`）；`UI=none` 不注册 UI 路由；文档接口不出现在自身 spec；路由仍经过全局中间件（可 `.Without` 排除）；重复请求缓存同一份文档；生成失败返回 500 并记录 error 日志 | `go test -count=1 -v ./apidoc -run '^TestMount$'` |
+| CLI 命令 | `apidoc.Command(r, opts)` 名为 `docs:generate`；`--out` 写文件并自动创建父目录；默认写 stdout；`--format` 非 json 报错；nil 引擎报错；`engine.Build()` 错误透传 | `go test -count=1 -v ./apidoc -run '^TestDocsGenerate$'` |
+| 示例构建 | `examples/apidoc/main.go` 可编译 | `go build -o /dev/null ./examples/apidoc` |
+
+## 默认决策（已确认）
+
+按默认决策确认（Q-01～Q-09 全部采用默认值）。
+
+| ID | 默认决策 |
+|---|---|
+| Q-01 | 独立 `apidoc` 包 + `routing` 文档元数据；OpenAPI 3.0.3 强类型 struct 自研生成，不引入第三方 OpenAPI 库、不解析注释（非 swag）；JSON 为唯一 canonical 输出 |
+| Q-02 | 元数据挂在路由链上（唯一事实源）：`.Summary/.Description/.Tags/.Deprecated/.Hidden/.Query/.Request/.Response(description, body)/.Error(code, description)/.Security(name)/.SecurityOptional(name)/.Doc(RouteDocs)`；`RouteInfo` 增加 `Raw`/`Docs` |
+| Q-03 | 响应适配当前封套：每个 operation 只有 HTTP 200；成功封套 `{code:0,msg,data:<DTO>}`；失败封套组件 `ErrorEnvelope`；业务错误码用 `x-error-codes`（`.Error` 声明）；不生成 4xx/5xx 状态响应、不内置分页/游标组件 |
+| Q-04 | Schema 反射复用 axon 思路；tag 为 `json`/`query`/`form`/`binding`/`doc`/`example`；映射 required、min/max/len/gte/lte/gt/lt/oneof、email/url/uuid、alpha/alphanum/numeric；未知规则（含 `mobile`/`id_card`）忽略不报错 |
+| Q-05 | operationId：单方法命名用 `Name`，多方法用 `Name_<method>`，未命名 `method_sanitizedPath` 且冲突追加 `_2...`；重复 `method+path`/重复显式名/未知安全方案报错；`Raw`、`Hidden`、方法 `*` 路由跳过 |
+| Q-06 | Security 显式声明：`Options.SecuritySchemes` 定义（http bearer/basic、apiKey header/query/cookie），`.Security`/`.SecurityOptional` 引用；不自动推导认证/权限/CSRF；不自动识别 WebSocket/流式路由 |
+| Q-07 | 运行时 `apidoc.Mount(r, cfg, opts)` 注册隐藏原始路由 `API_DOCS_SPEC_PATH` 与（`UI=scalar` 时）`API_DOCS_PATH`；不经过 `web` 封套但保留全局/组/路由中间件；首次请求懒生成并缓存；Scalar 页面标题取解析后的 `Options.Title`（空则 `API`）；生成失败记 error 日志并返回 500；不按 `APP_ENV=production` 自动拒绝；`API_DOCS_UI=none` 只注册 JSON |
+| Q-08 | CLI：`apidoc.Command(r, opts)`（在 `apidoc` 包内，不放入 `console/commands`），命令名 `docs:generate`，`--out`（自动建目录）与 `--format json`；不自动注册进 `app`，由业务通过 `app.Options.Commands` 注册 |
+| Q-09 | 不进入 `app` 装配；不修改 scaffold 模板；无新增第三方依赖；不内置 Scalar JS（固定版本 CDN 默认，可配站内路径）；不做 YAML/静态 HTML 导出、header/cookie 参数、多版本 spec 管理 |

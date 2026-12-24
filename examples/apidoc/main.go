@@ -1,0 +1,128 @@
+// apidoc 包用法示例：在路由链上声明文档元数据，挂载 /openapi.json 与 Scalar /docs。
+package main
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/yekern/gin-simple-framework/apidoc"
+	"github.com/yekern/gin-simple-framework/config"
+	"github.com/yekern/gin-simple-framework/logging"
+	"github.com/yekern/gin-simple-framework/routing"
+	"github.com/yekern/gin-simple-framework/web"
+)
+
+// listUsersQuery 是 GET /api/v1/users 的 query 参数模型。
+type listUsersQuery struct {
+	Page   int    `query:"page" binding:"min=1" doc:"页码，从 1 开始" example:"1"`
+	Limit  int    `query:"limit" binding:"min=1,max=100" doc:"每页条数" example:"20"`
+	Search string `query:"q" binding:"max=50" doc:"按名称搜索"`
+}
+
+// createUserRequest 是 POST /api/v1/users 的 JSON 请求体模型。
+type createUserRequest struct {
+	Name  string `json:"name" binding:"required,min=2,max=50" doc:"用户名" example:"Alice"`
+	Email string `json:"email" binding:"required,email" doc:"邮箱" example:"alice@example.com"`
+	Age   *int   `json:"age,omitempty" binding:"gte=0,lte=150" doc:"年龄" example:"28"`
+}
+
+type userResponse struct {
+	ID        uint64    `json:"id" example:"1001"`
+	Name      string    `json:"name" example:"Alice"`
+	Email     string    `json:"email" example:"alice@example.com"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type listUsersResponse struct {
+	Items []userResponse `json:"items"`
+}
+
+func listUsers(c *web.Context) (any, error) {
+	// 示例返回空列表；query 参数在业务中通过 c.Query 读取
+	return listUsersResponse{Items: []userResponse{}}, nil
+}
+
+func createUser(c *web.Context) (any, error) {
+	var req createUserRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		return nil, err
+	}
+	return userResponse{
+		ID:        1001,
+		Name:      req.Name,
+		Email:     req.Email,
+		CreatedAt: time.Now(),
+	}, nil
+}
+
+func main() {
+	env := config.NewEnv(".env")
+	webCfg := web.ConfigFromEnv(env)
+	logCfg := logging.ConfigFromEnv(env)
+	docsCfg := apidoc.ConfigFromEnv(env)
+	if err := env.Err(); err != nil {
+		slog.Error("配置错误", "err", err)
+		os.Exit(1)
+	}
+
+	logger, closeLog, err := logging.New(logCfg)
+	if err != nil {
+		slog.Error("日志初始化失败", "err", err)
+		os.Exit(1)
+	}
+	defer closeLog()
+	slog.SetDefault(logger)
+	appLog := logger.With("component", "app")
+
+	r, err := routing.New(webCfg)
+	if err != nil {
+		appLog.Error("HTTP 初始化失败", "err", err)
+		os.Exit(1)
+	}
+	r.Use(web.RequestID())
+
+	api := r.Name("api.").Group("/api/v1")
+
+	// 文档元数据直接写在路由链上（唯一事实源）
+	api.GET("/users", listUsers).
+		Name("users.index").
+		Summary("用户列表").
+		Description("分页返回用户列表，可按名称搜索").
+		Tags("users").
+		Query(listUsersQuery{}).
+		Response("用户列表", listUsersResponse{}).
+		Error(42200, "参数校验失败")
+
+	api.POST("/users", createUser).
+		Name("users.store").
+		Summary("创建用户").
+		Tags("users").
+		Request(createUserRequest{}).
+		Response("创建成功", userResponse{}).
+		Error(40000, "请求参数格式错误").
+		Error(42200, "参数校验失败")
+
+	// 挂载 GET /openapi.json 与 Scalar 页面 GET /docs（隐藏原始路由，不进入自身文档；
+	// 仍按路由链执行全局/组/路由中间件）
+	if err := apidoc.Mount(r, docsCfg, apidoc.Options{
+		Title:       "示例 API",
+		Version:     "1.0.0",
+		Description: "gin-simple-framework apidoc 用法示例",
+	}); err != nil {
+		appLog.Error("API 文档初始化失败", "err", err)
+		os.Exit(1)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	srv := web.NewServer(r, webCfg.Server)
+	if err := srv.Run(ctx); err != nil {
+		appLog.Error("服务退出", "err", err)
+		os.Exit(1)
+	}
+}

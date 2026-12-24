@@ -2,6 +2,26 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.26.0 - 2026-12-24
+
+### 新增
+
+- **`httpclient` 轻量出站 HTTP 客户端**（可选独立包，不读 `.env`、不进入 `app` 装配、不新增第三方依赖）：
+  - `New` 与代码选项 `WithTimeout`（默认 10s，整次调用覆盖全部重试，保留调用方更短 ctx deadline）、`WithRetry`（默认 0；仅幂等 GET/HEAD/PUT/DELETE 对 408/429/5xx 与可重试传输错误重试，退避 `min(200ms*2^(n-1), 2s)`，ctx 取消停止，重试前关闭响应体）、`WithLogger`（nil 回退 `slog.Default()`）。
+  - JSON 便捷方法 `Get`/`Post`/`Put`/`Patch`/`Delete`：请求 JSON 编码 + `Content-Type: application/json`、2xx 自动解码、空响应成功、`result=nil` 丢弃响应体；JSON 序列化/解码失败包装（含 method 与展示 URL）。
+  - `Request` 构建器：`NewRequest(ctx, method, url).Header(...).Query(...).JSON(...)/Body(...).Do(result)`；Header 为 Set 语义、Query 追加并保留原 query、JSON/Body 互斥后者生效、`Body` 不自动设置 `Content-Type`；请求体可重放时（JSON、bytes/strings reader、`http.NoBody`）重试重放，流式 body 只发送一次。
+  - 非 2xx 返回 `*httpclient.Error`（`Method`/展示 `URL`/`StatusCode`/`Status`/截断 `Body` 512 rune 追加 `...`）；展示 URL 去掉 userinfo/query/fragment，非法/相对返回 `<invalid-url>`，`*url.Error` URL 替换且保留 `errors.Is/As` 链。
+  - 每次尝试 debug 日志 `httpclient request`（`method`/展示 `url`/`status`/`duration`/`attempt`/`err`），不记录请求头/请求体/响应体；query、userinfo、fragment 不出现在日志与错误中。
+  - `HTTPClient()` 返回底层 `*http.Client`（不注入 `Timeout`）；`CloseIdleConnections` 幂等；nil Client/Request 安全；`Client` 并发安全。
+  - 示例 `examples/httpclient`（本地模拟服务，无 `.env.example`，直接在示例目录 `go run .`）。
+
+### 验证
+
+- `go test -count=1 -v ./httpclient -run '^(TestJSON|TestRequest|TestRetry|TestTimeout|TestLogging)$'`；`go test -race -count=1 -v ./httpclient -run '^TestConcurrent$'`。
+- `go build -o /dev/null ./examples/httpclient`；`(cd examples/httpclient && go run .)`。
+- `go vet ./httpclient ./examples/httpclient`；`test -z "$(gofmt -l httpclient examples/httpclient)"`。
+- 文档同步：`docs/httpclient.md`（`已实现`）、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`。
+
 ## 1.25.0 - 2026-12-24
 
 ### 变更（破坏性）

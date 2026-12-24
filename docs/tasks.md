@@ -1,12 +1,12 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-24
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–32 模块均为 `已实现`；T01–T158 全部完成）
-> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T158，阶段 0–32，只读）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–32 与 34 模块均为 `已实现`；阶段 33 待开始，`manual.md` 为 `已确认`）
+> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T158、T166–T169，阶段 0–32、34，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
 > websocket 规划审查：[`reviews/2026-12-24-websocket-plan/review.md`](reviews/2026-12-24-websocket-plan/review.md)
 > captcha/apidoc 规划审查：[`reviews/2026-12-24-captcha-apidoc-plan/review.md`](reviews/2026-12-24-captcha-apidoc-plan/review.md)
-> 当前阶段：阶段 34 轻量出站 HTTP 客户端（T166–T169，[`httpclient.md`](httpclient.md) 已确认，先执行）与阶段 33 用户开发者使用手册（T159–T165，[`manual.md`](manual.md) 已确认，含 httpclient 手册页，阶段 34 完成后开始）已立项；阶段 0–32 已全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：阶段 34 轻量出站 HTTP 客户端（T166–T169，[`httpclient.md`](httpclient.md) 已实现）已完成并归档；阶段 33 用户开发者使用手册（T159–T165，[`manual.md`](manual.md) 已确认，含 httpclient 手册页）待开始；阶段 0–32 与阶段 34 已全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > websocket 审查整改：T136–T146 已完成并迁入归档；P1-1、P2-1～P2-3 已修复
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
@@ -46,9 +46,9 @@
 
 ## 3. 阶段总览
 
-已完成阶段：阶段 0–32（T01–T158），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+已完成阶段：阶段 0–32 与阶段 34（T01–T158、T166–T169），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
-待开始阶段（按执行顺序）：阶段 34 轻量出站 HTTP 客户端（T166–T169，先于阶段 33 执行），设计见 [`httpclient.md`](httpclient.md)；阶段 33 用户开发者使用手册（T159–T165，含 `docs/manual/httpclient.md`），设计见 [`manual.md`](manual.md)。
+待开始阶段（按执行顺序）：阶段 33 用户开发者使用手册（T159–T165，含 `docs/manual/httpclient.md`），设计见 [`manual.md`](manual.md)。
 
 ## 4. 任务清单
 
@@ -60,20 +60,9 @@
 
 阶段全部完成后，把该阶段的标题、说明与任务表整段迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，§3 只保留一行完成记录。
 
-### 阶段 34 轻量出站 HTTP 客户端（T166–T169，先于阶段 33 执行）
-
-设计依据：[`httpclient.md`](httpclient.md)（已确认，2026-12-24；Q-01～Q-04 按默认决策确认）。编号排在阶段 33 之后（T166–T169），但按依赖关系先于阶段 33 执行（T159 依赖 T169）。独立可选包：不读 `.env`、不进入 `app` 装配、不新增第三方依赖、不修改 `logging`/`web`；`examples/httpclient` 无 `.env.example`，直接在示例目录 `go run .`。
-
-| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
-|---|---|---|---|---|---|
-| T166 | 核心客户端与 JSON 便捷方法：`client.go` 定义 `Option`/`WithLogger`（默认 `slog.Default()`）/`New`、`Client` 与 `Get`/`Post`/`Put`/`Patch`/`Delete`（请求 JSON 编码 + `Content-Type: application/json`、2xx 自动解码、空响应成功、`result=nil` 丢弃响应体、JSON 序列化/解码失败包装）、非 2xx `*Error`（`Method`/展示 URL/`StatusCode`/`Status`/`Body` 保留前 512 rune、截断追加 `...`）、展示 URL（去 userinfo/query/fragment，畸形返回 `<invalid-url>`）与 `*url.Error` URL 替换、debug 日志 `httpclient request`（method/展示 URL/status/duration/attempt/err，不记请求头/请求体/响应体） | `httpclient/client.go`、`httpclient/client_test.go` | 无 | `go test -count=1 -v ./httpclient -run '^(TestJSON|TestLogging)$'`；`go vet ./httpclient`；`test -z "$(gofmt -l httpclient)"` | 已完成 |
-| T167 | `Request` 构建器（`request.go`）：`NewRequest(ctx, method, url)`、`Header`（Set 覆盖）、`Query`（追加并保留原 query）、`JSON`/`Body`（互斥，后调用生效；`Body` 不自动设置 `Content-Type`）、`Do(result)`；复用核心发送/解码/`*Error`/日志；非法/相对 URL 返回错误；`nil` Request 链式方法 no-op、`Do` 返回错误 | `httpclient/request.go`、`httpclient/client.go`、`httpclient/request_test.go` | T166 | `go test -count=1 -v ./httpclient -run '^TestRequest$'`；`go vet ./httpclient`；`test -z "$(gofmt -l httpclient)"` | 已完成 |
-| T168 | 超时、重试与并发：`WithTimeout(d)` 与 `WithRetry(n)` 选项；`Timeout` 默认 10s、整次调用总超时覆盖全部重试、保留调用方更短 ctx deadline、`nil` ctx 按 `context.Background()`、`<=0` 保持默认；`WithRetry(n)>0` 时仅幂等 GET/HEAD/PUT/DELETE 对 408/429/5xx 与可重试传输错误重试（POST/PATCH 不重试），退避 `min(200ms*2^(n-1), 2s)`、ctx 取消停止、重试前关闭响应体，`GetBody` 可重放时重放（JSON 与 bytes/strings reader）、不可重放流式 `Body(io.Reader)` 只发送一次；`nil` Client/`nil` Request 语义（`NewRequest` 返回非 nil 空构建器、链式方法 no-op、`Do`/便捷方法返回错误、`HTTPClient()` 返回 nil、`CloseIdleConnections` 幂等）；`Client` 并发安全 | `httpclient/client.go`、`httpclient/request.go`、`httpclient/*_test.go` | T166、T167 | `go test -count=1 -v ./httpclient -run '^(TestTimeout|TestRetry)$'`；`go test -race -count=1 -v ./httpclient -run '^TestConcurrent$'`；`go vet ./httpclient`；`test -z "$(gofmt -l httpclient)"` | 已完成 |
-| T169 | 示例与文档收尾：`examples/httpclient` 编译与运行；`docs/httpclient.md` 状态改 `已实现`、验收表头改「验收」、回填实际结果；`docs/configuration.md` 手动接入说明补充 httpclient 不读环境变量；`docs/README.md` 行改已实现；`CHANGELOG.md`（1.26.0）；`docs/tasks.md` 阶段 34 迁入 `docs/archive/tasks-completed.md` 并更新 §3/§7 | `examples/httpclient/main.go`、`docs/httpclient.md`、`docs/configuration.md`、`docs/README.md`、`CHANGELOG.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md` | T166–T168 | `go build -o /dev/null ./examples/httpclient`；`(cd examples/httpclient && go run .)` 输出含 `GET 成功`、`POST 成功`、`自定义请求成功`、`重试后成功`、`非 2xx 响应`、`示例完成`，日志含脱敏 URL（不含 `?token=`）且不出现 `top-secret`、无 `level=ERROR`；`go test -count=1 -v ./httpclient -run '^(TestJSON|TestRequest|TestRetry|TestTimeout|TestLogging)$'`；`go test -race -count=1 -v ./httpclient -run '^TestConcurrent$'`；`go vet ./httpclient ./examples/httpclient`；`test -z "$(gofmt -l httpclient examples/httpclient)"`；`! grep -l '^> 状态：草稿' docs/*.md`；§6 文档链接检查脚本 0 坏链 | 待开始 |
-
 ### 阶段 33 用户开发者使用手册（T159–T165）
 
-设计依据：[`manual.md`](manual.md)（已确认，2026-12-24）与审查记录 [`reviews/2026-12-24-manual-plan/review.md`](reviews/2026-12-24-manual-plan/review.md)。按模块组逐页编写 `docs/manual/`，同步补齐示例缺口（Q2），每页按 `manual.md` §7 模板；示例运行与 `.env` 约定见 `manual.md` §7「运行约定」（在示例目录内 `cp .env.example .env` 后运行，用后删除；不能只以退出码 0 判定成功，必须断言预期输出且无 `level=ERROR`）。`docs/manual/README.md` 覆盖矩阵在各任务中增量补齐：只链接已创建页面，未写行先留纯文本，避免中间任务 `link_check` 失败。阶段 34（httpclient，T166–T169）先执行；本阶段覆盖 27 个示例与 31 份设计文档（`docs/manual/httpclient.md` 由 T160 编写，`examples/httpclient` 无 `.env.example` 直接运行）。
+设计依据：[`manual.md`](manual.md)（已确认，2026-12-24）与审查记录 [`reviews/2026-12-24-manual-plan/review.md`](reviews/2026-12-24-manual-plan/review.md)。按模块组逐页编写 `docs/manual/`，同步补齐示例缺口（Q2），每页按 `manual.md` §7 模板；示例运行与 `.env` 约定见 `manual.md` §7「运行约定」（在示例目录内 `cp .env.example .env` 后运行，用后删除；不能只以退出码 0 判定成功，必须断言预期输出且无 `level=ERROR`）。`docs/manual/README.md` 覆盖矩阵在各任务中增量补齐：只链接已创建页面，未写行先留纯文本，避免中间任务 `link_check` 失败。阶段 34（httpclient，T166–T169）已完成并归档；本阶段覆盖 27 个示例与 31 份设计文档（`docs/manual/httpclient.md` 由 T160 编写，`examples/httpclient` 无 `.env.example` 直接运行）。
 
 阶段 33 通用检查（任务行中的 `page_check` / `all_pages_check` / `coverage_check` / `redis_up` / `link_check` 先在本节定义后执行）：
 
@@ -181,8 +170,9 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
-- 待开始：阶段 34 httpclient（T166–T169，先执行，设计 [`httpclient.md`](httpclient.md) 已确认）→ 阶段 33 用户开发者使用手册（T159–T165，设计 [`manual.md`](manual.md) 已确认，T159 依赖 T169）。
-- 全部任务（T01–T158，阶段 0–32）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+- 待开始：阶段 33 用户开发者使用手册（T159–T165，设计 [`manual.md`](manual.md) 已确认，T159 依赖 T169 已满足）。
+- 已完成任务（T01–T158、T166–T169，阶段 0–32、34）；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)；阶段 33 待开始。
+- 阶段 34 httpclient（T166–T169）已完成并归档：可选独立 `httpclient` 包（JSON 便捷方法、`Request` 构建器、默认 10s 超时、幂等重试与退避、非 2xx `*Error`、展示 URL 脱敏与 debug 日志；不读环境变量、不进入 `app` 装配）；`examples/httpclient` 可编译并运行；`docs/httpclient.md` 状态 `已实现`；`docs/configuration.md` 补充 httpclient 不读环境变量；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.26.0）。
 - 阶段 32 显式模块装配（T158）已完成并归档：`app.Options.Modules` 显式启用 Database/Redis/Cache/Queue/Filesystem（bool）与 APIDoc/WebSocket（指针选项）；未启用不读取/校验对应 env；依赖不隐式启用；`app/modules.go`、`websocket.Options`；examples/app、scaffold 双模板、app/scaffold/routes 测试同步；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.25.0）。
 - 阶段 31 apidoc 接入 `app` 装配（T157）已完成并归档：任意 `API_DOCS_*` 键配置即启用（`app.New` 在 `Routes` 后自动 `apidoc.Mount`、自动注册 `docs:generate`、`App.APIDoc` 非 nil）；新增 `app.Options.APIDoc *apidoc.Options`；未配置禁用，非法配置与 `Options.APIDoc` 无配置启动报错；新增 `TestAPIDocAssembly`；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.24.0）。
 - 阶段 29 captcha（T147–T150）已完成并归档：可选独立 `captcha` 包（image/behavior 双模式、一次性 `cache.Pull` 校验、8 个 `CAPTCHA_*` 键）；`examples/captcha` 可编译；`docs/captcha.md` 状态 `已实现`；`docs/configuration.md` 新增 `CAPTCHA_*` 汇总；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.22.0）。

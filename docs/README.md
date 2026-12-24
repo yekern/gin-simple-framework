@@ -1,7 +1,7 @@
 # 文档索引
 
-> 当前阶段：阶段 34 轻量出站 HTTP 客户端（[`httpclient.md`](httpclient.md)，T166–T169，先执行）与阶段 33 用户开发者使用手册（[`manual.md`](manual.md)，T159–T165，含 httpclient 手册页，在阶段 34 之后执行）已立项；阶段 0–32（T01–T158，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event`、`gsf build`、`websocket` 及阶段 28 websocket 审查整改、`captcha`、`apidoc`、`apidoc` app 装配、显式 `Options.Modules` 模块装配）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
-> 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（0–32，T01–T158）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
+> 当前阶段：阶段 34 轻量出站 HTTP 客户端（[`httpclient.md`](httpclient.md)，T166–T169）已完成并归档；阶段 33 用户开发者使用手册（[`manual.md`](manual.md)，T159–T165，含 `docs/manual/httpclient.md` 手册页）已立项，待开始。阶段 0–32 与阶段 34（T01–T158、T166–T169，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification`、`event`、`gsf build`、`websocket` 及阶段 28 websocket 审查整改、`captcha`、`apidoc`、`apidoc` app 装配、显式 `Options.Modules` 模块装配、轻量出站 HTTP 客户端）已全部完成并归档。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（0–32、34，T01–T158、T166–T169）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
 
 ## 设计文档
 
@@ -32,7 +32,7 @@
 | [notification.md](notification.md) | 可选消息通知：频道化投递、站内消息收件箱（未读/已读/删除）、log 频道（已实现） |
 | [event.md](event.md) | 可选事件分发：泛型监听、接口事件、顺序派发、ContinueOnError、队列监听（已实现） |
 | [websocket.md](websocket.md) | 可选 WebSocket 连接与房间广播：基于 gorilla/websocket 的连接封装、心跳、慢客户端策略、Hub 房间广播（已实现） |
-| [httpclient.md](httpclient.md) | 轻量出站 HTTP 客户端（设计，已确认）：net/http 便利封装、默认超时/可选幂等重试、JSON 便捷方法、Header/Query/Body 构建器、非 2xx `*Error` 与 debug 日志；不读 .env、不进入 app 装配（阶段 34，T166–T169） |
+| [httpclient.md](httpclient.md) | 轻量出站 HTTP 客户端：net/http 便利封装、默认 10s 超时/可选幂等重试、JSON 便捷方法、Header/Query/Body 构建器、非 2xx `*Error` 与 debug 日志；不读 .env、不进入 app 装配（已实现，阶段 34，T166–T169） |
 | [filesystem.md](filesystem.md) | 本地/S3 文件系统、多磁盘管理器、驱动注册表 |
 | [console.md](console.md) | 自定义命令行与框架自带命令 |
 | [app.md](app.md) | 单二进制应用骨架、框架 `app` 包的装配（`Options`/`App`/`Modules`/`New`/`Run`/`Package`）、示例结构（示例默认 SQLite/memory/database queue，无 Redis；可选模块由 `Options.Modules` 显式启用，`Packages` 仅自定义扩展；T84–T86 已实现） |
@@ -52,8 +52,8 @@
 
 | 文档 | 用途 |
 |---|---|
-| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 0–32，T01–T158 已完成并归档） |
-| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–32，T01–T158）的阶段总览、任务表与历史进度记录（只读） |
+| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 0–32、34，T01–T158、T166–T169 已完成并归档；阶段 33，T159–T165 待开始） |
+| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–32、34，T01–T158、T166–T169）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 | [reviews/2026-12-24-websocket-plan/review.md](reviews/2026-12-24-websocket-plan/review.md) | websocket 模块设计与阶段 27 任务规划审查（只读快照） |
 | [reviews/2026-12-24-websocket-review-fixes/review.md](reviews/2026-12-24-websocket-review-fixes/review.md) | 阶段 28 websocket 审查整改（T136–T146）修复结果复审（只读快照） |

@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T158）
+# 已完成任务归档（T01–T158、T166–T169）
 
 > 状态：已废弃｜日期：2026-12-24
-> 说明：阶段 0–32（T01–T158）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–32 与阶段 34（T01–T158、T166–T169）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–32，T01–T158）
+（原 `docs/tasks.md` §3；阶段 0–32、34，T01–T158、T166–T169）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -50,9 +50,10 @@ API 文档：  T151 routing 路由文档元数据 → T152 DTO Schema 反射 →
           → T154 配置/Scalar/运行时挂载 → T155 docs:generate CLI → T156 示例/文档/CHANGELOG 收尾
 API 文档装配：T157 apidoc 接入 app 装配（API_DOCS_* 配置即启用）
 显式模块装配：T158 app Options.Modules 显式启用可选模块（Database/Redis/Cache/Queue/Filesystem/APIDoc/WebSocket）
+轻量 HTTP 客户端：T166 核心/JSON 便捷方法 → T167 Request 构建器 → T168 超时/重试/并发 → T169 示例/文档/CHANGELOG 1.26.0（阶段 34）
 ```
 
-## 历史任务清单（阶段 0–32）
+## 历史任务清单（阶段 0–32、34）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -440,8 +441,20 @@ API 文档装配：T157 apidoc 接入 app 装配（API_DOCS_* 配置即启用）
 |---|---|---|---|---|---|
 | T158 | `app.Options.Modules` 显式模块装配：`Database`/`Redis`/`Cache`/`Queue`/`Filesystem` 布尔开关与 `APIDoc`/`WebSocket` 指针选项；`readBuiltinConfigs(env, mods)` 只为启用模块读配置；依赖显式校验（Seeders/Jobs/QueueEvents/缓存队列 redis/database 驱动）；`App.WebSocket *websocket.Hub` 与 `websocket.Options`（Subprotocols/CheckOrigin/Logger）、`OnClose(hub.Close)`；未启用模块不读 env、不注册命令；examples/app、scaffold 双模板、app/scaffold/routes 测试同步；文档与 CHANGELOG（1.25.0）更新 | `app/app.go`、`app/modules.go`、`app/app_test.go`、`websocket/config.go`、`examples/app/cmd/app/main.go`、`examples/app/internal/routes/*`、`examples/app/app_test.go`、`scaffold/_template/app/cmd/app/main.go`、`scaffold/_template/mini/cmd/app/main.go`、`scaffold/scaffold_test.go`、`docs/**`、`CHANGELOG.md` | T157 | `go test -count=1 -v ./app -run '^(TestModulesAssembly\|TestAPIDocAssembly)$'`；`go test -count=1 ./app ./examples/app/... ./scaffold ./websocket`；`go build ./examples/app/...`；`go vet ./app ./websocket ./examples/app/...`；`test -z "$(gofmt -l app websocket examples/app scaffold)"` | 已完成 |
 
+### 阶段 34：轻量出站 HTTP 客户端（T166–T169，已完成）
+
+> 设计依据：[`httpclient.md`](../httpclient.md)（`已实现`，2026-12-24；Q-01～Q-04 按默认决策确认）。独立可选包：不读 `.env`、不进入 `app` 装配、不新增第三方依赖、不修改 `logging`/`web`；`examples/httpclient` 无 `.env.example`，直接在示例目录 `go run .`。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T166 | 核心客户端与 JSON 便捷方法：`client.go` 定义 `Option`/`WithLogger`（默认 `slog.Default()`）/`New`、`Client` 与 `Get`/`Post`/`Put`/`Patch`/`Delete`（请求 JSON 编码 + `Content-Type: application/json`、2xx 自动解码、空响应成功、`result=nil` 丢弃响应体、JSON 序列化/解码失败包装）、非 2xx `*Error`（`Method`/展示 URL/`StatusCode`/`Status`/`Body` 保留前 512 rune、截断追加 `...`）、展示 URL（去 userinfo/query/fragment，畸形返回 `<invalid-url>`）与 `*url.Error` URL 替换、debug 日志 `httpclient request`（method/展示 URL/status/duration/attempt/err，不记请求头/请求体/响应体） | `httpclient/client.go`、`httpclient/client_test.go` | 无 | `go test -count=1 -v ./httpclient -run '^(TestJSON|TestLogging)$'`；`go vet ./httpclient`；`test -z "$(gofmt -l httpclient)"` | 已完成 |
+| T167 | `Request` 构建器（`request.go`）：`NewRequest(ctx, method, url)`、`Header`（Set 覆盖）、`Query`（追加并保留原 query）、`JSON`/`Body`（互斥，后调用生效；`Body` 不自动设置 `Content-Type`）、`Do(result)`；复用核心发送/解码/`*Error`/日志；非法/相对 URL 返回错误；`nil` Request 链式方法 no-op、`Do` 返回错误 | `httpclient/request.go`、`httpclient/client.go`、`httpclient/request_test.go` | T166 | `go test -count=1 -v ./httpclient -run '^TestRequest$'`；`go vet ./httpclient`；`test -z "$(gofmt -l httpclient)"` | 已完成 |
+| T168 | 超时、重试与并发：`WithTimeout(d)` 与 `WithRetry(n)` 选项；`Timeout` 默认 10s、整次调用总超时覆盖全部重试、保留调用方更短 ctx deadline、`nil` ctx 按 `context.Background()`、`<=0` 保持默认；`WithRetry(n)>0` 时仅幂等 GET/HEAD/PUT/DELETE 对 408/429/5xx 与可重试传输错误重试（POST/PATCH 不重试），退避 `min(200ms*2^(n-1), 2s)`、ctx 取消停止、重试前关闭响应体，`GetBody` 可重放时重放（JSON 与 bytes/strings reader）、不可重放流式 `Body(io.Reader)` 只发送一次；`nil` Client/`nil` Request 语义（`NewRequest` 返回非 nil 空构建器、链式方法 no-op、`Do`/便捷方法返回错误、`HTTPClient()` 返回 nil、`CloseIdleConnections` 幂等）；`Client` 并发安全 | `httpclient/client.go`、`httpclient/request.go`、`httpclient/*_test.go` | T166、T167 | `go test -count=1 -v ./httpclient -run '^(TestTimeout|TestRetry)$'`；`go test -race -count=1 -v ./httpclient -run '^TestConcurrent$'`；`go vet ./httpclient`；`test -z "$(gofmt -l httpclient)"` | 已完成 |
+| T169 | 示例与文档收尾：`examples/httpclient` 编译与运行；`docs/httpclient.md` 状态改 `已实现`、验收表头改「验收」、回填实际结果；`docs/configuration.md` 手动接入说明补充 httpclient 不读环境变量；`docs/README.md` 行改已实现；`CHANGELOG.md`（1.26.0）；`docs/tasks.md` 阶段 34 迁入 `docs/archive/tasks-completed.md` 并更新 §3/§7 | `examples/httpclient/main.go`、`docs/httpclient.md`、`docs/configuration.md`、`docs/README.md`、`CHANGELOG.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md` | T166–T168 | `go build -o /dev/null ./examples/httpclient`；`(cd examples/httpclient && go run .)` 输出含 `GET 成功`、`POST 成功`、`自定义请求成功`、`重试后成功`、`非 2xx 响应`、`示例完成`，日志含脱敏 URL（不含 `?token=`）且不出现 `top-secret`、无 `level=ERROR`；`go test -count=1 -v ./httpclient -run '^(TestJSON|TestRequest|TestRetry|TestTimeout|TestLogging)$'`；`go test -race -count=1 -v ./httpclient -run '^TestConcurrent$'`；`go vet ./httpclient ./examples/httpclient`；`test -z "$(gofmt -l httpclient examples/httpclient)"`；`! grep -l '^> 状态：草稿' docs/*.md`；§6 文档链接检查脚本 0 坏链 | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- HTTP 客户端：`docs/httpclient.md` 已实现（阶段 34，T166–T169 已完成并归档）。新增可选独立 `httpclient` 包（`Option`/`WithLogger`/`WithTimeout`/`WithRetry`、JSON 便捷方法 `Get`/`Post`/`Put`/`Patch`/`Delete`、`Request` 构建器 `NewRequest/Header/Query/JSON/Body/Do`、`*Error` 与展示 URL/512-rune 截断、幂等重试与固定退避、debug 日志、`HTTPClient`/`CloseIdleConnections`、nil 安全与并发安全）；不读环境变量、不进入 `app` 装配；`examples/httpclient` 可编译并运行；`docs/configuration.md` 补充不读环境变量；`CHANGELOG.md` 1.26.0。
 - 显式模块装配：`docs/app.md` 已实现（阶段 32，T158 已完成并归档）。新增 `app.Options.Modules`（Database/Redis/Cache/Queue/Filesystem bool、APIDoc/WebSocket 指针选项）与 `app/modules.go`；未启用模块不读取/校验 env 且 App 字段为 nil、不注册命令；依赖不隐式启用；WebSocket 可按 `Modules.WebSocket` 装配 `App.WebSocket` 并随 Close 关闭；examples/app 与 scaffold 双模板、测试、文档同步；`CHANGELOG.md` 1.25.0。
 - API 文档装配：`docs/apidoc.md` 已实现（阶段 31，T157 已完成并归档）。`apidoc` 按配置前缀进入 `app` 装配：任意 `API_DOCS_*` 键配置即启用，`app.New` 在 `opts.Routes` 之后自动 `apidoc.Mount` 并注册 `docs:generate`，新增 `app.Options.APIDoc` / `App.APIDoc`；未配置不读取、不挂载、不注册；`TestAPIDocAssembly` 覆盖禁用/启用/定制/UI=none/错误路径；`docs/apidoc.md`、`docs/app.md`、`docs/configuration.md`、`docs/console.md` 同步；`CHANGELOG.md` 1.24.0。
 - API 文档：`docs/apidoc.md` 已实现（阶段 30，T151–T156 已完成并归档）。新增可选独立 `apidoc` 包（`Options`/`SecurityScheme`、`Generate`/`MarshalJSON`、`Config`/`DefaultConfig`/`ConfigFromEnv`、`ScalarHTML`、`Mount`、`Command`；`routing` 新增 `RouteDocs`/`RouteResponseDoc`/`RouteErrorDoc` 与 `Route` 链式文档方法、`RouteInfo.Raw/Docs`；`apidoc/internal/schema` DTO 反射与 `apidoc/internal/openapi` 生成器）；不进入 `app` 装配；`API_DOCS_*` 仅在 `apidoc.ConfigFromEnv` 读取；`examples/apidoc` 可编译；`docs/configuration.md` 新增 `API_DOCS_*` 汇总；`CHANGELOG.md` 1.23.0。

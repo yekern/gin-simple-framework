@@ -1,12 +1,12 @@
 # httpclient 设计（轻量出站 HTTP 客户端）
 
-> 状态：已确认｜日期：2026-12-24
-> 用法示例：`examples/httpclient/main.go`（规划阶段先落示例；实现前 `go build ./examples/httpclient` 按预期失败）
+> 状态：已实现｜日期：2026-12-24
+> 用法示例：`examples/httpclient/main.go`（无 `.env.example`，直接在示例目录 `go run .`）
 > 包路径：`github.com/yekern/gin-simple-framework/httpclient`
 > 底层依赖：标准库 `net/http`（不新增第三方依赖）
 > 模块装配：不进入 `app` 装配；不读取任何 `.env` / 环境变量键；业务 `httpclient.New(...)` 构造并注入
 > 关联文档：[logging.md](logging.md)、[configuration.md](configuration.md)、[manual.md](manual.md)
-> 确认：2026-12-24 用户按默认决策确认 Q-01～Q-04（见文末「默认决策（已确认）」）；实现完成后状态改为 `已实现`、验收表头改为「验收」。
+> 确认与实现：2026-12-24 用户按默认决策确认 Q-01～Q-04（见文末「默认决策（已确认）」）；阶段 34（T166–T169）已实现并归档，验收结果见「验收」。
 
 ## 一句话
 
@@ -201,7 +201,7 @@ httpclient/
 - 不做 `POST`/`PATCH` 自动重试或显式重试开关、不解析 `Retry-After`；不做熔断、限流、缓存、OAuth/签名、服务发现、OTel 埋点、多客户端管理器或全局单例。
 - 不做表单/multipart 专用便捷方法：用 `Request.Body` 传入标准库构造的 body 并设置 `Content-Type`。
 
-## 验收（计划）
+## 验收
 
 | 场景 | 预期 | 证据 |
 |---|---|---|
@@ -212,6 +212,8 @@ httpclient/
 | 日志 | 每次尝试 debug 记录 method/展示 URL/status/duration/attempt，失败带脱敏 err；不记录请求头/请求体/响应体；query、userinfo、fragment 不出现在日志与错误中；`WithLogger(nil)` 回退 `slog.Default()` | `go test -count=1 -v ./httpclient -run '^TestLogging$'` |
 | 并发与 nil 安全 | 多 goroutine 并发 Get（含重试）无竞态、结果正确；`CloseIdleConnections` 幂等；nil Client 便捷方法返回非 nil 错误、`NewRequest` 返回非 nil 空构建器且链式 no-op、`Do` 返回错误、`HTTPClient()` 返回 nil；nil Request 链式 no-op、`Do` 返回错误 | `go test -race -count=1 -v ./httpclient -run '^TestConcurrent$'` |
 | 示例构建与运行 | `examples/httpclient` 可编译；`(cd examples/httpclient && go run .)` 输出含 `GET 成功`、`POST 成功`、`自定义请求成功`、`重试后成功`、`非 2xx 响应`、`示例完成`，出现脱敏 URL（不含 `?token=`）且不出现 `top-secret`、无 `level=ERROR` | `go build -o /dev/null ./examples/httpclient`；`(cd examples/httpclient && go run .)` |
+
+> 实测（2026-12-24，T169 收尾）：`go test -count=1 -v ./httpclient -run '^(TestJSON|TestRequest|TestRetry|TestTimeout|TestLogging)$'` 与 `go test -race -count=1 -v ./httpclient -run '^TestConcurrent$'` 全部 PASS（无外部依赖、无 SKIP）；`go build -o /dev/null ./examples/httpclient` 与 `(cd examples/httpclient && go run .)` 通过：输出含 `GET 成功`、`POST 成功`、`自定义请求成功`、`重试后成功`、`非 2xx 响应`、`示例完成`，非 2xx 日志 URL 为 `http://127.0.0.1:<port>/missing`（已脱敏、不含 `?token=`），输出不含 `top-secret` 与 `level=ERROR`；`go vet ./httpclient ./examples/httpclient`、`gofmt` 与 §6 文档链接检查均通过。
 
 ## 默认决策（已确认）
 

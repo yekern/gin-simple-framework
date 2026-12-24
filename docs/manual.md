@@ -138,4 +138,4 @@ docs/manual/
 
 ## 11. 开发任务
 
-任务表见 [`docs/tasks.md`](tasks.md) §4「阶段 34 轻量出站 HTTP 客户端（T166–T169，先于阶段 33 执行）」与「阶段 33 用户开发者使用手册（T159–T165）」；本文件不复制任务状态（单一事实源）。
+任务表见 [`docs/tasks.md`](tasks.md) §4「阶段 33 用户开发者使用手册（T159–T165）」；阶段 34 任务表已迁入 [`docs/archive/tasks-completed.md`](archive/tasks-completed.md)（阶段 34：轻量出站 HTTP 客户端，T166–T169）；本文件不复制任务状态（单一事实源）。

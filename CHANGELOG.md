@@ -2,6 +2,25 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.23.0 - 2026-12-24
+
+### 新增
+
+- **可选 `apidoc` 包**：新增 `github.com/yekern/gin-simple-framework/apidoc`，从路由链文档元数据与 DTO 反射生成 OpenAPI 3.0.3 JSON，可选挂载隐藏原始端点并提供 Scalar UI 与 `docs:generate` 命令；不进入 `app` 装配，无新增第三方依赖，`API_DOCS_*` 仅在 `apidoc.ConfigFromEnv` 读取。
+  - 路由文档元数据（`routing`）：新增 `RouteDocs`/`RouteResponseDoc`/`RouteErrorDoc` 与 `Route` 链式 `.Summary`/`.Description`/`.Tags`/`.Deprecated`/`.Hidden`/`.Query`/`.Request`/`.Response`/`.Error`/`.Security`/`.SecurityOptional`/`.Doc`；`RouteInfo` 新增 `Raw`/`Docs`，`Routes()` 返回 `Docs` 深拷贝（slice 与 `Response` 指针）；`routing` 不 import `apidoc`。
+  - DTO Schema 反射（`apidoc/internal/schema`）：`Builder.ModelSchema`/`TypeSchema`/`QueryParameters`；基本类型/指针/`time.Time`/`[]byte`/slice/array/map/`TextMarshaler`；匿名 struct 内联、命名 struct `$ref` 与重名消歧、递归终止、嵌入提升与 encoding/json 消歧；`json:"-"`、`doc`/`example`；`binding` 规则映射（`required`/`min`/`max`/`len`/`gte`/`lte`/`gt`/`lt`/`oneof`/`email`/`url`/`uuid`/`alpha`/`alphanum`/`numeric`，未知规则忽略）；query 字段名优先级 `query`>`form`>`json`>字段名；保留名 `ErrorEnvelope` 自动改名；非法 query/不支持类型返回含字段路径的错误。
+  - 文档生成（`apidoc.Generate`/`MarshalJSON`）：OpenAPI 3.0.3 强类型结构与稳定 JSON 输出；路径参数转换（`:id`/`*rest` → `{id}`/`{rest}`）、query 参数、`application/json` 请求体、HTTP 200 成功封套（`code` enum `[0]`/`msg`/`data`）、固定 `ErrorEnvelope` 组件、`x-error-codes`（声明顺序、空描述省略、`code<=0` 报错）；`.Security`/`.SecurityOptional` 仅输出被引用方案并校验方案定义（http/apiKey）；operationId 规则（单方法 `Name`、多方法 `Name_method`、未命名 `method_sanitizedPath` 冲突 `_2`/`_3`、显式名预留与重复报错）；Raw/Hidden/ANY 路由跳过、重复 method+path 报错、空路由生成有效文档；`Options` 默认 Title `API`/Version `dev`、`BaseURL` 去尾斜杠。
+  - 配置与运行时挂载（`apidoc.Config`/`DefaultConfig`/`ConfigFromEnv`/`ScalarHTML`/`Mount`）：读取 `API_DOCS_PATH`（默认 `/docs`）、`API_DOCS_SPEC_PATH`（默认 `/openapi.json`）、`API_DOCS_UI`（`scalar`/`none`，默认 `scalar`）、`API_DOCS_SCALAR_JS_URL`（默认固定版本 CDN）；空串取默认且不记错，非空非法值记 `env.Err()` 并回退，四键无论 UI 都校验；`Mount` 拒绝 nil 引擎并校验直接构造的 `Config`，在 `Build` 前注册隐藏原始 GET spec 与（`UI=scalar` 时）Scalar 页面，首次请求懒生成并缓存，生成失败记 error 日志并返回 500 纯文本；页面标题使用解析后的 `Options.Title`（空则 `API`）。
+  - CLI（`apidoc.Command`）：返回 `docs:generate`，`--out` 自动创建父目录写文件（默认 stdout）、`--format` 仅支持 `json`；运行先 `engine.Build()`（错误透传），nil 引擎报错；实现位于 `apidoc` 包而非 `console/commands`。
+- 新示例 `examples/apidoc` 与 `.env.example`（路由链文档元数据 + `Mount`，`/openapi.json` 与 `/docs`）。
+- `docs/configuration.md` 新增 `API_DOCS_*` 汇总与手动接入清单；`docs/console.md` 补充可选 `docs:generate` 命令；`docs/apidoc.md` 状态改为 `已实现`；`docs/routing.md` 同步 `RouteInfo`/`RouteDocs`/链式文档方法。
+
+### 验证
+
+- `go test -count=1 -v ./apidoc ./routing -run '^(TestConfig|TestRouteDocs|TestGenerate|TestOperationID|TestScalarHTML|TestMount|TestDocsGenerate)$'`；`go test -count=1 -v ./apidoc/internal/schema -run '^TestSchema$'`。
+- `go build -o /dev/null ./examples/apidoc`；`go vet ./apidoc/... ./routing ./examples/apidoc`；`test -z "$(gofmt -l apidoc routing examples/apidoc)"`。
+- 文档同步：`docs/apidoc.md` 状态改为 `已实现`，`docs/configuration.md`、`docs/console.md`、`docs/routing.md`、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`（阶段 30 归档）更新。
+
 ## 1.22.0 - 2026-12-24
 
 ### 新增

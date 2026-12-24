@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T150）
+# 已完成任务归档（T01–T156）
 
 > 状态：已废弃｜日期：2026-12-24
-> 说明：阶段 0–29（T01–T150）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–30（T01–T156）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–29，T01–T150）
+（原 `docs/tasks.md` §3；阶段 0–30，T01–T156）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -46,9 +46,11 @@ WebSocket整改：T136 关闭码 1013 → T137 web.Timeout 文档 → T138 房�
           → T140 示例描述 → T141 日志文档/死字段 → T142 写泵文档 → T143 Data 所有权测试
           → T144 配置/子协议测试 → T145 Close 阻塞测试 → T146 收尾
 Captcha：  T147 配置/接口/图片模式 → T148 行为模式 → T149 校验/一次性/并发/TTL → T150 示例/文档/CHANGELOG 收尾
+API 文档：  T151 routing 路由文档元数据 → T152 DTO Schema 反射 → T153 OpenAPI 3.0.3 生成
+          → T154 配置/Scalar/运行时挂载 → T155 docs:generate CLI → T156 示例/文档/CHANGELOG 收尾
 ```
 
-## 历史任务清单（阶段 0–29）
+## 历史任务清单（阶段 0–30）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -407,8 +409,22 @@ Captcha：  T147 配置/接口/图片模式 → T148 行为模式 → T149 校�
 | T149 | 校验协议、一次性、并发与 TTL：image 答案去空白+大小写不敏感+常量时间比较；slide 裸 x 与 x,y、drag 必须 x,y、click 有序坐标数量与目标范围、rotate 角度，容差内通过/超容差拒绝；未知 id、畸形/空答案失败且任何尝试消费挑战；重放失败；memory 与 redis（miniredis）并发 16 次校验仅 1 次成功；TTL 过期（miniredis `FastForward`）失败 | `captcha/image.go`、`captcha/behavior.go`、`captcha/*_test.go` | T147、T148 | `go test -count=1 -v ./captcha -run '^(TestVerify\|TestOneTime\|TestTTL)$'`；`go test -race -count=1 -v ./captcha -run '^TestAtomic$'` | 已完成 |
 | T150 | 收尾：`examples/captcha` 编译通过（获取挑战 + 登录一次性校验）；`docs/captcha.md` 状态改 `已实现`；`docs/configuration.md` 新增 `CAPTCHA_*` 汇总与「仅在业务代码手动接入」清单；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md`（1.22.0）同步；全包测试与静态检查 | `examples/captcha/**`、`docs/captcha.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T147–T149 | `go test -count=1 -v ./captcha -run '^(TestConfig\|TestImage\|TestBehavior\|TestVerify\|TestOneTime\|TestTTL)$'`；`go test -race -count=1 -v ./captcha -run '^TestAtomic$'`；`go build -o /dev/null ./examples/captcha`；`go vet ./captcha ./examples/captcha`；`test -z "$(gofmt -l captcha examples/captcha)"` | 已完成 |
 
+### 阶段 30：apidoc（OpenAPI 3.0 文档 + Scalar UI，T151–T156，已完成）
+
+> 设计依据：[`apidoc.md`](../apidoc.md)（`已实现`）。路由链文档元数据在 `routing`（不 import `apidoc`），生成器在 `apidoc/internal/{schema,openapi}`；不进入 `app` 装配；`API_DOCS_*` 仅在 `apidoc.ConfigFromEnv` 读取；`docs:generate` 由 `apidoc.Command` 提供。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T151 | 路由文档元数据：`routing.RouteDocs`/`RouteResponseDoc`/`RouteErrorDoc` 与 `Route` 链式 `.Summary/.Description/.Tags/.Deprecated/.Hidden/.Query/.Request/.Response/.Error/.Security/.SecurityOptional/.Doc`；`RouteInfo` 增加 `Raw`/`Docs`；`Routes()` 返回 `Docs` 拷贝（Tags/ErrorCodes slice、Response 指针）；`docs/routing.md` 同步 RouteInfo 与链式方法；不 import `apidoc` | `routing/docs.go`、`routing/route.go`、`routing/engine.go`、`routing/*_test.go`、`docs/routing.md` | 无 | `go test -count=1 -v ./routing -run '^TestRouteDocs$'` | 已完成 |
+| T152 | DTO Schema 反射：`internal/schema` Builder（ModelSchema/TypeSchema/QueryParameters；基本类型/指针/时间/byte/slice/array/map/TextMarshaler、匿名 struct 内联、命名 struct `$ref` 与重名消歧、递归安全、嵌入提升与消歧、`json:"-"`、`doc`/`example`、`binding` 规则映射、query tag 优先级 `query`>`form`>`json`>字段名、保留名 `ErrorEnvelope` 重命名、非法 query/不支持类型报错） | `apidoc/internal/schema/schema.go`、`apidoc/internal/schema/schema_test.go` | 无 | `go test -count=1 -v ./apidoc/internal/schema -run '^TestSchema$'` | 已完成 |
+| T153 | OpenAPI 文档生成：`Options`/`SecurityScheme`、`Generate([]routing.RouteInfo, Options)`、`MarshalJSON`；OpenAPI 3.0.3 结构（info/servers/tags/paths/components）；path 参数转换、query 参数、requestBody、HTTP 200 成功封套（data 引用 DTO）、`ErrorEnvelope` 组件、`x-error-codes`（空描述省略、code<=0 报错）；`.Security`/`.SecurityOptional` 与只输出被引用 scheme、未知/非法 scheme 报错；operationId（单方法 Name/多方法 `Name_method`/未命名冲突 `_2`/显式预留/重复报错）；Raw/Hidden/ANY 跳过、重复 method+path 报错、空路由有效文档；`.Query(nil)`/`.Request(nil)`/`.Tags` 规整 | `apidoc/apidoc.go`、`apidoc/internal/openapi/openapi.go`、`apidoc/*_test.go` | T151、T152 | `go test -count=1 -v ./apidoc -run '^(TestGenerate\|TestOperationID)$'` | 已完成 |
+| T154 | 配置、Scalar 与运行时挂载：`Config`/`DefaultConfig`/`ConfigFromEnv`（`API_DOCS_PATH`/`SPEC_PATH`/`UI`/`SCALAR_JS_URL`；空串默认、非空非法记 `env.Err()` 回退、四键全量校验）；`ScalarHTML`（html/template 转义、空标题回退 `API Documentation`、空 JS URL 报错）；`Mount` 校验路径/UI/JS URL（站内路径或 http(s)、拒绝 `//`/反斜杠/空白）、注册隐藏原始路由 GET spec 与 Scalar（`UI=scalar`）、保留全局中间件、首次请求懒生成缓存、`Options.Title` 页面标题一致、生成失败记 error 日志返回 500、`UI=none` 不注册 UI 路由 | `apidoc/config.go`、`apidoc/scalar.go`、`apidoc/mount.go`、`apidoc/*_test.go` | T151、T153 | `go test -count=1 -v ./apidoc -run '^(TestConfig\|TestScalarHTML\|TestMount)$'` | 已完成 |
+| T155 | CLI `docs:generate`：`apidoc.Command(r, opts)` 返回 `console.Command`（命令名 `docs:generate`，`--out` 自动建父目录写文件、默认 stdout，`--format` 仅 `json` 其他报错）；运行先 `engine.Build()`（错误透传），nil 引擎报错；复用 `Generate` + `MarshalJSON`；命令位于 `apidoc` 包内，不放入 `console/commands` | `apidoc/command.go`、`apidoc/command_test.go` | T153 | `go test -count=1 -v ./apidoc -run '^TestDocsGenerate$'` | 已完成 |
+| T156 | 收尾：`examples/apidoc` 编译通过（路由链文档元数据 + `Mount`）；`docs/apidoc.md` 状态改 `已实现`；`docs/configuration.md` 新增 `API_DOCS_*` 汇总与手动接入清单；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md`（1.23.0）同步；全量测试与静态检查 | `examples/apidoc/**`、`docs/apidoc.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T151–T155 | `go test -count=1 -v ./apidoc ./routing -run '^(TestConfig\|TestRouteDocs\|TestGenerate\|TestOperationID\|TestScalarHTML\|TestMount\|TestDocsGenerate)$'`；`go test -count=1 -v ./apidoc/internal/schema -run '^TestSchema$'`；`go build -o /dev/null ./examples/apidoc`；`go vet ./apidoc/... ./routing ./examples/apidoc`；`test -z "$(gofmt -l apidoc routing examples/apidoc)"` | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- API 文档：`docs/apidoc.md` 已实现（阶段 30，T151–T156 已完成并归档）。新增可选独立 `apidoc` 包（`Options`/`SecurityScheme`、`Generate`/`MarshalJSON`、`Config`/`DefaultConfig`/`ConfigFromEnv`、`ScalarHTML`、`Mount`、`Command`；`routing` 新增 `RouteDocs`/`RouteResponseDoc`/`RouteErrorDoc` 与 `Route` 链式文档方法、`RouteInfo.Raw/Docs`；`apidoc/internal/schema` DTO 反射与 `apidoc/internal/openapi` 生成器）；不进入 `app` 装配；`API_DOCS_*` 仅在 `apidoc.ConfigFromEnv` 读取；`examples/apidoc` 可编译；`docs/configuration.md` 新增 `API_DOCS_*` 汇总；`CHANGELOG.md` 1.23.0。
 - Captcha：`docs/captcha.md` 已实现（阶段 29，T147–T150 已完成并归档）。新增可选独立 `captcha` 包（`Config`/`DefaultConfig`/`ConfigFromEnv`、`Payload`、`Captcha`、`New`；image 模式基于 `base64Captcha` 的 digit/char/math/audio，behavior 模式基于 `go-captcha` 的 slide/drag/click/rotate；答案存 `captcha:image:<id>`/`captcha:behavior:<id>`，`Verify` 以 `cache.Pull` 原子一次性消费；容差校验、TTL、并发安全）；不进入 `app` 装配；`examples/captcha` 可编译；`docs/configuration.md` 新增 `CAPTCHA_*` 汇总；`CHANGELOG.md` 1.22.0。
 - WebSocket 审查整改：阶段 28（T136–T146）已完成并归档。T136 统一 `Conn.Close` 接受 1013；T137 修正 `web.Timeout` 禁配理由；T138–T139、T143–T145 补齐房间隔离/背压/数据所有权/配置与子协议/Close 超时回归测试；T140–T142 修正示例、日志与写泵文档并删除未使用的 `Conn.logger`；T146 收尾（`CHANGELOG.md` 1.21.1，文档与任务表同步）。
 - WebSocket：`docs/websocket.md` 已实现（阶段 27，T130–T135 已完成）。新增可选独立 `websocket` 包（`Config`/`DefaultConfig`/`ConfigFromEnv`、`New`、`Hub.Handler`/`Join`/`Leave`/`Broadcast`/`BroadcastMessage`/`Count`/`Close`、`Conn.Read`/`ReadJSON`/`Send`/`SendMessage`/`Close`/`Context`/`Done`/`RemoteAddr`、`Message`/`MessageType`/`CloseError`；gorilla/websocket 内部封装、同源/允许来源校验、读写泵、心跳与超时、有界发送队列/慢客户端 1013、房间广播与停机 1001）；不进入 `app` 装配；`examples/websocket` 可编译；`docs/configuration.md` 新增 `WEBSOCKET_*` 汇总；`CHANGELOG.md` 1.21.0。

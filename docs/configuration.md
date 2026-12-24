@@ -16,7 +16,7 @@
   - `duration`：Go duration 字符串，如 `500ms`、`10s`、`2m`、`1h`、`168h`（**没有 `d` 单位**）
   - `list`：逗号分隔，自动去空白与空项
 - `APP_DEBUG` 是唯一调试开关（gin 模式/错误详情、gorm SQL/参数值、redis 命令 debug）；`LOG_LEVEL` 是独立的最低日志级别，不随 `APP_DEBUG` 改变。
-- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`JWT_*`、`COOKIE_*`、`SESSION_*`、`VIEW_PATH`、`NOTIFICATION_*`、`WEBSOCKET_*` 与 `CAPTCHA_*` 仅在业务代码手动接入 `auth`/`cookie`/`session`/`view`/`notification`/`websocket`/`captcha` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
+- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`JWT_*`、`COOKIE_*`、`SESSION_*`、`VIEW_PATH`、`NOTIFICATION_*`、`WEBSOCKET_*`、`CAPTCHA_*` 与 `API_DOCS_*` 仅在业务代码手动接入 `auth`/`cookie`/`session`/`view`/`notification`/`websocket`/`captcha`/`apidoc` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
 - 多连接/多磁盘（DB/Redis/Filesystem）：不设 `*_CONNECTIONS`/`FILESYSTEM_DISKS` 时为单个 `default`；设置后列表第一项为默认，每个命名实例继承公共 `*_*` 再应用 `*_<NAME>_*` 覆盖。
 - 旧键 `HTTP_ADDR` 已在 1.3.0 拆分为 `HTTP_HOST` + `HTTP_PORT`，不再读取。
 
@@ -164,6 +164,12 @@ CAPTCHA_HEIGHT=40
 CAPTCHA_BEHAVIOR_TYPE=slide
 CAPTCHA_TOLERANCE=5
 CAPTCHA_TTL=120s
+
+# ===== API 文档（仅业务手动接入 apidoc 时读取；不进入 app 装配） =====
+API_DOCS_PATH=/docs
+API_DOCS_SPEC_PATH=/openapi.json
+API_DOCS_UI=scalar
+API_DOCS_SCALAR_JS_URL=https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.2/dist/browser/standalone.js
 
 # ===== 文件系统 =====
 FILESYSTEM_DRIVER=local
@@ -447,7 +453,20 @@ FILESYSTEM_PATH_STYLE=false
 
 > 枚举字符串去空白并转小写：空串取默认（不记错），非空非法值记入 `env.Err()` 并回退默认；类型化键的显式空串、解析失败或非正值记入 `env.Err()` 并回退默认。`captcha.New(cfg, cache)` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，未知枚举或负值返回含字段名的错误，全部 8 个字段都校验）。答案存于 `captcha:image:<id>`/`captcha:behavior:<id>`（自动叠加 `CACHE_PREFIX`），校验以 `cache.Pull` 原子一次性消费；任何一次校验尝试都会消耗挑战。
 
-### 3.17 文件系统 `FILESYSTEM_*`
+### 3.17 API 文档 `API_DOCS_*`（可选）
+
+权威细节见 [apidoc.md](apidoc.md)。仅在业务代码手动调用 `apidoc.ConfigFromEnv`、在 `Build` 前调用 `apidoc.Mount` 挂载运行端点，并在 `console` 或 `app.Options.Commands` 注册 `apidoc.Command` 时读取；`apidoc` 不进入 `app` 装配，也不会因出现 `API_DOCS_*` 自动启用。文档信息（Title/Version/Description/BaseURL）与安全方案通过 `apidoc.Options` 代码传入；`Config.Logger` 仅代码字段，不读环境变量。
+
+| 配置键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `API_DOCS_PATH` | string | `/docs` | Scalar UI 路径；必须以 `/` 开头、不含空白、且不等于 `API_DOCS_SPEC_PATH`；`UI=none` 时仍校验 |
+| `API_DOCS_SPEC_PATH` | string | `/openapi.json` | OpenAPI JSON 路径；必须以 `/` 开头、不含空白、且不等于 `API_DOCS_PATH` |
+| `API_DOCS_UI` | string | `scalar` | `scalar` \| `none`；`none` 只注册 JSON 端点，不注册 UI 路由 |
+| `API_DOCS_SCALAR_JS_URL` | string | `https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.2/dist/browser/standalone.js` | Scalar standalone 脚本地址；站内路径（以 `/` 开头、非 `//`、不含 `\` 与空白）或绝对 `http(s)://` URL（host 非空）；`UI=none` 时仍校验 |
+
+> 空串按默认值（不记错）；非空非法值记入 `env.Err()` 并回退默认值；四个键无论 `UI` 取值都校验。`apidoc.Mount` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，非法值返回含 `Config.<字段>` 名的错误）。手动接入清单：在 `app.Options.Commands` 或 `main` 中注册 `apidoc.Command(engine, opts)`（命令 `docs:generate`，`--out` 自动创建父目录写文件、`--format=json`）；在 `Build` 前调用 `apidoc.Mount(r, cfg, opts)` 挂载 `GET <API_DOCS_SPEC_PATH>` 与（`UI=scalar` 时）`GET <API_DOCS_PATH>`（隐藏原始路由，首次请求懒生成并缓存；生成失败记 error 日志返回 HTTP 500）。
+
+### 3.18 文件系统 `FILESYSTEM_*`
 
 权威细节见 [filesystem.md](filesystem.md)。
 
@@ -467,11 +486,11 @@ FILESYSTEM_PATH_STYLE=false
 
 > 多磁盘：`FILESYSTEM_DISKS=public,s3` 后使用 `FILESYSTEM_<NAME>_<KEY>` 覆盖（如 `FILESYSTEM_S3_BUCKET`），其余继承公共 `FILESYSTEM_*`。
 
-### 3.18 命令行与脚手架
+### 3.19 命令行与脚手架
 
 `console` 与 `cmd/gsf` 没有独立的 `CONSOLE_*` 环境变量：控制台名称来自 `APP_NAME` 或代码传入的 `console.New` 参数；内置命令复用对应模块配置（`serve` 用 `HTTP_*`，`db:*` 用 `DB_*`，`queue:work` 用 `QUEUE_*`，`schedule:*` 用 `SCHEDULE_*`）。`gsf new` 的 `--module`/`--no-tidy` 是命令行参数，不是环境变量；`gsf build` 的构建开关（`--package`/`--os`/`--arch`/`--target`/`-o`/`--version`）同样是命令行参数，不是环境变量，详见 [build.md](build.md)。
 
-### 3.19 测试专用环境变量
+### 3.20 测试专用环境变量
 
 以下变量只被测试读取，应用运行时不读取：`TEST_MYSQL_DSN`、`TEST_POSTGRES_DSN`、`TEST_REDIS_SENTINEL_ADDRS`、`TEST_REDIS_SENTINEL_MASTER`、`TEST_REDIS_CLUSTER_ADDRS`、`TEST_S3_ENDPOINT`、`TEST_S3_REGION`、`TEST_S3_BUCKET`、`TEST_S3_ACCESS_KEY_ID`、`TEST_S3_SECRET_ACCESS_KEY`、`TEST_S3_PATH_STYLE`。未设置时对应集成测试 `Skip`。
 
@@ -495,6 +514,7 @@ FILESYSTEM_PATH_STYLE=false
 | 通知 | [notification.md](notification.md) |
 | WebSocket | [websocket.md](websocket.md) |
 | 验证码 | [captcha.md](captcha.md) |
+| API 文档 | [apidoc.md](apidoc.md) |
 | 文件系统 | [filesystem.md](filesystem.md) |
 | 命令行 | [console.md](console.md) |
 | 应用装配 | [app.md](app.md) |

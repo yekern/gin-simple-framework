@@ -1,7 +1,7 @@
 # apidoc 设计（OpenAPI 3.0 文档 + Scalar UI）
 
-> 状态：已确认｜日期：2026-12-24
-> 用法示例：`examples/apidoc/main.go`、`examples/apidoc/.env.example`（待实现后可编译）
+> 状态：已实现｜日期：2026-12-24
+> 用法示例：`examples/apidoc/main.go`、`examples/apidoc/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/apidoc`；路由元数据在 `routing`；CLI 命令由 `apidoc.Command` 提供（不进入 `console/commands`/`app` 装配）
 > 第三方依赖：无（仅标准库）；文档 UI 使用固定版本 Scalar standalone bundle（默认 CDN，可配站内路径）
 > 模块装配：不进入 `app` 装配（无 `App.APIDoc`）；业务手动 `apidoc.Mount(r, cfg, opts)` 挂载运行时端点，并在 `app.Options.Commands` 注册 `apidoc.Command(r, opts)`；`API_DOCS_*` 仅在 `apidoc.ConfigFromEnv` 中读取。示例见 `examples/apidoc/`。
@@ -88,7 +88,7 @@ if err := apidoc.Mount(r, docsCfg, apidoc.Options{
 
 - `GET <API_DOCS_SPEC_PATH>`（默认 `/openapi.json`）：OpenAPI 3.0.3 JSON（`application/json; charset=utf-8`）。
 - `GET <API_DOCS_PATH>`（默认 `/docs`）：Scalar 页面（`text/html; charset=utf-8`），仅 `API_DOCS_UI=scalar` 时注册。
-- 两个端点注册为**隐藏原始路由**（`r.Handle(...).Hidden()`）：直接写 HTTP 响应（不经过 `web.Wrap` 的 `{code,msg,data}` 封套）；路由仍按注册链执行全局/组/路由中间件（若全局挂了认证/会话，文档端点同样受其约束，可用 `.Without("中间件名")` 排除）；原始路由与隐藏路由都不会出现在自身生成的文档中。
+- 两个端点注册为**隐藏原始路由**（`r.Handle(...).Hidden()`）：直接写 HTTP 响应（不经过 `web.Wrap` 的 `{code,msg,data}` 封套）；路由按注册时已生效的全局/组中间件执行（若在 `Mount` 前挂了认证/会话，文档端点同样受其约束；`Mount` 不返回路由句柄，需要放行时改由中间件自身规则或挂载方式控制）；原始路由与隐藏路由都不会出现在自身生成的文档中。
 - 必须在 `Build()` 之前挂载；文档在首次请求时惰性生成并缓存（首次请求发生在 Build 之后，因此包含全部 Build 前注册的路由），生成失败记录 error 日志并返回 HTTP 500 纯文本（不泄漏内部细节）。
 - Scalar 页面标题使用解析后的 `Options.Title`（空则 `API`），与文档 `info.title` 一致。
 - `Mount` 不检查 `APP_ENV`：是否在生产暴露由业务决定（生产环境建议不挂载，或用中间件保护）。
@@ -353,17 +353,17 @@ apidoc/
 - 不做 `APP_ENV=production` 自动拒绝；生产环境是否暴露由业务控制。
 - 不做多文档/版本化 spec 管理。
 
-## 验收（计划）
+## 验收
 
 | 场景 | 预期 | 证据 |
 |---|---|---|
-| 配置与构造 | `DefaultConfig` 默认值；`ConfigFromEnv` 读取 4 个 `API_DOCS_*` 键：空串取默认，非空非法 UI/路径/JS URL 记 `env.Err()` 回退；无论 `UI` 取值都校验全部键；`Mount` 拒绝 nil 引擎、非法路径（不以 `/` 开头/含空白）、`PATH==SPEC_PATH`、未知 UI、空/非法 `ScalarJSURL`（`//`、反斜杠、空白、非 http(s)） | `go test -count=1 -v ./apidoc -run '^TestConfig$'` |
+| 配置与构造 | `DefaultConfig` 默认值；`ConfigFromEnv` 读取 4 个 `API_DOCS_*` 键：空串取默认，非空非法 UI/路径/JS URL 记 `env.Err()` 回退；无论 `UI` 取值都校验全部键；`Mount` 拒绝 nil 引擎、非法路径（不以 `/` 开头/含空白）、`PATH==SPEC_PATH`、未知 UI、非法 `ScalarJSURL`（`//`、反斜杠、空白、非 http(s)；空串取默认值） | `go test -count=1 -v ./apidoc -run '^TestConfig$'` |
 | 路由文档元数据 | `routing.Route` 链式 `.Summary/.Description/.Tags/.Deprecated/.Hidden/.Query/.Request/.Response/.Error/.Security/.SecurityOptional/.Doc` 可链式；`Routes()` 暴露 `Docs` 与 `Raw`（`Handle` 路由）；返回的 `Docs` 拷贝 slice、`Response` 指针与 `ErrorCodes`，改返回值不影响引擎 | `go test -count=1 -v ./routing -run '^TestRouteDocs$'` |
 | 文档生成 | info/servers/tags/paths/components 正确；path 参数转换；query 参数与 required；requestBody `application/json`；成功封套 `data` 引用 DTO；`ErrorEnvelope` 组件；`x-error-codes` 顺序与空描述省略；`.Security`/`.SecurityOptional` 生效且互相覆盖（最后调用生效）、scheme 定义（只输出被引用方案）；`.Query(nil)`/`.Request(nil)` 清除元数据；`.Tags` 去空白/去重；Raw/Hidden/ANY 路由跳过；重复 `method+path`、重复显式 operationId、未知 scheme、`Error(<=0)` 报错；空路由生成有效文档 | `go test -count=1 -v ./apidoc -run '^TestGenerate$'` |
 | Schema 推导 | 基本类型/指针/时间/`[]byte`/slice/array/map/TextMarshaler；嵌入字段提升与消歧；匿名 struct 内联；递归 `$ref`；重名消歧；`json:"-"`；`doc`/`example`；`binding` 规则映射（required/min/max/len/gte/lte/gt/lt/oneof/email/url/uuid/alpha/alphanum/numeric）；query tag 优先级；保留名 `ErrorEnvelope` 不被覆盖；非法 query 模型与不支持类型报错 | `go test -count=1 -v ./apidoc/internal/schema -run '^TestSchema$'` |
 | operationId | 命名单方法用 Name；多方法 `Name_method`；未命名 `method_sanitizedPath`；碰撞追加 `_2`；显式名预留避让未命名；重复显式名报错 | `go test -count=1 -v ./apidoc -run '^TestOperationID$'` |
 | Scalar 页面 | `ScalarHTML` 输出 `api-reference` + `data-url` + JS script；默认 spec 路径 `/openapi.json`；标题/URL 经 `html/template` 转义；空标题回退 `API Documentation`；空 JS URL 报错 | `go test -count=1 -v ./apidoc -run '^TestScalarHTML$'` |
-| 运行时挂载 | `Mount` 注册隐藏原始路由：`/openapi.json` 返回 `application/json; charset=utf-8` 且为有效文档、`/docs` 返回 `text/html; charset=utf-8` 且引用 spec、页面标题与 `Options.Title` 一致（空则 `API`）；`UI=none` 不注册 UI 路由；文档接口不出现在自身 spec；路由仍经过全局中间件（可 `.Without` 排除）；重复请求缓存同一份文档；生成失败返回 500 并记录 error 日志 | `go test -count=1 -v ./apidoc -run '^TestMount$'` |
+| 运行时挂载 | `Mount` 注册隐藏原始路由：`/openapi.json` 返回 `application/json; charset=utf-8` 且为有效文档、`/docs` 返回 `text/html; charset=utf-8` 且引用 spec、页面标题与 `Options.Title` 一致（空则 `API`）；`UI=none` 不注册 UI 路由；文档接口不出现在自身 spec；路由仍经过 `Mount` 前已注册的全局中间件；首次请求懒生成并缓存，重复请求返回同一份文档；生成失败返回 500 并记录 error 日志 | `go test -count=1 -v ./apidoc -run '^TestMount$'` |
 | CLI 命令 | `apidoc.Command(r, opts)` 名为 `docs:generate`；`--out` 写文件并自动创建父目录；默认写 stdout；`--format` 非 json 报错；nil 引擎报错；`engine.Build()` 错误透传 | `go test -count=1 -v ./apidoc -run '^TestDocsGenerate$'` |
 | 示例构建 | `examples/apidoc/main.go` 可编译 | `go build -o /dev/null ./examples/apidoc` |
 
@@ -379,6 +379,6 @@ apidoc/
 | Q-04 | Schema 反射复用 axon 思路；tag 为 `json`/`query`/`form`/`binding`/`doc`/`example`；映射 required、min/max/len/gte/lte/gt/lt/oneof、email/url/uuid、alpha/alphanum/numeric；未知规则（含 `mobile`/`id_card`）忽略不报错 |
 | Q-05 | operationId：单方法命名用 `Name`，多方法用 `Name_<method>`，未命名 `method_sanitizedPath` 且冲突追加 `_2...`；重复 `method+path`/重复显式名/未知安全方案报错；`Raw`、`Hidden`、方法 `*` 路由跳过 |
 | Q-06 | Security 显式声明：`Options.SecuritySchemes` 定义（http bearer/basic、apiKey header/query/cookie），`.Security`/`.SecurityOptional` 引用；不自动推导认证/权限/CSRF；不自动识别 WebSocket/流式路由 |
-| Q-07 | 运行时 `apidoc.Mount(r, cfg, opts)` 注册隐藏原始路由 `API_DOCS_SPEC_PATH` 与（`UI=scalar` 时）`API_DOCS_PATH`；不经过 `web` 封套但保留全局/组/路由中间件；首次请求懒生成并缓存；Scalar 页面标题取解析后的 `Options.Title`（空则 `API`）；生成失败记 error 日志并返回 500；不按 `APP_ENV=production` 自动拒绝；`API_DOCS_UI=none` 只注册 JSON |
+| Q-07 | 运行时 `apidoc.Mount(r, cfg, opts)` 注册隐藏原始路由 `API_DOCS_SPEC_PATH` 与（`UI=scalar` 时）`API_DOCS_PATH`；不经过 `web` 封套但保留 `Mount` 时已注册的全局中间件（`Mount` 后追加的中间件不影响文档端点）；首次请求懒生成并缓存；Scalar 页面标题取解析后的 `Options.Title`（空则 `API`）；生成失败记 error 日志并返回 500；不按 `APP_ENV=production` 自动拒绝；`API_DOCS_UI=none` 只注册 JSON |
 | Q-08 | CLI：`apidoc.Command(r, opts)`（在 `apidoc` 包内，不放入 `console/commands`），命令名 `docs:generate`，`--out`（自动建目录）与 `--format json`；不自动注册进 `app`，由业务通过 `app.Options.Commands` 注册 |
 | Q-09 | 不进入 `app` 装配；不修改 scaffold 模板；无新增第三方依赖；不内置 Scalar JS（固定版本 CDN 默认，可配站内路径）；不做 YAML/静态 HTML 导出、header/cookie 参数、多版本 spec 管理 |

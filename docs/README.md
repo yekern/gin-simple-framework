@@ -57,6 +57,7 @@
 | [reviews/2026-12-24-websocket-plan/review.md](reviews/2026-12-24-websocket-plan/review.md) | websocket 模块设计与阶段 27 任务规划审查（只读快照） |
 | [reviews/2026-12-24-websocket-review-fixes/review.md](reviews/2026-12-24-websocket-review-fixes/review.md) | 阶段 28 websocket 审查整改（T136–T146）修复结果复审（只读快照） |
 | [reviews/2026-12-24-captcha-apidoc-plan/review.md](reviews/2026-12-24-captcha-apidoc-plan/review.md) | captcha 与 apidoc 模块设计、阶段 29–30 任务规划审查（只读快照） |
+| [reviews/2026-12-24-manual-plan/review.md](reviews/2026-12-24-manual-plan/review.md) | 用户开发者使用手册设计、阶段 33 任务规划审查与修订（只读快照） |
 
 ## 使用约定
 

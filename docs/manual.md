@@ -4,6 +4,7 @@
 > 关联代码：`examples/`（26 个示例目录：25 个含 `main.go` 可运行，`examples/make` 为生成物汇总，`examples/app` 为单二进制应用骨架）
 > 契约：配置键/默认值/错误码仍以各 `docs/<module>.md` 与 [`configuration.md`](configuration.md) 为唯一来源，手册只引用不抄写
 > 已确认决策：2026-12-24 用户确认 Q1–Q4（见 §9）
+> 审查记录：[`reviews/2026-12-24-manual-plan/review.md`](reviews/2026-12-24-manual-plan/review.md)（发现 6 项 P1、5 项 P2 并已修订本文与任务表）
 
 ## 1. 背景与问题
 
@@ -34,10 +35,10 @@
 ## 4. 需求
 
 - **FR-01 入口与索引**：新增 `docs/manual/README.md` 作为手册总入口（按类别的模块导航 + 页面索引 + 覆盖矩阵），从 `docs/README.md` 与根 `README.md` 链接。
-- **FR-02 覆盖**：每个 `examples/*` 目录与每个模块设计文档都在覆盖矩阵中有归属；`examples/make`（生成物）与 `examples/app`（骨架）明确归属；`web.md`→`http.md`+`routing.md`、`schema.md`/`sql-dialect.md`→`database.md`、`scaffold.md`/`build.md`→`getting-started.md`+`make.md` 在矩阵中写明映射。
+- **FR-02 覆盖**：每个 `examples/*` 目录（26 个）与每个模块设计文档（30 份，不含 `manual.md` 自身与 `configuration.md`）都在覆盖矩阵中有归属；`examples/make`（生成物）与 `examples/app`（骨架）明确归属；`web.md`→`http.md`+`routing.md`、`schema.md`/`sql-dialect.md`→`database.md`、`scaffold.md`/`build.md`→`getting-started.md`+`make.md` 在矩阵中写明映射。核对由任务表定义的 `coverage_check` 执行。
 - **FR-03 页面结构**：每个手册页（`README.md` 除外）包含固定章节：`## 能做什么`／`## 运行前准备`／`## 快速开始`／至少一个 `## 功能：<名称>`／`## 常见问题`／`## 相关链接`，并链接到至少一个 `examples/` 路径。
 - **FR-04 代码一致**：手册中的代码片段与 `examples/` 当前代码一致且可编译；每页至少引用一个可编译示例路径。
-- **FR-05 命令可验证**：每页给出的运行命令在任务验收时实际执行并记录关键输出；需要外部服务的示例（`auth`/`redis`/`queue`）明确标出所需环境与默认免外部服务替代路径（如 `examples/app` 的 database queue）。
+- **FR-05 命令可验证**：每页给出的运行命令在任务验收时实际执行并记录关键输出，且断言预期输出（不能只看退出码 0，因为示例在配置/运行失败时以日志报错并返回 0）；统一按 §7「运行约定」在示例目录内准备 `.env` 运行；需要外部服务的示例（`auth`/`redis`/`queue`）明确标出所需环境与默认免外部服务替代路径（如 `examples/app` 的 database queue），验收时以 `redis-cli ping` 判断，不可用则标注 SKIP。
 - **FR-06 单一事实源**：配置键、默认值与接口契约不抄进手册，改为链接 `docs/<module>.md` 与 `docs/configuration.md`。
 - **FR-07 命名与状态**：文件小写 kebab-case（`README.md` 例外）、无数字前缀；手册页首行写 `> 状态：已实现｜日期：YYYY-MM-DD`。
 - **FR-08 示例缺口**：对照模块设计文档功能清单检查示例覆盖；缺口补示例代码并纳入手册（Q2 已确认）。无法合理演示的功能写进页面「常见问题/限制」并记入 `docs/tasks.md` 不立项项。
@@ -66,7 +67,15 @@ docs/manual/
 
 分组：基础（config/logging/i18n/validation）／HTTP（http/routing/apidoc）／数据（database/redis/cache/queue/schedule/filesystem）／安全（auth/cookie/session/csrf/captcha）／扩展（websocket/event/notification/view）／工具与骨架（console/make/utils/app）。
 
-页面粒度：每模块一页、页内按功能分节，含运行步骤 + 关键代码 + 预期输出（Q3 已确认）。
+页面粒度：每模块一页、页内按功能分节，含运行步骤 + 关键代码 + 预期输出（Q3 已确认）。`getting-started.md` 也使用 §7 同一模板（能做什么 = 安装 gsf/新建项目/构建/运行示例/单二进制角色）。
+
+### 运行约定（FR-05，页面与任务验收共用）
+
+- 有 `.env.example` 的示例：在示例目录内运行，`cd examples/<module> && cp .env.example .env`（`.env` 已被 `.gitignore` 忽略），用后删除临时 `.env`；不要从仓库根目录用 `go run ./examples/<module>`（cwd 不同会漏读 `.env.example`、相对路径落到根目录）。
+- 无 `.env.example` 的示例（`event`、`utils`、`make`）：直接 `cd examples/<module> && go run .`（或 `go build`/`go test`）。
+- 服务型示例：`HTTP_PORT=180xx` 独立端口后台启动 → 按页面 `curl` 断言（状态码与封套/输出片段）→ 发送中断信号停止并删除 `.env`。
+- 外部依赖：`redis-cli -h 127.0.0.1 -p 6379 ping` 成功才运行 `examples/auth`、`examples/redis`、`examples/queue`；否则任务报告逐条标注 SKIP 并写明原因。
+- 日志断言：成功判定为预期输出存在且无异常 `level=ERROR`。已知例外：`examples/queue` 首次执行 Redis Lua 脚本缓存回退会输出 `NOSCRIPT No matching script` 的 `level=ERROR`，随后 EVAL 成功、任务继续；验收按成功日志（`已派发`/`worker 启动`/`任务成功`）判定，并在 `queue.md`「常见问题」说明。
 
 ## 7. 页面模板（FR-03）
 
@@ -102,6 +111,8 @@ docs/manual/
 - 缺口判断标准：设计文档公开的核心 API 在示例中至少有可运行的调用；次要选项可只写手册代码片段并标注来源。
 - 补示例遵循既有约定：示例统一使用项目 `logging` 组件、默认免外部服务优先、不改已实现模块行为；若必须改框架代码，先停并回报，不夹带。
 - 示例改动后跑对应 `go build` 与 `go vet`；若涉及测试文件改动，再跑对应包测试。
+- 已知缺陷：`examples/database` 当前自身运行失败——`main.go` 用 `WithSeed(42)` 创建用户后，`seeders.UserSeeder` 用同一 seed 再生成 20 条，首条 `users.email` 触发 UNIQUE 冲突（`填充失败`），但因示例以日志报错并返回 0 而被退出码掩盖；T161 负责修复并以输出 `用户总数 count=21`、无 `level=ERROR` 作为验收。
+- 若补齐缺口改动 `examples/app`，必须同步 `scaffold/_template/app` 并跑 `scaffold` 模板测试（`TestTemplate` 校验两边非测试文件一致）。
 
 ## 9. 未决问题（已确认）
 
@@ -117,12 +128,12 @@ docs/manual/
 | 编号 | 场景 | 预期 | 证据 |
 |---|---|---|---|
 | AC-01 | 手册入口可达 | `docs/README.md` 与根 `README.md` 均链接 `docs/manual/README.md` | `rg -n 'manual/README\.md' docs/README.md README.md` |
-| AC-02 | 模块覆盖完整 | 覆盖矩阵列出全部 26 个 `examples/*` 目录与全部模块设计文档，无遗漏 | 任务中运行矩阵核对命令；缺项即失败 |
-| AC-03 | 页面结构齐全 | 每个手册页含 FR-03 的固定章节并引用 `examples/` | 任务中运行页面结构检查循环；缺项即失败 |
-| AC-04 | 链接与文档头 | 相对链接全部可达；手册页状态为 `已实现` | `docs/tasks.md` §6 链接检查命令 + 状态检查循环 |
-| AC-05 | 示例可编译 | 全部示例构建通过；补改示例后 `go vet ./examples/...` 通过 | `go build ./examples/...`；`go vet ./examples/...` |
-| AC-06 | 手册命令可运行 | 每个任务覆盖页面中的运行命令实际执行并记录关键输出；需外部服务的命令标注跳过原因 | 任务报告贴出实际命令与输出 |
-| AC-07 | 最终门禁 | 仓库最终验收命令通过，无残留草稿 | `docs/tasks.md` §6 全部命令 |
+| AC-02 | 模块覆盖完整 | 覆盖矩阵列出全部 26 个 `examples/*` 目录与 30 份模块设计文档，无遗漏 | `coverage_check`（定义在 `docs/tasks.md` 阶段 33 通用检查）通过 |
+| AC-03 | 页面结构齐全 | 每个手册页含 FR-03 的固定章节并引用可访问的 `examples/` 路径 | `page_check`（定义在 `docs/tasks.md` 阶段 33 通用检查，含示例路径存在性检查）通过 |
+| AC-04 | 链接与文档头 | 相对链接全部可达；手册页状态为 `已实现` | `link_check` + `page_check` 的状态检查 |
+| AC-05 | 示例可编译 | 全部示例构建通过；补改示例后 `go vet` 通过；`examples/app`、`examples/view` 测试通过 | `go build ./examples/...`；`go vet ./examples/...`；`go test -count=1 -v ./examples/app/... -run '^Test'`；`go test -count=1 -v ./examples/view -run '^TestTemplatesRender$'` |
+| AC-06 | 手册命令可运行 | 每个任务覆盖页面中的运行命令按 §7 运行约定实际执行，断言预期输出且无 `level=ERROR`；需外部服务的命令标注 SKIP 原因 | 任务报告贴出实际命令与输出 |
+| AC-07 | 最终门禁 | 与改动面相称的检查通过，无残留草稿，阶段任务迁入归档 | T165：`go build ./examples/...`、`go vet ./examples/...`、`go test -count=1 -v ./examples/app/... -run '^Test'`、`coverage_check`、全页 `page_check`、`link_check`、`test -z "$(gofmt -l .)"`、`! grep -l '^> 状态：草稿' docs/*.md`；`scaffold` 模板测试仅在改动 `examples/app` 时执行 |
 
 ## 11. 开发任务
 

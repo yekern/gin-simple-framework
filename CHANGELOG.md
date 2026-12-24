@@ -2,6 +2,22 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.19.0 - 2026-12-24
+
+### 新增
+
+- **可选 `notification` 包**：新增 `github.com/yekern/gin-simple-framework/notification`，提供频道化消息投递与站内消息收件箱；不进入 `app` 装配，频道由代码注册。
+  - 配置与收件箱：`Config`/`ConfigFromEnv` 读取 `NOTIFICATION_DB_CONNECTION` 与 `NOTIFICATION_DB_TABLE`（默认 `notifications`，空表名归一，非法表名记入 `env.Err()` 并回退）；`NewInbox` 校验表名、数据库管理器与连接解析；`CreateInboxTable`/`DropInboxTable` 创建/删除站内消息表（`id`/`recipient`/`type`/`title`/`body`/`link`/`data`/`read_at`/时间戳与 `recipient` 索引）。
+  - 站内消息：`StoredMessage`、`List`（按 `id DESC`、`UnreadOnly`、`Limit` 默认 20 上限 100、`Offset` 校验）、`UnreadCount`、`MarkRead`（只更新未读行且幂等）、`MarkAllRead`、`Delete`；所有查询按收件人隔离，`Data` 以 JSON 存取并在非法值时返回错误。
+  - 频道与通知器：`Text`、`Messages`、`Notification[N]`、`Channel`、`NewChannel[N,R,M]`（名称 `^[a-z][a-z0-9_]*$`、重名与 nil `route`/`send` 由 `New` 拒绝）、`Notifier`/`New`/`Send`/`Channels`（先准备全部收件人并校验频道/载荷/路由，再按收件人顺序与频道注册顺序投递；缺省/nil/`route=false`/收件人类型不匹配跳过；准备失败不投递任何消息；投递首错停止且错误含频道名与收件人键；零收件人 no-op；nil 通知报错）；`InboxChannel` 写入站内消息，`LogChannel` 以 Info 级别记录结构化字段（nil logger 使用 `slog.Default()`）。
+- 新示例 `examples/notification` 与 `.env.example`（建表、发送、未读列表/计数、标记已读）。
+
+### 验证
+
+- `go test -count=1 -v ./notification -run '^(TestConfig\|TestChannel\|TestSend\|TestInbox\|TestLogChannel)$'`；`go test -race -count=1 ./notification -run '^TestSend$'`；`go test -count=1 -v ./notification -run '^TestDatabaseIntegration$'`（未设 `TEST_MYSQL_DSN`/`TEST_POSTGRES_DSN` 时 skip）。
+- `go build -o /dev/null ./examples/notification`；`go vet ./notification ./examples/notification`；`test -z "$(gofmt -l notification examples/notification)"`。
+- 文档同步：`docs/notification.md` 状态改为 `已实现`，`docs/configuration.md`（新增 `NOTIFICATION_*` 汇总）、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`（阶段 25 归档）更新。
+
 ## 1.18.0 - 2026-12-24
 
 ### 新增

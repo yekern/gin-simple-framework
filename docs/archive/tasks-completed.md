@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T122）
+# 已完成任务归档（T01–T126）
 
 > 状态：已废弃｜日期：2026-12-24
-> 说明：阶段 0–24 全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–25（T01–T126）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–24，T01–T122）
+（原 `docs/tasks.md` §3；阶段 0–25，T01–T126）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -38,9 +38,10 @@ CSRF：     T112 选项/构造/安全请求签发 → T113 非安全校验与表
           → T114 Rotate → T115 示例/文档/CHANGELOG
 View：     T116 配置/扫描/独立编译布局 → T117 Render/Write/并发 → T118 示例/文档/CHANGELOG
 Build：    T119 可注入版本入口/模板同步 → T120 gsf build 本地构建与版本注入 → T121 交叉编译与多目标 → T122 文档/CHANGELOG 收尾
+Notification：T123 配置/站内消息存储 → T124 频道/通知发送 → T125 日志频道 → T126 示例/文档/CHANGELOG 收尾
 ```
 
-## 历史任务清单（阶段 0–24）
+## 历史任务清单（阶段 0–25）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -320,8 +321,20 @@ Build：    T119 可注入版本入口/模板同步 → T120 gsf build 本地构
 | T121 | 交叉编译与多目标：`--os`/`--arch` 单目标（显式空值报错、未给一半取宿主）、可重复 `--target os/arch`（格式/重复/与 `--os`/`--arch` 互斥为用法错误）、多目标按序构建、跨平台/多目标产物命名 `build/<name>-<os>-<arch>[.exe]`、`-o` 多目标用法错误、未知平台交由 go 报错；真实构建临时 module 到 linux/amd64 与 windows/amd64 并校验 ELF/PE 魔数与 `.exe` | `cmd/gsf/build.go`、`cmd/gsf/build_target.go`、`cmd/gsf/build_test.go`、`cmd/gsf/build_e2e_test.go` | T120 | `go test -count=1 -v ./cmd/gsf -run '^TestBuild(Targets\|Errors)'`；`go test -count=1 -v ./cmd/gsf -run '^TestBuild'`；`go vet ./cmd/gsf` | 已完成 |
 | T122 | 收尾：`docs/build.md` 状态改 `已实现`（回填文件布局、输出示例、验收结果，验收表头改「验收」）；`docs/README.md` 索引行去掉草稿并更新当前阶段；`docs/scaffold.md`/`docs/make.md` 命令树补 `gsf build` 引用；`docs/configuration.md` 说明 gsf build 开关是 CLI 参数；`CHANGELOG.md` 1.18.0；`docs/tasks.md` 阶段 24 迁入 `docs/archive/tasks-completed.md` 并更新 §3/§7；最终验收（cmd/gsf、scaffold、examples/app 测试、`go vet`、`gofmt`、文档链接检查与草稿检查） | `docs/build.md`、`docs/README.md`、`docs/scaffold.md`、`docs/make.md`、`docs/configuration.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`、`CHANGELOG.md` | T119–T121 | `go test -count=1 -v ./cmd/gsf -run '^TestBuild'`；`go test -count=1 -v ./scaffold -run '^(TestTemplate\|TestGenerate)$'`；`go test -count=1 -v ./examples/app/...`；`go vet ./cmd/gsf ./scaffold ./examples/app`；`test -z "$(gofmt -l .)"`；§6 文档链接检查与 `! grep -l '^> 状态：草稿' docs/*.md` | 已完成 |
 
+### 阶段 25：notification（消息通知 + 站内消息，T123–T126，已完成）
+
+> 设计依据：[`notification.md`](../notification.md)（`已实现`）。频道化消息投递 + 站内消息收件箱；不进入 `app` 装配；`NOTIFICATION_*` 仅配置站内消息存储。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T123 | 配置与站内消息存储：`Config`/`ConfigFromEnv`（`NOTIFICATION_DB_CONNECTION` 空选默认连接、`NOTIFICATION_DB_TABLE=notifications`、空表名归一、非法表名记入 `env.Err()` 并回退）；`NewInbox` 校验表名、非 nil `DB`、连接解析；`CreateInboxTable`/`DropInboxTable`（`notifications` 表列与索引）；`StoredMessage`；`List`（按 `id DESC`、`UnreadOnly`、`Limit` 默认 20 上限 100、`Offset` 校验）、`UnreadCount`、`MarkRead`（只更新未读行、幂等返回行数）、`MarkAllRead`、`Delete`、`Data` JSON 往返与非法值报错、收件人隔离；SQLite 单元测试 + MySQL/PostgreSQL 集成用例按环境变量跳过 | `notification/config.go`、`notification/inbox.go`、`notification/config_test.go`、`notification/inbox_test.go` | 无 | `go test -count=1 -v ./notification -run '^TestConfig$'`；`go test -count=1 -v ./notification -run '^TestInbox$'`；`go test -count=1 -v ./notification -run '^TestDatabaseIntegration$'`（未设环境变量时 skip 并注明） | 已完成 |
+| T124 | 频道与通知发送：`Text`、`Messages`、`Notification[N]`、`Channel`、`NewChannel[N,R,M]`（名称 `^[a-z][a-z0-9_]*$`、重名/非法名与 nil `route`/`send` 由 `New` 返回错误）、`Notifier`/`New`/`Send`/`Channels`（先准备全部收件人并校验频道/载荷/路由，再按收件人顺序与频道注册顺序投递；缺省/nil/`route=false`/收件人类型不匹配跳过；未知频道、载荷类型不匹配、`Messages` 错误时不投递任何消息；投递首错停止且错误含频道名与收件人键；零收件人 no-op；nil 通知报错）、`InboxChannel`（`inbox` 名称、`Text` 载荷写入站内消息）；并发 `Send` | `notification/notification.go`、`notification/channel.go`、`notification/inbox.go`（频道部分）、`notification/channel_test.go`、`notification/send_test.go` | T123 | `go test -count=1 -v ./notification -run '^(TestChannel\|TestSend)$'`；`go test -race -count=1 ./notification -run '^TestSend$'` | 已完成 |
+| T125 | 日志频道：`LogChannel[N]`（`log` 名称、`Text` 载荷；nil logger 用 `slog.Default()`；Info 级记录 `component=notification`、`channel=log`、`recipient`/`type`/`title`/`body`/`link`；不访问数据库） | `notification/log.go`、`notification/log_test.go` | T124 | `go test -count=1 -v ./notification -run '^TestLogChannel$'` | 已完成 |
+| T126 | 收尾：`examples/notification` 编译通过（建表、发送、未读列表/计数、标记已读）；`docs/notification.md` 状态改 `已实现`；`docs/configuration.md` 新增 `NOTIFICATION_*` 汇总；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/notification/**`、`docs/notification.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T123–T125 | `go test -count=1 -v ./notification -run '^(TestConfig\|TestChannel\|TestSend\|TestInbox\|TestLogChannel)$'`；`go test -count=1 -v ./notification -run '^TestDatabaseIntegration$'`（未设环境变量时 skip 并注明）；`go build -o /dev/null ./examples/notification`；`go vet ./notification ./examples/notification`；`test -z "$(gofmt -l notification examples/notification)"` | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- Notification：`docs/notification.md` 已实现（阶段 25，T123–T126 已完成）。新增可选独立 `notification` 包（`Config`/`ConfigFromEnv`、`NewInbox`、`CreateInboxTable`/`DropInboxTable`、`List`/`UnreadCount`/`MarkRead`/`MarkAllRead`/`Delete`、`NewChannel`/`InboxChannel`/`LogChannel`、`Notifier`/`New`/`Send`/`Channels`；频道化消息投递与站内消息收件箱；不进入 `app` 装配）；`examples/notification` 可编译；`docs/configuration.md` 新增 `NOTIFICATION_*` 汇总；`CHANGELOG.md` 1.19.0。
 - Build：`docs/build.md` 已实现（阶段 24，T119–T122 已完成）。新增 `gsf build` 编译与版本注入命令（固定 `CGO_ENABLED=0`、`build/<name>[.exe]`、`--package`/`-o`/`--version`、`--os`/`--arch`/可重复 `--target os/arch` 交叉/多目标、版本解析 `--version` > `git describe` > `dev`、`-ldflags -X main.version` 注入）；`examples/app` 与双模板 `cmd/app/main.go` 改 `var version`（默认值不变，生成 21/5 文件）；根与模板 `.gitignore` 增加 `build/`；`CHANGELOG.md` 1.18.0。
 
 - 审查整改计划：阶段 17–18（T87–T99）已追加到 §4；P1 必须修复为 T87–T92（T87–T92 全部已完成），P2 建议修复为 T93–T99（T93–T99 全部已完成）；暂不修改/未来版本项见“审查整改不立项项”表。

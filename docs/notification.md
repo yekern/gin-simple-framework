@@ -1,7 +1,7 @@
 # notification 设计（消息通知 + 站内消息）
 
-> 状态：已确认｜日期：2026-12-24
-> 用法示例：`examples/notification/main.go`、`examples/notification/.env.example`（目标用法，包实现后可编译）
+> 状态：已实现｜日期：2026-12-24
+> 用法示例：`examples/notification/main.go`、`examples/notification/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/notification`
 > 模块装配：不进入 `app` 装配（无 `App.Notification`）；业务手动构造 `notification.New` 与 `notification.NewInbox` 并注入；`NOTIFICATION_*` 仅在 `notification.ConfigFromEnv` 中读取。
 > 关联文档：[database.md](database.md)、[schema.md](schema.md)、[queue.md](queue.md)、[event.md](event.md)
@@ -257,7 +257,7 @@ notification/
 | 发送语义 | 全部收件人准备成功后才投递；频道按注册顺序；缺省/nil/route=false/收件人类型不匹配跳过；未知频道、载荷类型不匹配、`Messages` 错误时不投递任何消息；`send` 错误立即停止且错误含频道名/收件人键；零收件人 no-op；nil 通知报错；并发 `Send` 通过 `-race` | `go test -count=1 -v ./notification -run '^TestSend$'`；`go test -race -count=1 ./notification -run '^TestSend$'` |
 | 站内消息 | SQLite 临时库 `CreateInboxTable`/`DropInboxTable`；经 `InboxChannel` 写入；`List` 最新在前、`UnreadOnly`、分页与 Limit/Offset 规则；`UnreadCount`；`MarkRead`/`MarkAllRead` 幂等与行数；`Delete`；收件人隔离；`Data` JSON 往返与非法值报错；MySQL/PostgreSQL 集成按环境变量跳过 | `go test -count=1 -v ./notification -run '^TestInbox$'`；`go test -count=1 -v ./notification -run '^TestDatabaseIntegration$'`（未设环境变量时 skip） |
 | 日志频道 | `LogChannel` 使用 `log` 名称与 `Text` 载荷；按 Info 输出 `component=notification`、`recipient`、`type`、`title`、`body`、`link`；不访问数据库；nil logger 用 `slog.Default()` | `go test -count=1 -v ./notification -run '^TestLogChannel$'` |
-| 示例构建 | `examples/notification/main.go` 可编译并能建表、发送、读取未读（包实现后） | `go build -o /dev/null ./examples/notification` |
+| 示例构建 | `examples/notification/main.go` 可编译并能建表、发送、读取未读 | `go build -o /dev/null ./examples/notification` |
 
 ## 默认决策（已确认）
 

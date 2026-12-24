@@ -1,7 +1,7 @@
 # 文档索引
 
-> 当前阶段：阶段 25–26（`notification`、`event`，T123–T129）待开始；阶段 0–24（T01–T122，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view` 与 `gsf build`）已完成。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
-> 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（0–24，T01–T122）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
+> 当前阶段：阶段 26（`event`，T127–T129）待开始；阶段 0–25（T01–T126，含框架 `app` 装配改版、SQL 方言适配器、`cookie`、`session`、`csrf`、`view`、`notification` 与 `gsf build`）已完成。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 任务状态来源：未完成任务在 [`tasks.md`](tasks.md)；已完成阶段（0–25，T01–T126）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
 
 ## 设计文档
 
@@ -27,7 +27,7 @@
 | [session.md](session.md) | 可选服务端会话：Session ID Cookie、Memory/Database/Redis Store、Flash、ID 轮换（已实现） |
 | [csrf.md](csrf.md) | 可选 CSRF 保护：基于签名 Cookie 的双提交校验、表单/请求头 token、Rotate（已实现） |
 | [view.md](view.md) | 可选 html/template 视图引擎：点分视图名、独立编译布局 block、Render/Write（已实现） |
-| [notification.md](notification.md) | 可选消息通知：频道化投递、站内消息收件箱（未读/已读/删除）、log 频道（已确认，T123–T126 待开始） |
+| [notification.md](notification.md) | 可选消息通知：频道化投递、站内消息收件箱（未读/已读/删除）、log 频道（已实现） |
 | [event.md](event.md) | 可选事件分发：泛型监听、接口事件、顺序派发、ContinueOnError、队列监听（已确认，T127–T129 待开始） |
 | [filesystem.md](filesystem.md) | 本地/S3 文件系统、多磁盘管理器、驱动注册表 |
 | [console.md](console.md) | 自定义命令行与框架自带命令 |
@@ -47,8 +47,8 @@
 
 | 文档 | 用途 |
 |---|---|
-| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 25–26 的 T123–T129 待开始；阶段 0–24 已完成并归档） |
-| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–24，T01–T122）的阶段总览、任务表与历史进度记录（只读） |
+| [tasks.md](tasks.md) | 任务计划：执行规则、未立项项、最终验收门禁（阶段 26 的 T127–T129 待开始；阶段 0–25 已完成并归档） |
+| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–25，T01–T126）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 
 ## 使用约定

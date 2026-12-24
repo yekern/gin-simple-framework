@@ -46,6 +46,14 @@ func unusedPort(t *testing.T) string {
 	return addr
 }
 
+type failingReadBody struct {
+	err    error
+	closed atomic.Bool
+}
+
+func (b *failingReadBody) Read([]byte) (int, error) { return 0, b.err }
+func (b *failingReadBody) Close() error             { b.closed.Store(true); return nil }
+
 func TestJSON(t *testing.T) {
 	t.Run("get decodes json response", func(t *testing.T) {
 		var gotMethod, gotBody string
@@ -341,6 +349,49 @@ func TestJSON(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "top-secret") {
 			t.Fatalf("error leaks query: %v", err)
+		}
+	})
+
+	t.Run("response body read failure wraps error and closes body", func(t *testing.T) {
+		errRead := errors.New("read failed")
+		readErr := &url.Error{Op: "Read", URL: "http://example.test/x?token=top-secret", Err: errRead}
+		body := &failingReadBody{err: readErr}
+		logger, buf := captureLogger(slog.LevelDebug)
+		c := newTestClient(t, WithLogger(logger))
+		c.HTTPClient().Transport = retryRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Status:     "200 OK",
+				Header:     make(http.Header),
+				Body:       body,
+				Request:    r,
+			}, nil
+		})
+
+		err := c.Get(context.Background(), "http://example.test/x", nil)
+		if err == nil {
+			t.Fatal("expected read error")
+		}
+		if !errors.Is(err, errRead) {
+			t.Fatalf("error = %v, want wrapped read error", err)
+		}
+		if !strings.Contains(err.Error(), "httpclient: read GET http://example.test/x response") {
+			t.Fatalf("error lacks method/display URL: %v", err)
+		}
+		if strings.Contains(err.Error(), "top-secret") {
+			t.Fatalf("error leaks query: %v", err)
+		}
+		if !body.closed.Load() {
+			t.Fatal("response body was not closed")
+		}
+		logs := buf.String()
+		for _, want := range []string{"status=200", "err=", "url=http://example.test/x"} {
+			if !strings.Contains(logs, want) {
+				t.Fatalf("log missing %q:\n%s", want, logs)
+			}
+		}
+		if strings.Contains(logs, "top-secret") {
+			t.Fatalf("log leaks query:\n%s", logs)
 		}
 	})
 

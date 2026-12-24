@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -705,6 +706,61 @@ func TestRetry(t *testing.T) {
 					t.Fatalf("attempts = %d, want 1", attempts.Load())
 				}
 			})
+		}
+	})
+
+	t.Run("replays body on transport error retry", func(t *testing.T) {
+		var attempts atomic.Int32
+		var mu sync.Mutex
+		var bodies []string
+		c := newTestClient(t, WithRetry(1))
+		c.HTTPClient().Transport = retryRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			raw, _ := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			mu.Lock()
+			bodies = append(bodies, string(raw))
+			mu.Unlock()
+			if attempts.Add(1) == 1 {
+				return nil, errors.New("connection reset")
+			}
+			return retryTestResponse(r, http.StatusOK, `{"ok":true}`), nil
+		})
+
+		err := c.NewRequest(context.Background(), http.MethodPut, "http://example.test/x").
+			Body(bytes.NewReader([]byte("replay-after-error"))).
+			Do(nil)
+		if err != nil {
+			t.Fatalf("Do: %v", err)
+		}
+		if attempts.Load() != 2 {
+			t.Fatalf("attempts = %d, want 2", attempts.Load())
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(bodies) != 2 || bodies[0] != "replay-after-error" || bodies[1] != "replay-after-error" {
+			t.Fatalf("bodies = %q, want replay-after-error twice", bodies)
+		}
+	})
+
+	t.Run("max int retry still sends request", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hits.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		c := newTestClient(t, WithRetry(math.MaxInt))
+		var out map[string]any
+		if err := c.Get(context.Background(), srv.URL, &out); err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		if hits.Load() != 2 {
+			t.Fatalf("attempts = %d, want 2", hits.Load())
 		}
 	})
 

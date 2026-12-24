@@ -17,7 +17,7 @@
   - `list`：逗号分隔，自动去空白与空项
 - `APP_DEBUG` 是唯一调试开关（gin 模式/错误详情、gorm SQL/参数值、redis 命令 debug）；`LOG_LEVEL` 是独立的最低日志级别，不随 `APP_DEBUG` 改变。
 - 可选模块按 `Options.Modules` 显式启用：未启用的模块不读取、不校验对应 env（残留 `DB_*`/`REDIS_*`/`CACHE_*`/`QUEUE_*`/`FILESYSTEM_*`/`API_DOCS_*`/`WEBSOCKET_*` 键被忽略），`App` 字段为 nil 且不注册对应命令；启用后读取对应 env（缺失键取默认值，非法值或缺失必填项启动失败）。依赖不隐式启用：Cache/Queue 选 `redis` 驱动要求 `Modules.Redis`，选 `database` 驱动要求 `Modules.Database`。`JWT_*`、`COOKIE_*`、`SESSION_*`、`VIEW_PATH`、`NOTIFICATION_*`、`CAPTCHA_*` 仅在业务代码手动接入 `auth`/`cookie`/`session`/`view`/`notification`/`captcha` 时读取；判定规则见 [app.md](app.md)「显式模块装配（Options.Modules）」。
-- 独立出站客户端 `httpclient` 只使用代码选项（`WithTimeout`/`WithRetry`/`WithLogger`），不读取任何环境变量（无 `ConfigFromEnv` / `HTTP_CLIENT_*` 键），也不进入 `app.Options.Modules` 装配；手动接入说明见 [httpclient.md](httpclient.md)。
+- 独立出站客户端 `httpclient` 只使用代码选项（`WithTimeout`/`WithRetry`/`WithLogger`），不读取任何 `HTTP_CLIENT_*` 配置环境变量（无 `ConfigFromEnv`），也不进入 `app.Options.Modules` 装配；底层 `net/http` 的代理环境变量（`HTTP_PROXY`/`HTTPS_PROXY` 等）行为见 [httpclient.md](httpclient.md) 手动接入说明。
 - 多连接/多磁盘（DB/Redis/Filesystem）：不设 `*_CONNECTIONS`/`FILESYSTEM_DISKS` 时为单个 `default`；设置后列表第一项为默认，每个命名实例继承公共 `*_*` 再应用 `*_<NAME>_*` 覆盖。
 - 旧键 `HTTP_ADDR` 已在 1.3.0 拆分为 `HTTP_HOST` + `HTTP_PORT`，不再读取。
 

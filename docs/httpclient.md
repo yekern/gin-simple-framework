@@ -141,7 +141,7 @@ func (c *Client) CloseIdleConnections()
 - **超时**：每次调用（`Get`/`Post`/`Put`/`Patch`/`Delete` 与 `Request.Do`）以 `Timeout`（默认 10s）为整次调用总超时，覆盖全部重试尝试；调用方 ctx 已有更短 deadline 时保留更短者；ctx 为 nil 时按 `context.Background()`。`HTTPClient()` 直接返回的底层客户端不额外注入超时（由调用方自行控制）。
 - **重试范围**：`WithRetry(n)` 且 `n > 0` 时，只有幂等方法 `GET`/`HEAD`/`PUT`/`DELETE` 自动重试；`POST`/`PATCH` 不重试。可重试条件：传输/拨号错误（`context.Canceled`、`context.DeadlineExceeded` 与超时错误除外）；响应状态 `408`、`429`、`>=500`。其他 4xx 不重试。
 - **退避**：第 n 次重试等待 `min(200ms * 2^(n-1), 2s)`，等待期间 ctx 取消立即返回；每次重试前关闭上一次响应体以复用连接。
-- **请求体重放**：仅当请求体可重放（标准库 `Request.GetBody != nil`）时参与重试。JSON 便捷方法与 `Request.JSON` 用 `bytes.Buffer` 构造请求体，天然可重放；`Request.Body(io.Reader)` 传入 `bytes.Buffer`/`bytes.Reader`/`strings.Reader` 时标准库也会设置 `GetBody`，其他流式 reader 只发送一次、不重试（不会缓冲或部分重发）。
+- **请求体重放**：仅当请求体可重放（标准库 `Request.GetBody != nil`）时参与重试。JSON 便捷方法与 `Request.JSON` 用 `bytes.Reader`（`bytes.NewReader`）构造请求体，天然可重放；`Request.Body(io.Reader)` 传入 `bytes.Buffer`/`bytes.Reader`/`strings.Reader` 时标准库也会设置 `GetBody`，其他流式 reader 只发送一次、不重试（不会缓冲或部分重发）。
 - 最多总尝试次数 `1 + n`；`WithRetry(0)`（默认）始终单次发送。
 
 ### 请求与响应

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -214,7 +215,10 @@ func (c *Client) send(ctx context.Context, spec sendSpec) error {
 
 	maxAttempts := 1
 	if c.retry > 0 && idempotentMethod(method) {
-		maxAttempts = 1 + c.retry
+		maxAttempts = c.retry
+		if maxAttempts < math.MaxInt {
+			maxAttempts++
+		}
 	}
 	getBody := req.GetBody
 	replayable := req.Body == nil || req.Body == http.NoBody || getBody != nil
@@ -246,8 +250,9 @@ func (c *Client) send(ctx context.Context, spec sendSpec) error {
 		_ = resp.Body.Close()
 		duration := time.Since(start)
 		if readErr != nil {
-			c.logAttempt(method, display, resp.StatusCode, duration, attempt, readErr)
-			return fmt.Errorf("httpclient: read %s %s response: %w", method, display, readErr)
+			clean := sanitizeError(readErr)
+			c.logAttempt(method, display, resp.StatusCode, duration, attempt, clean)
+			return fmt.Errorf("httpclient: read %s %s response: %w", method, display, clean)
 		}
 		c.logAttempt(method, display, resp.StatusCode, duration, attempt, nil)
 

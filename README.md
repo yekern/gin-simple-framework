@@ -62,10 +62,11 @@ go run ./cmd/app db:migrate
 go run ./cmd/app queue:work
 go run ./cmd/app schedule:run
 
-# 其他模块示例
-go run ./examples/config
-go run ./examples/http
-go run ./examples/cache
+# 其他模块示例：回到仓库根目录，进入各示例目录复制 .env.example 后运行
+cd ../..
+(cd examples/config && cp .env.example .env && go run . && rm -f .env)
+(cd examples/cache && cp .env.example .env && go run . && rm -f .env)
+(cd examples/http && cp .env.example .env && go run .) # 服务示例，Ctrl-C 后 rm -f .env
 ```
 
 ### 代码生成

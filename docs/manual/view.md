@@ -46,7 +46,7 @@ rm -f .env /tmp/gsf-view-demo /tmp/gsf-view.html
 模板渲染测试也可以直接运行：
 
 ```bash
-go test -count=1 -v ./examples/view -run '^TestTemplatesRender$'
+go test -count=1 -v . -run '^TestTemplatesRender$'
 ```
 
 ## 功能：模板命名与布局

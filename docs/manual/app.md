@@ -31,7 +31,7 @@ cp .env.example .env
 示例自带业务链路与单二进制 E2E 测试，先运行完整示例测试：
 
 ```bash
-go test -count=1 -v ./examples/app ./examples/app/internal/routes -run '^Test'
+go test -count=1 -v . ./internal/routes -run '^Test'
 ```
 
 预期各测试 `PASS`（`TestHTTPFlow`、`TestDBCommands`、`TestSimpleAPIHelp`、`TestMinimalConfig`、`TestSingleBinaryRoles`、`TestDefaultCommands`、`TestScheduleCommands`、`TestShutdown`、`TestAuthOptional`），无外部服务依赖。

@@ -255,6 +255,36 @@ func TestUpgrade(t *testing.T) {
 		})
 	})
 
+	t.Run("subprotocols negotiate matching value", func(t *testing.T) {
+		hub, err := New(Config{
+			Logger:       discardLogger(),
+			Subprotocols: []string{"chat.v2", "chat.v1"},
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		srv := newWSTestServer(t, func(engine *routing.Engine) {
+			engine.GET("/ws", hub.Handler(func(c *web.Context, conn *Conn) error { return nil }))
+		})
+		conn, resp, err := dialWSTest(srv, "/ws", http.Header{"Sec-WebSocket-Protocol": {"chat.v1, chat.v2"}})
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer conn.Close()
+		if resp.StatusCode != http.StatusSwitchingProtocols {
+			t.Fatalf("status = %d, want 101", resp.StatusCode)
+		}
+		if got := resp.Header.Get("Sec-WebSocket-Protocol"); got != "chat.v2" {
+			t.Fatalf("Sec-WebSocket-Protocol = %q, want %q", got, "chat.v2")
+		}
+		if got := conn.Subprotocol(); got != "chat.v2" {
+			t.Fatalf("client subprotocol = %q, want %q", got, "chat.v2")
+		}
+		if closeErr := readCloseError(t, conn); closeErr.Code != CloseNormal {
+			t.Fatalf("close code = %d, want 1000", closeErr.Code)
+		}
+	})
+
 	t.Run("allowed origins accepted", func(t *testing.T) {
 		hub, err := New(Config{
 			Logger:         discardLogger(),

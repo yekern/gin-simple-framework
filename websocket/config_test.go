@@ -110,7 +110,7 @@ func TestConfig(t *testing.T) {
 			"WEBSOCKET_HANDSHAKE_TIMEOUT": "0s",
 			"WEBSOCKET_WRITE_TIMEOUT":     "-1s",
 			"WEBSOCKET_PING_INTERVAL":     "bogus",
-			"WEBSOCKET_PONG_WAIT":         "10s",
+			"WEBSOCKET_PONG_WAIT":         "bogus",
 			"WEBSOCKET_SEND_BUFFER":       "-3",
 		})
 		cfg := ConfigFromEnv(env)
@@ -121,7 +121,7 @@ func TestConfig(t *testing.T) {
 		for _, key := range []string{
 			"WEBSOCKET_READ_LIMIT", "WEBSOCKET_HANDSHAKE_TIMEOUT",
 			"WEBSOCKET_WRITE_TIMEOUT", "WEBSOCKET_PING_INTERVAL",
-			"WEBSOCKET_SEND_BUFFER",
+			"WEBSOCKET_PONG_WAIT", "WEBSOCKET_SEND_BUFFER",
 		} {
 			if !strings.Contains(err.Error(), key) {
 				t.Fatalf("error missing %s: %v", key, err)

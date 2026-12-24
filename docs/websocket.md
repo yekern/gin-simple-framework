@@ -221,7 +221,7 @@ var (
 - 握手失败（非 GET、缺少 `Upgrade`/`Connection`、`Sec-WebSocket-Version` 不符、来源被拒）按 WebSocket 协议由底层直接写 HTTP 4xx 文本响应（不套 JSON 封套），`Handler` 不再把该错误交给 `web.Fail`。
 - 来源校验默认**同源**：请求无 `Origin` 头（非浏览器客户端）放行；有 `Origin` 时其 host（含端口）须与请求 `Host` 一致（忽略 scheme，兼容反向代理 TLS 终止）。配置 `AllowedOrigins` 后改为精确匹配列表中的 scheme+host（大小写不敏感），无 `Origin` 仍放行；不支持通配符，复杂规则用 `CheckOrigin`。
 - 认证复用既有中间件（`auth` JWT 请求头、`session` Cookie 等）：浏览器握手会携带 Cookie，同源校验用于防止跨站 WebSocket 劫持；鉴权后的 `user_id` 等从 `*web.Context` 读取。
-- 不要给 WebSocket 路由挂 `web.Timeout`：它会给请求上下文加 deadline，长连接到点被取消；连接存活性由本包的心跳/读超时控制。
+- 不要给 WebSocket 路由挂 `web.Timeout`：连接上下文经 `context.WithoutCancel` 剥离了请求上下文的 deadline/取消，`web.Timeout` 不会取消已升级的连接；但连接结束晚于超时后，`web.Timeout` 会因上下文已超时记录误导性的 `request timed out` 日志。连接存活性由本包的心跳/读超时控制。
 
 ### 连接生命周期与上下文
 

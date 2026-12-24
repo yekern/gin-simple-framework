@@ -363,8 +363,8 @@ func TestTemplate(t *testing.T) {
 		if code := stripLineComments(mainGo); strings.Contains(code, "Packages:") || strings.Contains(code, "app.Database()") {
 			t.Errorf("full template main.go must not list built-in Packages:\n%s", code)
 		}
-		if !strings.Contains(mainGo, "内置模块按配置自动装配") {
-			t.Errorf("full template main.go missing config-driven assembly comment:\n%s", mainGo)
+		if !strings.Contains(mainGo, "Options.Modules") {
+			t.Errorf("full template main.go missing explicit Modules assembly comment:\n%s", mainGo)
 		}
 		if !strings.Contains(mainGo, `"github.com/yekern/gin-simple-framework/app"`) ||
 			!strings.Contains(mainGo, "app.Run(") {

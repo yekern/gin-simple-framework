@@ -39,11 +39,17 @@ func main() {
 	os.Exit(app.Run(ctx, os.Args[1:], app.Options{
 		Version:  version,
 		Messages: lang.Messages(),
-		// 内置模块按配置自动装配：DB_* 键存在时装配 Database，QUEUE_* 键存在时装配 Queue，
-		// Cache（默认 memory）与 Filesystem（默认 local）始终装配；简单 API 不配置这些键即可。
-		// 默认使用 SQLite + memory cache + database queue，不需要 Redis；
-		// 需要 Redis 缓存/队列/调度锁时配置 REDIS_* 或把 CACHE_DRIVER/QUEUE_DRIVER 切到 redis。
+		// 核心模块始终装配；可选模块通过 Options.Modules 显式启用，启用后读取对应 env 配置。
+		// 本示例启用 Database/Cache/Queue/Filesystem（SQLite + memory cache + database queue + local filesystem）；
+		// 不需要的模块保持零值即可（不读取、不校验对应 env），如简单 API 只填 Routes。
+		// 需要 Redis 缓存/队列时需要同时启用 Modules.Redis 并把驱动切到 redis。
 		// 认证（JWT）不在框架装配里：需要时由业务在 routes.Register 中手动构造并注入。
+		Modules: app.Modules{
+			Database:   true,
+			Cache:      true,
+			Queue:      true,
+			Filesystem: true,
+		},
 		Routes:      routes.Register,
 		Jobs:        jobs.All(),
 		Seeders:     seeders.All(),
@@ -51,7 +57,7 @@ func main() {
 		Schedule:    registerSchedule,
 		Commands: func(a *app.App) []console.Command {
 			if a.DB == nil {
-				return nil // 未配置 DB_* 时没有依赖 DB 的业务命令
+				return nil // 未启用 Database 时没有依赖 DB 的业务命令
 			}
 			return commands.All(a.DB.Default())
 		},

@@ -2,14 +2,14 @@
 
 > 状态：已实现｜日期：2026-12-24
 > 用法示例：`examples/apidoc/main.go`、`examples/apidoc/.env.example`
-> 包路径：`github.com/yekern/gin-simple-framework/apidoc`；路由元数据在 `routing`；CLI 命令由 `apidoc.Command` 提供（不进入 `console/commands`；配置任意 `API_DOCS_*` 时由 `app` 自动注册）
+> 包路径：`github.com/yekern/gin-simple-framework/apidoc`；路由元数据在 `routing`；CLI 命令由 `apidoc.Command` 提供（不进入 `console/commands`；`app.Options.Modules.APIDoc` 非 nil 时由 `app` 自动注册）
 > 第三方依赖：无（仅标准库）；文档 UI 使用固定版本 Scalar standalone bundle（默认 CDN，可配站内路径）
-> 模块装配：配置任意 `API_DOCS_*` 键时进入 `app` 装配（`App.APIDoc` 非 nil）：`app.New` 在 `opts.Routes` 之后调用 `apidoc.Mount(r, cfg, opts)` 并自动注册 `docs:generate`；文档信息/安全方案经 `app.Options.APIDoc`（`*apidoc.Options`）传入。未配置时不读取、不挂载、不注册命令；非 `app` 项目或需自定义挂载位置时仍可手动 `apidoc.Mount` + `apidoc.Command`。示例见 `examples/apidoc/`。
+> 模块装配：`app.Options.Modules.APIDoc` 非 nil 时进入 `app` 装配（`App.APIDoc` 非 nil）：`app.New` 读取 `API_DOCS_*`（缺失取默认）、在 `opts.Routes` 之后调用 `apidoc.Mount(r, cfg, opts)` 并自动注册 `docs:generate`；文档信息/安全方案经同一 `*apidoc.Options` 传入。未启用时不读取、不挂载、不注册命令（仅配置 `API_DOCS_*` 不会启用）；非 `app` 项目或需自定义挂载位置时仍可手动 `apidoc.Mount` + `apidoc.Command`。示例见 `examples/apidoc/`。
 > 关联文档：[routing.md](routing.md)、[web.md](web.md)、[validation.md](validation.md)、[console.md](console.md)、[app.md](app.md)、[configuration.md](configuration.md)
 
 ## 一句话
 
-`apidoc` 是**可选的 OpenAPI 3.0.3 文档包**：路由链上的文档元数据（`routing.Route` 的 `.Summary/.Tags/.Query/.Request/.Response/.Error/...`）是唯一事实源，DTO struct 通过反射生成 JSON Schema（复用 `json`/`query`/`form`/`binding`/`doc`/`example` tag），输出标准 OpenAPI 3.0.3 JSON；运行时可选挂载 `/openapi.json` 与 Scalar UI `/docs`，CLI 用 `docs:generate` 导出文件；配置任意 `API_DOCS_*` 键时由 `app` 自动装配（挂载端点并注册命令）。不解析注释注解、不引入第三方 OpenAPI 库、不支持 YAML。
+`apidoc` 是**可选的 OpenAPI 3.0.3 文档包**：路由链上的文档元数据（`routing.Route` 的 `.Summary/.Tags/.Query/.Request/.Response/.Error/...`）是唯一事实源，DTO struct 通过反射生成 JSON Schema（复用 `json`/`query`/`form`/`binding`/`doc`/`example` tag），输出标准 OpenAPI 3.0.3 JSON；运行时可选挂载 `/openapi.json` 与 Scalar UI `/docs`，CLI 用 `docs:generate` 导出文件；`app.Options.Modules.APIDoc` 非 nil 时由 `app` 装配（读取 `API_DOCS_*`、挂载端点并注册命令）。不解析注释注解、不引入第三方 OpenAPI 库、不支持 YAML。
 
 ## 怎么用
 
@@ -72,9 +72,9 @@ api.POST("/users", createUser).
 
 `routing` 只定义与 OpenAPI 无关的数据结构 `RouteDocs`/`RouteResponseDoc`/`RouteErrorDoc`（不 import `apidoc`）；`RouteInfo` 增加 `Raw bool` 与 `Docs RouteDocs`。生成器读取 `Engine.Routes()`。
 
-### 2. 在 `app` 装配中启用（配置即启用）
+### 2. 在 `app` 装配中启用（Options.Modules.APIDoc）
 
-使用框架 `app` 时无需手动 `Mount` 或注册命令：只要配置任意 `API_DOCS_*` 键，`app.New` 就在 `opts.Routes(r, a)` 之后自动挂载文档端点（全局中间件已生效）并注册 `docs:generate`，`App.APIDoc` 指向解析后的 `Config`；未配置任何 `API_DOCS_*` 键时不读取、不挂载、不注册命令，`App.APIDoc` 为 nil。
+`app.Options.Modules.APIDoc` 非 nil 即启用 apidoc：`app.New` 读取 `API_DOCS_*`（缺失键取默认值；非空非法值在 `env.Err()` 启动报错），在 `opts.Routes(r, a)` 之后自动挂载文档端点（全局中间件已生效）并注册 `docs:generate`，`App.APIDoc` 指向解析后的 `Config`。`Modules.APIDoc == nil` 时不读取、不挂载、不注册命令（残留 `API_DOCS_*` 键被忽略），`App.APIDoc` 为 nil。
 
 ```go
 os.Exit(app.Run(ctx, os.Args[1:], app.Options{
@@ -82,18 +82,20 @@ os.Exit(app.Run(ctx, os.Args[1:], app.Options{
         // 业务路由与链式文档元数据
         return nil
     },
-    // 可选：定制文档信息与安全方案（需配置任意 API_DOCS_* 键）
-    APIDoc: &apidoc.Options{
-        Title:   "My API",
-        Version: "1.0.0",
-        SecuritySchemes: map[string]apidoc.SecurityScheme{ /* ... */ },
+    Modules: app.Modules{
+        // 非 nil 即启用；&apidoc.Options{} 使用默认文档配置
+        APIDoc: &apidoc.Options{
+            Title:   "My API",
+            Version: "1.0.0",
+            SecuritySchemes: map[string]apidoc.SecurityScheme{ /* ... */ },
+        },
     },
 }))
 ```
 
 - 启用后不要再在 `Options.Commands` 手动注册 `apidoc.Command`（同名命令 `docs:generate` 重复注册会启动失败）。
-- `app.Options.APIDoc` 非 nil 但未配置任意 `API_DOCS_*` 键时启动报错；非法 `API_DOCS_*` 值在 `app.New` 统一的 `env.Err()` 检查中报错。
-- 需要自定义挂载位置/中间件时不配置 `API_DOCS_*`，改用下面的手动挂载。
+- `API_DOCS_*` 键本身不启用 apidoc：不设置 `Modules.APIDoc` 时即使配置了 `API_DOCS_*` 也不会挂载或注册命令。
+- 需要自定义挂载位置/中间件时保持 `Modules.APIDoc == nil`，改用下面的手动挂载。
 
 ### 3. 手动挂载运行时端点（可选，非 app 项目或自定义装配）
 
@@ -114,13 +116,13 @@ if err := apidoc.Mount(r, docsCfg, apidoc.Options{
 - 两个端点注册为**隐藏原始路由**（`r.Handle(...).Hidden()`）：直接写 HTTP 响应（不经过 `web.Wrap` 的 `{code,msg,data}` 封套）；路由按注册时已生效的全局/组中间件执行（若在 `Mount` 前挂了认证/会话，文档端点同样受其约束；`Mount` 不返回路由句柄，需要放行时改由中间件自身规则或挂载方式控制）；原始路由与隐藏路由都不会出现在自身生成的文档中。
 - 必须在 `Build()` 之前挂载；文档在首次请求时惰性生成并缓存（首次请求发生在 Build 之后，因此包含全部 Build 前注册的路由），生成失败记录 error 日志并返回 HTTP 500 纯文本（不泄漏内部细节）。
 - Scalar 页面标题使用解析后的 `Options.Title`（空则 `API`），与文档 `info.title` 一致。
-- `Mount` 不检查 `APP_ENV`：是否在生产暴露由业务决定（生产环境建议不挂载，或用中间件保护）。
+- `Mount` 不检查 `APP_ENV`：是否在生产暴露由业务决定（`app` 装配仅在设置 `Modules.APIDoc` 时挂载，生产可不设置或用手动挂载加中间件保护）。
 
 ### 4. CLI 导出（可选）
 
 ```go
-// 配置任意 API_DOCS_* 的 app 装配会自动注册，无需再手动添加；
-// 非 app 装配或在未配置 API_DOCS_* 时手动注册：
+// Modules.APIDoc 非 nil 的 app 装配会自动注册，无需再手动添加；
+// 非 app 装配或未启用 Modules.APIDoc 时手动注册：
 Commands: func(a *app.App) []console.Command {
     return []console.Command{
         apidoc.Command(a.Engine, apidoc.Options{
@@ -143,7 +145,7 @@ Commands: func(a *app.App) []console.Command {
 
 ## 配置（已确认）
 
-`Config` 零值字段取默认值；`ConfigFromEnv` 读取下列 `API_DOCS_*` 键：空串按默认值（不记错），非空非法值记入 `env.Err()` 并回退默认值。四个键无论 `UI` 取值都校验（`UI=none` 也校验路径与 `SCALAR_JS_URL`）。在 `app` 装配中仅当出现任意 `API_DOCS_*` 键时调用 `ConfigFromEnv`。`Mount` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，非空非法值返回含字段名的错误）。文档信息（Title/Version/Description/BaseURL）与安全方案定义通过 `Options` 代码传入（`app` 装配经 `Options.APIDoc`），不读环境变量。`Logger` 为代码字段，不读环境变量，nil 用 `slog.Default()`（`app` 装配使用应用 logger）。
+`Config` 零值字段取默认值；`ConfigFromEnv` 读取下列 `API_DOCS_*` 键：空串按默认值（不记错），非空非法值记入 `env.Err()` 并回退默认值。四个键无论 `UI` 取值都校验（`UI=none` 也校验路径与 `SCALAR_JS_URL`）。在 `app` 装配中仅当 `Options.Modules.APIDoc != nil` 时调用 `ConfigFromEnv`（缺失键取默认值；仅配置 `API_DOCS_*` 不启用）。`Mount` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，非空非法值返回含字段名的错误）。文档信息（Title/Version/Description/BaseURL）与安全方案定义通过 `Options` 代码传入（`app` 装配经 `Options.Modules.APIDoc`），不读环境变量。`Logger` 为代码字段，不读环境变量，nil 用 `slog.Default()`（`app` 装配使用应用 logger）。
 
 | 配置键 | 默认 | 说明 |
 |---|---|---|
@@ -354,7 +356,7 @@ type RouteInfo struct {
 routing/docs.go            // RouteDocs/RouteResponseDoc/RouteErrorDoc 与 Route 链式文档方法
 routing/route.go           // Route 增加 docs 字段
 routing/engine.go          // RouteInfo 增加 Raw/Docs；Routes() 返回拷贝
-app/app.go                 // API_DOCS_* 配置即启用：自动 Mount 与 docs:generate、App.APIDoc
+app/app.go / app/modules.go // Modules.APIDoc 非 nil 启用：读取 API_DOCS_*、自动 Mount 与 docs:generate、App.APIDoc
 apidoc/
 ├── apidoc.go              // 常量、Options、SecurityScheme、OpenAPI 类型别名、Generate、MarshalJSON
 ├── config.go              // Config、DefaultConfig、ConfigFromEnv、路径/UI/JS URL 校验
@@ -370,7 +372,7 @@ apidoc/
 
 ## 边界与不做
 
-- 配置任意 `API_DOCS_*` 键时进入 `app` 装配（`App.APIDoc` 非 nil，自动挂载端点并注册 `docs:generate`）；未配置时不自动挂载端点、不注册命令；不修改 scaffold 模板（如需让新项目默认接入另立项）。
+- `app.Options.Modules.APIDoc` 非 nil 时进入 `app` 装配（`App.APIDoc` 非 nil，读取 `API_DOCS_*`、自动挂载端点并注册 `docs:generate`）；未启用时不自动挂载端点、不注册命令（仅配置 `API_DOCS_*` 不启用）；不修改 scaffold 模板（如需让新项目默认接入另立项）。
 - 不解析注释注解（无 swag/go-swagger），不维护第二份路由定义；不做 YAML 输出（`--format` 仅 `json`）。
 - 不自动推导认证/权限/CSRF（本仓库中间件不携带路由级元数据）；需要标注时显式 `.Security`/`.SecurityOptional` 并在 `Options.SecuritySchemes` 定义方案。
 - 不生成 header/cookie 参数、多 content-type 请求体或文件上传 schema；query 只支持 struct 反射。
@@ -390,7 +392,7 @@ apidoc/
 | operationId | 命名单方法用 Name；多方法 `Name_method`；未命名 `method_sanitizedPath`；碰撞追加 `_2`；显式名预留避让未命名；重复显式名报错 | `go test -count=1 -v ./apidoc -run '^TestOperationID$'` |
 | Scalar 页面 | `ScalarHTML` 输出 `api-reference` + `data-url` + JS script；默认 spec 路径 `/openapi.json`；标题/URL 经 `html/template` 转义；空标题回退 `API Documentation`；空 JS URL 报错 | `go test -count=1 -v ./apidoc -run '^TestScalarHTML$'` |
 | 运行时挂载 | `Mount` 注册隐藏原始路由：`/openapi.json` 返回 `application/json; charset=utf-8` 且为有效文档、`/docs` 返回 `text/html; charset=utf-8` 且引用 spec、页面标题与 `Options.Title` 一致（空则 `API`）；`UI=none` 不注册 UI 路由；文档接口不出现在自身 spec；路由仍经过 `Mount` 前已注册的全局中间件；首次请求懒生成并缓存，重复请求返回同一份文档；生成失败返回 500 并记录 error 日志 | `go test -count=1 -v ./apidoc -run '^TestMount$'` |
-| app 装配 | 未配置 `API_DOCS_*` 时 `App.APIDoc == nil`、不挂载端点、不注册 `docs:generate`；配置任意 `API_DOCS_*`（如 `API_DOCS_PATH=/reference`、`API_DOCS_SPEC_PATH=/spec.json`）后自动挂载隐藏端点（全局中间件生效、文档端点不出现在自身 spec）、`App.APIDoc` 非 nil 并自动注册 `docs:generate`（可导出 JSON 文件）；`app.Options.APIDoc` 的 Title/Version 同时作用于运行时 spec、Scalar 页面与 CLI 输出；`UI=none` 只注册 spec；非法 `API_DOCS_*` 值、以及 `Options.APIDoc` 非 nil 但未配置 `API_DOCS_*` 均启动报错 | `go test -count=1 -v ./app -run '^TestAPIDocAssembly$'` |
+| app 装配 | `Modules.APIDoc == nil` 时 `App.APIDoc == nil`、不挂载端点、不注册 `docs:generate`（配置 `API_DOCS_*` 含非法值也被忽略）；`Modules.APIDoc = &apidoc.Options{}` 时使用默认配置挂载 `/openapi.json` 与 `/docs`（全局中间件生效、文档端点不出现在自身 spec）、`App.APIDoc` 非 nil 并注册 `docs:generate`；`API_DOCS_PATH`/`API_DOCS_SPEC_PATH` 定制路径、`Options` 的 Title/Version 同时作用于运行时 spec、Scalar 页面与 CLI 输出；`UI=none` 只注册 spec；启用后非法 `API_DOCS_*` 值启动报错 | `go test -count=1 -v ./app -run '^TestAPIDocAssembly$'` |
 | CLI 命令 | `apidoc.Command(r, opts)` 名为 `docs:generate`；`--out` 写文件并自动创建父目录；默认写 stdout；`--format` 非 json 报错；nil 引擎报错；`engine.Build()` 错误透传 | `go test -count=1 -v ./apidoc -run '^TestDocsGenerate$'` |
 | 示例构建 | `examples/apidoc/main.go` 可编译 | `go build -o /dev/null ./examples/apidoc` |
 
@@ -407,5 +409,5 @@ apidoc/
 | Q-05 | operationId：单方法命名用 `Name`，多方法用 `Name_<method>`，未命名 `method_sanitizedPath` 且冲突追加 `_2...`；重复 `method+path`/重复显式名/未知安全方案报错；`Raw`、`Hidden`、方法 `*` 路由跳过 |
 | Q-06 | Security 显式声明：`Options.SecuritySchemes` 定义（http bearer/basic、apiKey header/query/cookie），`.Security`/`.SecurityOptional` 引用；不自动推导认证/权限/CSRF；不自动识别 WebSocket/流式路由 |
 | Q-07 | 运行时 `apidoc.Mount(r, cfg, opts)` 注册隐藏原始路由 `API_DOCS_SPEC_PATH` 与（`UI=scalar` 时）`API_DOCS_PATH`；不经过 `web` 封套但保留 `Mount` 时已注册的全局中间件（`Mount` 后追加的中间件不影响文档端点）；首次请求懒生成并缓存；Scalar 页面标题取解析后的 `Options.Title`（空则 `API`）；生成失败记 error 日志并返回 500；不按 `APP_ENV=production` 自动拒绝；`API_DOCS_UI=none` 只注册 JSON |
-| Q-08 | CLI：`apidoc.Command(r, opts)`（在 `apidoc` 包内，不放入 `console/commands`），命令名 `docs:generate`，`--out`（自动建目录）与 `--format json`；配置任意 `API_DOCS_*` 时由 `app` 自动注册；非 `app` 装配通过 `app.Options.Commands` 或不使用 `app` 时手动注册 |
-| Q-09 | 配置任意 `API_DOCS_*` 键时进入 `app` 装配（配置即启用；未配置不装配）；不修改 scaffold 模板；无新增第三方依赖；不内置 Scalar JS（固定版本 CDN 默认，可配站内路径）；不做 YAML/静态 HTML 导出、header/cookie 参数、多版本 spec 管理 |
+| Q-08 | CLI：`apidoc.Command(r, opts)`（在 `apidoc` 包内，不放入 `console/commands`），命令名 `docs:generate`，`--out`（自动建目录）与 `--format json`；`app.Options.Modules.APIDoc` 非 nil 时由 `app` 自动注册；非 `app` 装配通过 `app.Options.Commands` 或不使用 `app` 时手动注册 |
+| Q-09 | `app.Options.Modules.APIDoc` 非 nil 时进入 `app` 装配（显式装配；仅配置 `API_DOCS_*` 不启用）；不修改 scaffold 模板；无新增第三方依赖；不内置 Scalar JS（固定版本 CDN 默认，可配站内路径）；不做 YAML/静态 HTML 导出、header/cookie 参数、多版本 spec 管理 |

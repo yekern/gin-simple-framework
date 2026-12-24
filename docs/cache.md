@@ -1,7 +1,7 @@
 # cache 设计（Store 驱动 + 泛型助手）
 
-> 状态：已实现｜日期：2026-12-23
-> 模块装配：cache 始终由应用装配（默认 `CACHE_DRIVER=memory`）；`CACHE_DRIVER` 是驱动选择而非模块总开关；`database` 驱动需要 DB 已配置，`redis` 驱动自动启用 Redis；默认 `CACHE_DRIVER=memory` 时 `App.Cache` 为 memory，`file`/`redis`/`database` 按所选驱动装配。详见 [app.md](app.md)「配置即启用」
+> 状态：已实现｜日期：2026-12-24
+> 模块装配：`app` 仅在 `Options.Modules.Cache = true` 时读取 `CACHE_*` 并装配 `App.Cache`（默认 `CACHE_DRIVER=memory`）；未启用时 `App.Cache` 为 nil 且不读取/校验 `CACHE_*`。`database` 驱动要求同时启用 `Modules.Database`，`redis` 驱动要求同时启用 `Modules.Redis`（不隐式启用）。详见 [app.md](app.md)「显式模块装配（Options.Modules）」
 > 实现：内置 `memory` / `redis` / `file` / `database` 驱动；`database` 驱动复用 `database.Manager` 命名连接、单表 `cache_entries`、`key_hash` 主键 + `token` 乐观并发、`cache.CreateTable`/`DropTable` 迁移辅助
 > 用法示例：`examples/cache/main.go`、`examples/cache/.env.example`
 > 关联文档：[redis.md](redis.md)（Redis 连接管理器）、[database.md](database.md)（数据库连接管理器）
@@ -98,7 +98,7 @@ c := cache.New(mem, "cache", logger) // prefix "cache" 归一为 "cache:"
 
 ## 配置
 
-> `CACHE_DRIVER` 保持驱动选择语义；应用层始终装配 `*cache.Cache`（默认 memory）。选 `database` 但未配置 DB → 启动报错；选 `redis` 自动启用 Redis。
+> `CACHE_DRIVER` 保持驱动选择语义；`app` 在 `Options.Modules.Cache = true` 时装配 `*cache.Cache`（默认 memory）。选 `database` 但未启用 `Modules.Database`、选 `redis` 但未启用 `Modules.Redis` → 启动报错（不隐式启用）。
 
 ```go
 type Config struct {

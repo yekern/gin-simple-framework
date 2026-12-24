@@ -4,14 +4,16 @@
 > 用法示例：`examples/websocket/main.go`、`examples/websocket/.env.example`（可编译）
 > 包路径：`github.com/yekern/gin-simple-framework/websocket`
 > 底层依赖：`github.com/gorilla/websocket`（仅 `websocket` 包内部使用；业务代码不直接 import gorilla）
-> 模块装配：不进入 `app` 装配（无 `App.WebSocket`，也不因 `WEBSOCKET_*` 自动装配）；业务手动 `websocket.New` 并把 `Hub.Handler(...)` 挂到路由；`WEBSOCKET_*` 仅在 `websocket.ConfigFromEnv` 中读取。
+> 模块装配：`app` 在 `Options.Modules.WebSocket` 非 nil 时读取 `WEBSOCKET_*` 并装配 `App.WebSocket *websocket.Hub`（`websocket.New`，关闭应用时自动 `Close`；`websocket.Options` 提供代码字段 `Subprotocols`/`CheckOrigin`/`Logger`）；未启用时不读取/校验 `WEBSOCKET_*`、`App.WebSocket` 为 nil。业务在 `Options.Routes` 中把 `a.WebSocket.Handler(...)` 挂到路由；非 `app` 项目仍可手动 `websocket.New`。
 > 关联文档：[web.md](web.md)、[routing.md](routing.md)、[auth.md](auth.md)、[configuration.md](configuration.md)
 
 ## 一句话
 
-`websocket` 是**可选的 WebSocket 连接包**：把 `*web.Context` 上的 HTTP 请求升级为长连接（底层 `github.com/gorilla/websocket`，业务代码不接触 gorilla 类型），提供 `Conn` 的文本/二进制/JSON 读写、自动心跳与超时、有界发送队列（慢客户端以 `1013` 断开）、`Hub` 的显式房间（`Join`/`Leave`/`Broadcast`/`Close`）。不进入 `app` 装配；不做认证协议、消息持久化/离线补发、断线重连协议或跨进程广播。
+`websocket` 是**可选的 WebSocket 连接包**：把 `*web.Context` 上的 HTTP 请求升级为长连接（底层 `github.com/gorilla/websocket`，业务代码不接触 gorilla 类型），提供 `Conn` 的文本/二进制/JSON 读写、自动心跳与超时、有界发送队列（慢客户端以 `1013` 断开）、`Hub` 的显式房间（`Join`/`Leave`/`Broadcast`/`Close`）。配置 `app.Options.Modules.WebSocket` 时由 `app` 装配默认 Hub；不做认证协议、消息持久化/离线补发、断线重连协议或跨进程广播。
 
 ## 怎么用
+
+使用 `app` 时在 `Options.Modules.WebSocket = &websocket.Options{...}` 启用，`App.WebSocket` 即默认 Hub（`Close` 时自动关闭），在 `Options.Routes` 中挂 `a.WebSocket.Handler(...)`；下列为不使用 `app` 或需要多个 Hub 时的手动构造方式。
 
 ```go
 env := config.NewEnv(".env")
@@ -264,7 +266,7 @@ websocket/
 
 ## 边界与不做
 
-- 不进入 `app` 装配，不提供 `App.WebSocket`；`WEBSOCKET_*` 仅在 `ConfigFromEnv` 中读取，汇总见 [configuration.md](configuration.md)。
+- `app.Options.Modules.WebSocket` 非 nil 时装配 `App.WebSocket`（读取 `WEBSOCKET_*`、关闭应用时关闭 Hub、业务在 `Options.Routes` 挂 `Handler`）；未启用时不读取 `WEBSOCKET_*`；手动 `websocket.New` 仍适用于非 `app` 项目，汇总见 [configuration.md](configuration.md)。
 - 不做 SSE/长轮询/HTTP2 Server Push；不做其他 WebSocket 库的驱动抽象（只封装 gorilla）；不暴露 gorilla 的 `*websocket.Conn`。
 - 不做消息持久化、离线补发、历史消息、已读回执；不做重连/退避协议、业务级 ACK、心跳应用协议。
 - 不做房间权限/成员管理 API（权限由业务在 `Join` 前与广播前自行判断）；不做跨进程/多实例广播（多实例需经 `redis`/`queue` 另建同步）。
@@ -276,6 +278,7 @@ websocket/
 | 场景 | 预期 | 证据 |
 |---|---|---|
 | 配置与构造 | `DefaultConfig` 默认值；`ConfigFromEnv` 读取 7 个 `WEBSOCKET_*` 键，非法值记 `env.Err()` 并回退，`PingInterval >= PongWait` 一并回退；`New` 拒绝负时长/非正 limit/buffer/非法来源并返回含字段的错误；`CheckOrigin` 覆盖列表 | `go test -count=1 -v ./websocket -run '^TestConfig$'` |
+| app 装配 | `Modules.WebSocket` 非 nil 时读取 `WEBSOCKET_*` 构造 `App.WebSocket *websocket.Hub`（`Options` 提供 `Subprotocols`/`CheckOrigin`/`Logger`）并在 `Close` 时关闭；未启用时 `App.WebSocket == nil` 且不读取 `WEBSOCKET_*`；非法 `WEBSOCKET_*` 启动报错 | `go test -count=1 -v ./app -run '^TestModulesAssembly$'` |
 | 握手与来源 | 同源默认放行/拒绝、无 `Origin` 放行、`AllowedOrigins` 精确匹配（scheme+host 大小写不敏感）、`CheckOrigin` 覆盖；非升级请求返回 HTTP 4xx 且不写 JSON 封套；路由中间件认证失败不升级；成功升级后 handler 返回 `(nil,nil)` 不写成功封套 | `go test -count=1 -v ./websocket -run '^TestUpgrade$'` |
 | 连接读写 | 文本/二进制 `Read`+`SendMessage`；`ReadJSON` 编码/解码与非法 JSON 不关闭连接；`Send` JSON 编码错误不关闭连接；`ReadLimit` 触发 `1009`；发送队列满返回 `ErrSendQueueFull` 并以 `1013` 关闭；对端断开取消上下文；`Read`/`ReadJSON` 单消费者、`Send`/`SendMessage`/`Close` 并发（`-race`）；`SendMessage` 复制数据；非法消息类型校验 | `go test -count=1 -v ./websocket -run '^TestConn$'`；`go test -race -count=1 ./websocket -run '^TestConn$'` |
 | 心跳与超时 | Ping 按间隔发送、Pong/数据帧续期；无活动超过 `PongWait` 以 `1001` 关闭并取消上下文；写超时关闭连接 | `go test -count=1 -v ./websocket -run '^TestHeartbeat$'` |
@@ -289,7 +292,7 @@ websocket/
 
 | ID | 默认决策 |
 |---|---|
-| Q-01 | 独立 `websocket` 包，底层 gorilla/websocket，业务不直接 import gorilla；不进入 `app` 装配、不读配置自动启用；入口 `websocket.New(Config) (*Hub, error)` + `Hub.Handler(HandlerFunc)` |
+| Q-01 | 独立 `websocket` 包，底层 gorilla/websocket，业务不直接 import gorilla；`app` 装配由 `Options.Modules.WebSocket` 显式启用（不因 `WEBSOCKET_*` 自动启用）；入口 `websocket.New(Config) (*Hub, error)` + `Hub.Handler(HandlerFunc)` |
 | Q-02 | 回调签名 `HandlerFunc func(c *web.Context, conn *Conn) error`（可读路由参数/鉴权信息，升级后只读不写响应）；返回 nil → `1000`，error → `1011` 并记日志，panic → 包内 recover + `1011` |
 | Q-03 | 包内读写泵：`Read`/`ReadJSON` 单消费者（接收队列 16），`Send`/`SendMessage` 异步队列（默认 64，满则 `1013`）；默认 `PongWait=60s`、`PingInterval=30s`、`ReadLimit=64KiB`、`WriteTimeout=10s`；支持 Text/Binary 与 JSON |
 | Q-04 | `Join`/`Leave`/`Broadcast`/`BroadcastMessage`/`Count`/`Close`；房间名由业务定义，`room==""` 表示全部连接；Hub 自动登记/清理经 `Hub.Handler` 升级的连接；`Hub.Close` 以 `1001` 关闭，不接管 `http.Server.Shutdown` |

@@ -90,9 +90,15 @@ func newTestEnv(t *testing.T, values map[string]string) *config.Env {
 
 func fullOptions(env *config.Env, queueEvents func(*queue.Queue) *queue.Queue) appfw.Options {
 	return appfw.Options{
-		Version:     "1.0.0",
-		Env:         env,
-		Messages:    lang.Messages(),
+		Version:  "1.0.0",
+		Env:      env,
+		Messages: lang.Messages(),
+		Modules: appfw.Modules{
+			Database:   true,
+			Cache:      true,
+			Queue:      true,
+			Filesystem: true,
+		},
 		Routes:      routes.Register,
 		Jobs:        jobs.All(),
 		Seeders:     seeders.All(),
@@ -342,6 +348,7 @@ func newDBOnlyApp(t *testing.T) *appfw.App {
 		Version:  "1.0.0",
 		Env:      env,
 		Messages: lang.Messages(),
+		Modules:  appfw.Modules{Database: true},
 		Seeders:  seeders.All(),
 		Commands: func(a *appfw.App) []console.Command {
 			return appcommands.All(a.DB.Default())
@@ -440,11 +447,8 @@ func TestSimpleAPIHelp(t *testing.T) {
 		Version: "1.0.0",
 		Env:     env,
 		Routes: func(r *routing.Engine, a *appfw.App) error {
-			if a.DB != nil || a.Redis != nil || a.Queue != nil {
-				return errors.New("unconfigured DB/Redis/Queue must stay nil")
-			}
-			if a.Cache == nil || a.Filesystem == nil {
-				return errors.New("Cache and Filesystem must always be initialized")
+			if a.DB != nil || a.Redis != nil || a.Cache != nil || a.Queue != nil || a.Filesystem != nil {
+				return errors.New("optional modules must stay nil without Options.Modules")
 			}
 			r.GET("/ping", func(*web.Context) (any, error) {
 				return map[string]string{"message": "pong"}, nil
@@ -461,11 +465,8 @@ func TestSimpleAPIHelp(t *testing.T) {
 		}
 	}()
 
-	if app.DB != nil || app.Redis != nil || app.Queue != nil {
-		t.Fatal("simple API must not initialize unconfigured DB/Redis/Queue")
-	}
-	if app.Cache == nil || app.Filesystem == nil {
-		t.Fatal("simple API must initialize default Cache and Filesystem")
+	if app.DB != nil || app.Redis != nil || app.Cache != nil || app.Queue != nil || app.Filesystem != nil {
+		t.Fatal("simple API must not initialize optional modules")
 	}
 	if app.Config.Name != "simple-api" {
 		t.Fatalf("App.Config.Name = %q", app.Config.Name)

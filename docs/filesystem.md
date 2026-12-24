@@ -1,7 +1,7 @@
 # filesystem 设计（磁盘 + 驱动 + 泛用 API）
 
-> 状态：已实现｜日期：2026-12-23
-> 模块装配：filesystem 始终由应用装配，默认 local 磁盘 `storage/app`；无 `FILESYSTEM_*` 配置时 `App.Filesystem` 仍可用（local），`FILESYSTEM_*` 只选择/配置磁盘驱动。详见 [app.md](app.md)「配置即启用」
+> 状态：已实现｜日期：2026-12-24
+> 模块装配：`app` 仅在 `Options.Modules.Filesystem = true` 时读取 `FILESYSTEM_*` 并装配 `App.Filesystem`（默认 local 磁盘 `storage/app`，无 `FILESYSTEM_*` 配置也可用）；未启用时 `App.Filesystem` 为 nil 且不读取/校验 `FILESYSTEM_*`。详见 [app.md](app.md)「显式模块装配（Options.Modules）」
 > 用法示例：`examples/filesystem/main.go`、`examples/filesystem/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/filesystem`
 
@@ -75,7 +75,7 @@ s3, err := fs.Disk("s3")         // S3 磁盘
 
 ## 配置
 
-> 应用层始终装配 filesystem；未设置 `FILESYSTEM_*` 时使用单 `default` local 磁盘；`FILESYSTEM_*` 配置非法或驱动依赖缺失时启动报错。
+> `Options.Modules.Filesystem = true` 时应用装配 filesystem；未设置 `FILESYSTEM_*` 时使用单 `default` local 磁盘；`FILESYSTEM_*` 配置非法或驱动依赖缺失时启动报错。
 
 ```go
 type Config struct {

@@ -1,7 +1,7 @@
 # scaffold 设计（新项目脚手架）
 
-> 状态：已实现｜日期：2026-12-23
-> 装配归属（T84–T86 已实现）：装配实现归框架 `app` 包；模板删除 `internal/application/{app,packages}.go`，只保留 `Options` 清单与业务扩展接口；完整版模板 = `examples/app` 的 19 个非测试文件 + `.gitignore`（共 20 个内嵌文件，生成 21 个文件）；`--mini` 为 4 个内嵌文件（生成 5 个文件）；完整版仍按 `.env.example` 配置启用 SQLite/database queue，mini 无 `DB_*/REDIS_*/QUEUE_*` 时 `App.DB/Redis/Queue` 为 nil、Cache/Filesystem 默认可用（详见 [app.md](app.md)）
+> 状态：已实现｜日期：2026-12-24
+> 装配归属（T84–T86 已实现）：装配实现归框架 `app` 包；模板删除 `internal/application/{app,packages}.go`，只保留 `Options` 清单与业务扩展接口；完整版模板 = `examples/app` 的 19 个非测试文件 + `.gitignore`（共 20 个内嵌文件，生成 21 个文件）；`--mini` 为 4 个内嵌文件（生成 5 个文件）；完整版在 `Options.Modules` 显式启用 Database/Cache/Queue/Filesystem 并按 `.env.example` 配置 SQLite/database queue；mini 的 `Modules` 为零值，`App.DB/Redis/Cache/Queue/Filesystem` 均为 nil（详见 [app.md](app.md)「显式模块装配（Options.Modules）」）
 > 已实现基线：T53–T55（最小模板 + console CLI）
 > 已实现改版：默认完整版 + `--mini`（T68–T70，Q-11～Q-15 已确认；2026-12-23 按 T65–T67 cobra CLI 与 T71–T72 SQLite 默认栈重新评估后落地）
 > CLI 改版已实现：cobra CLI（T65–T67，见 [make.md](make.md) 的 Q-07～Q-10）
@@ -17,7 +17,7 @@
 
 - `examples/app` 是单二进制应用骨架（`cmd/app` + 框架 `app` 包装配 + 目录约定），新项目手工复制后要逐处改 import 路径、`APP_NAME`、`go.mod`、`go.sum`、`.gitignore`，容易漏改或带错版本。
 - `go get` 无法初始化一个还不存在的项目：只写当前模块的 `go.mod`/`go.sum`，不创建目录和文件。
-- 完整复制 `examples/app` 不能开箱运行：它通过 `.env.example` 配置启用 Database/Queue（Cache/Filesystem 始终装配，Redis 可选）并手动接入 JWT 示例，缺 `.env`（或 `JWT_SECRET` 等最小配置）时 `go run ./cmd/app --help` 初始化失败；T71–T72 后默认栈已是 SQLite + memory cache + database queue + local filesystem，不需要 Redis，`.env.example` 即最小配置。
+- 完整复制 `examples/app` 不能开箱运行：它在 `Options.Modules` 显式启用 Database/Cache/Queue/Filesystem，并通过 `.env.example` 提供 SQLite + memory cache + database queue + local filesystem 配置（Redis 可选）且手动接入 JWT 示例，缺 `.env`（或 `JWT_SECRET` 等最小配置）时 `go run ./cmd/app --help` 初始化失败；`.env.example` 即最小配置。
 - 新需求（已实现，T68–T70）：默认 `gsf new` 改为完整版（复制 `examples/app` 的非测试文件，直接获得迁移/填充/队列/认证等完整能力），只有显式 `--mini` 才生成最小可运行骨架；T65–T67（cobra CLI）与 T71–T72（SQLite 默认栈）先行落地，T68 双模板、T69 `new --mini`、T70 文档收尾均已完成。
 - 配套认证改版（T71–T72 已完成，见 [auth.md](auth.md)）：`auth` 内置数据库 RefreshStore（表 `refresh_tokens`），`examples/app` 默认栈已切换为 SQLite + memory cache + database queue + local filesystem（Redis 可选、不默认启用）；完整版模板同步该默认栈，默认验收不需要 Redis/miniredis。
 - 缓存数据库驱动（已完成，见 [cache.md](cache.md)）：`cache` 新增内置 `database` 驱动与 `cache_entries` 迁移辅助；`examples/app` 与完整版模板增加 `20261223_create_cache_entries.go` 默认迁移（T74 时完整版模板为 21 个非测试文件 / 22 个内嵌文件 / 生成 23 个文件；T84–T85 删除 `internal/application` 后见 §6.1），默认 `CACHE_DRIVER=memory` 不变。
@@ -102,8 +102,8 @@ _template/mini/                     # --mini：当前 4 个内嵌文件最小骨
 ```
 
 - 完整版模板 = `examples/app` 的 19 个非测试文件（不含 `*_test.go`）+ `.gitignore`（共 20 个内嵌文件）；生成结果 21 个文件（含 `go.mod`）；`--mini` 为当前 4 个内嵌文件（最小骨架）+ 生成的 `go.mod` = 5 个文件。
-- 完整版默认启用 Database/Cache/Queue/Filesystem（Redis 可选、不默认启用），认证使用数据库 `refresh_tokens`（`auth.NewDatabaseRefreshStore`）；`.env.example` 随模板生成但**不会自动创建 `.env`**，运行前需 `cp .env.example .env`（默认 SQLite + `QUEUE_DRIVER=database` + memory cache + local filesystem；不需要 Redis；示例路由需要 `JWT_SECRET`）；`go build` 不依赖外部服务，默认验收使用临时 SQLite + `JWT_SECRET` 完成迁移/填充/登录与 `refresh_tokens` 验证。模板不含 `internal/application`，也不列出内置 Packages；内置模块由 `.env` 中 `DB_*`/`QUEUE_*` 等配置经框架 `app` 包自动启用。
-- mini 模板不配置 `DB_*`/`REDIS_*`/`QUEUE_*`：不校验/不打开/不连接外部服务，`JWT_*` 不读取；无 `.env`/Redis 时 `--help` 成功、`serve` 响应 `/ping`；框架 `app` 包仅检测 `DB_*`/`REDIS_*`/`QUEUE_*` 前缀决定是否装配，无这些键时 `App.DB`/`Redis`/`Queue` 为 nil，`App.Cache`（memory）与 `App.Filesystem`（local）仍非 nil。
+- 完整版在 `Options.Modules` 中显式启用 Database/Cache/Queue/Filesystem（Redis 可选、不默认启用），认证使用数据库 `refresh_tokens`（`auth.NewDatabaseRefreshStore`）；`.env.example` 随模板生成但**不会自动创建 `.env`**，运行前需 `cp .env.example .env`（默认 SQLite + `QUEUE_DRIVER=database` + memory cache + local filesystem；不需要 Redis；示例路由需要 `JWT_SECRET`）；`go build` 不依赖外部服务，默认验收使用临时 SQLite + `JWT_SECRET` 完成迁移/填充/登录与 `refresh_tokens` 验证。模板不含 `internal/application`；可选模块由 `Options.Modules` 显式启用，未启用模块的 env 键不被读取。
+- mini 模板 `Options.Modules` 保持零值：不校验/不打开/不连接外部服务，`JWT_*` 不读取；无 `.env`/Redis 时 `--help` 成功、`serve` 响应 `/ping`；`App.DB`/`Redis`/`Cache`/`Queue`/`Filesystem` 均为 nil。
 - 两套模板的本地 import 均保留前缀 `github.com/yekern/gin-simple-framework/examples/app`，由生成器替换为模块路径；`.env.example` 的 `APP_NAME=my-app` 改为目录 basename（`AppName` 选项仍可显式覆盖）。
 - `examples/app` 保留完整示例并作为完整版模板的同步源；`scaffold` 测试对完整版模板与 `examples/app` 的 19 个非测试文件做字节级一致性断言（`.gitignore` 单独校验）；`TestMakeGeneratedProject` 使用 `Mini: true` 生成最小布局，避免与完整版已有的 user 文件冲突。
 
@@ -205,7 +205,7 @@ scaffold/
 |---|---|---|
 | 生成成功 | 默认（`Mini=false`）生成完整版 21 个文件（`examples/app` 19 个非测试文件 + `.gitignore` + `go.mod`）；`Mini=true` 生成 5 个最小文件；生成项目不含 `internal/application`；Go 文件无旧模块前缀；`APP_NAME=<目录名>`；`go.mod` 含 module、go 1.27.3 与（传入版本时）framework require | `go test -count=1 -v ./scaffold -run '^(TestGenerate|TestTemplate)$'` |
 | 模板同步 | `_template/app` 的 19 个共享文件与 `examples/app` 非测试文件字节一致；`.gitignore` 存在且忽略 `.env`/`storage/`；`_template/mini` 保持 4 个内嵌文件最小结构（无 `internal/application`） | `go test -count=1 -v ./scaffold -run '^TestTemplate$'` |
-| 框架装配 | 生成项目 `cmd/app/main.go` 调用框架 `app.Run`；`routes.Register` 签名为 `*app.App`；`internal/application` 不存在；自定义扩展服务经 `Package` 实例 + 闭包注入 | `go test -count=1 -v ./app -run '^(TestOptionsWiring\|TestConfigDrivenAssembly\|TestPackages\|TestCustomPackages\|TestClose\|TestLazyConnections\|TestConfigErrors)$'`；`go test -count=1 -v ./examples/app/...`；`go test -count=1 -v ./scaffold -run '^(TestGenerate\|TestTemplate\|TestGeneratedProject)$'`；`go test -count=1 -v ./cmd/gsf -run '^TestNewCommand$'` |
+| 框架装配 | 生成项目 `cmd/app/main.go` 调用框架 `app.Run`；`routes.Register` 签名为 `*app.App`；`internal/application` 不存在；自定义扩展服务经 `Package` 实例 + 闭包注入 | `go test -count=1 -v ./app -run '^(TestOptionsWiring\|TestModulesAssembly\|TestAPIDocAssembly\|TestPackages\|TestCustomPackages\|TestClose\|TestLazyConnections\|TestConfigErrors)$'`；`go test -count=1 -v ./examples/app/...`；`go test -count=1 -v ./scaffold -run '^(TestGenerate\|TestTemplate\|TestGeneratedProject)$'`；`go test -count=1 -v ./cmd/gsf -run '^TestNewCommand$'` |
 | 完整版生成与运行 | 生成默认完整版 → 本地 `replace` → `go mod tidy`、`go build ./cmd/app` 成功；按 `.env.example` 最小配置（临时 SQLite、`QUEUE_DRIVER=database`、`CACHE_DRIVER=memory`、local filesystem、`JWT_SECRET`，无 Redis）后 `./app --help` 列出 `db:migrate`/`db:migrate:rollback`/`db:migrate:status`/`db:seed`/`queue:work`/`user:count`，`./app db:migrate` 输出 `migrate: ok`，`./app db:migrate:status` 显示 `20261222_create_users`/`20261222_create_refresh_tokens`/`20261222_create_queue_jobs`/`20261223_create_cache_entries` applied，`./app db:seed` 输出 `seed: ok (1)`；`POST /api/v1/auth/login`（`demo@example.com`/`secret123`）返回 access+refresh 且 `refresh_tokens` 表有该 guard 的哈希记录、带 access 的 `GET /api/v1/me` 返回 Demo | `go test -count=1 -v ./scaffold -run '^TestGeneratedProject$'` |
 | `--mini` 生成与运行 | `Generate{Options{Mini:true}}` 生成 5 个文件；无 `.env`/DB/Redis 时 `./app --help` 成功（仅核心命令）、`./app serve` 响应 `GET /ping` 并 SIGTERM 优雅退出 | `go test -count=1 -v ./scaffold -run '^TestGeneratedProject$'`（mini 子测试） |
 | 目录安全与默认值 | 缺 dir/非空目录/文件目标报错且不写入；空目录可用；`--module` 缺省=目录名；tidy 失败保留文件 | `go test -count=1 -v ./scaffold -run '^TestGenerateErrors$'` |
@@ -232,6 +232,6 @@ scaffold/
 
 | ID | 决策 |
 |---|---|
-| Q-16 | 装配归框架 `app` 包（`Options`/`App`/`New`/`Run`/`Close`/`OnClose`/`Package`/`CommandPackage` + 内置模块配置即启用）；生成项目删除 `internal/application`，不保留兼容 shim |
+| Q-16 | 装配归框架 `app` 包（`Options`/`App`/`New`/`Run`/`Close`/`OnClose`/`Package`/`CommandPackage` + 可选模块由 `Options.Modules` 显式启用）；生成项目删除 `internal/application`，不保留兼容 shim |
 | Q-17 | 自定义扩展服务保存于 `Package` 实例，经闭包注入 `Routes`/`Commands`；`App` 字段由框架固定，不提供 `App` 扩展字段/服务定位器/DI 容器 |
 | Q-18 | 脚手架计数：完整版 21 个生成文件（19 共享 + `.gitignore` + `go.mod`），`--mini` 5 个（4 内嵌 + `go.mod`）；`examples/app` 同步删除 `internal/application`，示例/模板/CLI/测试全部切到框架 `app` 包 |

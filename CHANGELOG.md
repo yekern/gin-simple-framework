@@ -2,6 +2,32 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.25.0 - 2026-12-24
+
+### 变更（破坏性）
+
+- **`app` 改为显式模块装配（`Options.Modules`）**：核心模块（config/logging/i18n/validation/web/console/schedule）始终装配；可选模块由 `app.Options.Modules` 显式声明，默认零值 = 不装配（不读取、不校验对应 env，`App` 字段为 nil，不注册对应命令）：
+  - `Modules.Database` / `Modules.Redis` / `Modules.Cache` / `Modules.Queue` / `Modules.Filesystem` 为 bool 开关；`Modules.APIDoc *apidoc.Options` / `Modules.WebSocket *websocket.Options` 非 nil 启用。
+  - 启用后读取对应 env 配置：缺失键取默认值，非空非法值或缺失必填项启动失败（如启用 Database 但无任何 `DB_*`；启用 Queue 默认 redis 驱动但未启用 `Modules.Redis`）。
+  - 依赖不隐式启用：`Seeders` → `Modules.Database`；`Jobs`/`QueueEvents` → `Modules.Queue`；Cache/Queue 选 `redis` → `Modules.Redis`，选 `database` → `Modules.Database`。
+  - 移除 `app.Options.APIDoc`（改到 `app.Options.Modules.APIDoc`）；仅配置 `API_DOCS_*` 不再启用 apidoc。
+  - 新增 `App.WebSocket *websocket.Hub` 与 `websocket.Options`（`Subprotocols`/`CheckOrigin`/`Logger`）；`App.Close()` 自动关闭 Hub。
+  - Cache/Filesystem 不再始终装配：未启用时 `App.Cache`/`App.Filesystem` 为 nil。
+  - `app/modules.go` 定义 `Modules`；`app.New` 只为启用模块读取配置；相关文档（`docs/app.md`、`docs/configuration.md`、`docs/config.md`、模块文档、`docs/scaffold.md`）与 `examples/app`、双模板、测试同步。
+
+### 升级须知
+
+- 现有 `app` 项目需在 `app.Options.Modules` 显式启用原先依赖的模块（示例：`Modules: app.Modules{Database: true, Cache: true, Queue: true, Filesystem: true}`）；否则 `App.DB/Cache/Queue/Filesystem` 为 nil 且不注册 `db:*`/`queue:work`。
+- 启用 `Modules.Queue` 时默认驱动为 `redis`，须同时启用 `Modules.Redis`，或设置 `QUEUE_DRIVER=database` 并启用 `Modules.Database`；Cache 选 `redis`/`database` 驱动同理。
+- 仅配置 `API_DOCS_*` 不再启用文档：设置 `Modules.APIDoc`（`&apidoc.Options{}` 使用默认配置）。
+- `examples/app` 与完整版脚手架模板已更新为显式 `Modules`；旧 `.env` 中残留的模块键在对应模块未启用时被忽略。
+
+### 验证
+
+- `go test -count=1 -v ./app -run '^(TestModulesAssembly|TestAPIDocAssembly)$'`；`go test -count=1 ./app ./examples/app/... ./scaffold ./websocket ./apidoc/... ./routing`。
+- `go build ./examples/app/...`；`go build -o /dev/null ./examples/apidoc`；`go vet ./app ./websocket ./examples/app/...`；`test -z "$(gofmt -l app websocket examples/app scaffold)"`。
+- 文档同步：`docs/app.md`、`docs/configuration.md`、`docs/config.md`、`docs/database.md`、`docs/redis.md`、`docs/cache.md`、`docs/queue.md`、`docs/filesystem.md`、`docs/apidoc.md`、`docs/websocket.md`、`docs/console.md`、`docs/scaffold.md`、`docs/auth.md`、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`。
+
 ## 1.24.0 - 2026-12-24
 
 ### 新增

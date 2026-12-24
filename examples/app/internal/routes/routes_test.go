@@ -71,7 +71,9 @@ func routesTestEnv(t *testing.T, values map[string]string) *config.Env {
 func TestAuthOptional(t *testing.T) {
 	ctx := context.Background()
 
-	fullEnv := func(t *testing.T, extra map[string]string) *config.Env {
+	routesModules := app.Modules{Database: true, Cache: true, Queue: true, Filesystem: true}
+
+	newFullEnv := func(t *testing.T, extra map[string]string) *config.Env {
 		t.Helper()
 		values := map[string]string{
 			"APP_NAME":     "my-app",
@@ -85,6 +87,7 @@ func TestAuthOptional(t *testing.T) {
 		}
 		return routesTestEnv(t, values)
 	}
+	fullEnv := newFullEnv
 
 	t.Run("routes fail at startup without database cache queue", func(t *testing.T) {
 		_, err := app.New(ctx, app.Options{
@@ -97,13 +100,24 @@ func TestAuthOptional(t *testing.T) {
 		if !strings.Contains(err.Error(), "Database") || !strings.Contains(err.Error(), "Queue") {
 			t.Fatalf("error = %v, want Database/Queue hint", err)
 		}
+
+		env := newFullEnv(t, nil)
+		_, err = app.New(ctx, app.Options{
+			Env:     env,
+			Modules: app.Modules{Database: true, Queue: true},
+			Routes:  Register,
+		})
+		if err == nil || !strings.Contains(err.Error(), "Cache") {
+			t.Fatalf("error = %v, want Cache hint when only Database/Queue are enabled", err)
+		}
 	})
 
 	t.Run("missing jwt secret fails routes startup", func(t *testing.T) {
 		env := fullEnv(t, nil)
 		_, err := app.New(ctx, app.Options{
-			Env:    env,
-			Routes: Register,
+			Env:     env,
+			Modules: routesModules,
+			Routes:  Register,
 		})
 		if err == nil {
 			t.Fatal("expected missing JWT_SECRET error")
@@ -116,8 +130,9 @@ func TestAuthOptional(t *testing.T) {
 	t.Run("short jwt secret fails routes startup", func(t *testing.T) {
 		env := fullEnv(t, map[string]string{"JWT_SECRET": "too-short"})
 		_, err := app.New(ctx, app.Options{
-			Env:    env,
-			Routes: Register,
+			Env:     env,
+			Modules: routesModules,
+			Routes:  Register,
 		})
 		if err == nil {
 			t.Fatal("expected short JWT_SECRET error")
@@ -142,8 +157,9 @@ func TestAuthOptional(t *testing.T) {
 	t.Run("valid secret registers login and protected me routes", func(t *testing.T) {
 		env := fullEnv(t, map[string]string{"JWT_SECRET": testAuthSecret})
 		a, err := app.New(ctx, app.Options{
-			Env:    env,
-			Routes: Register,
+			Env:     env,
+			Modules: routesModules,
+			Routes:  Register,
 		})
 		if err != nil {
 			t.Fatalf("app.New: %v", err)

@@ -1,7 +1,7 @@
 # config 设计（环境变量 / .env）
 
-> 状态：已实现｜日期：2026-12-23
-> 模块装配：应用层按配置前缀判定内置模块（任意 `DB_*`/`REDIS_*`/`QUEUE_*` 即装配对应模块，Cache/Filesystem 始终可用），`Options.Packages` 仅用于自定义扩展；详见 [app.md](app.md)「配置即启用」
+> 状态：已实现｜日期：2026-12-24
+> 模块装配：核心模块始终装配；可选模块（Database/Redis/Cache/Queue/Filesystem/APIDoc/WebSocket）由 `app.Options.Modules` 显式启用，启用后才读取对应 env（未启用时不读取、不校验、残留键被忽略）；`Options.Packages` 仅用于自定义扩展；详见 [app.md](app.md)「显式模块装配（Options.Modules）」
 > 用法示例：`examples/config/main.go`、`examples/config/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/config`
 
@@ -162,8 +162,8 @@ func ConfigFromEnv(env *config.Env) Config {
 - **默认值由各组件的 `ConfigFromEnv` 负责**：缺失的键回退到默认值；不要为了“写全”把整张配置表复制进 `.env`；
 - **完整配置表只维护在模块文档里**（单一事实源），`.env.example` 保持最小并用注释指向对应文档；改默认值/新增 key 只改模块文档和 `ConfigFromEnv` 两处，不在示例中重复维护；
 - **模块文档索引**：全局 `APP_*` 见本文件；`LOG_*` 见 [logging.md](logging.md)；`HTTP_*`/`CORS_*` 见 [web.md](web.md)；`DB_*` 见 [database.md](database.md)；`REDIS_*` 见 [redis.md](redis.md)；`CACHE_*` 见 [cache.md](cache.md)；`QUEUE_*` 见 [queue.md](queue.md)；`FILESYSTEM_*` 见 [filesystem.md](filesystem.md)；`JWT_*` 见 [auth.md](auth.md)；`SCHEDULE_*` 见 [schedule.md](schedule.md)；路由本身没有 env 配置；
-- **配置即启用**：任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算对应模块“出现配置”（包括显式空串）；未出现这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取也不校验，Cache/Filesystem 始终装配默认 memory/local（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）。**遗留旧键不再被忽略**：残留的旧 `DB_*`/`REDIS_*`/`QUEUE_*` 键会启用对应模块并可能触发校验失败，升级时需清理不再使用的键；详见 [app.md](app.md)「配置即启用」；
-- **`Has` / `HasPrefix`**：只检查已合并环境（真实环境 + `.env`）中的 key 是否存在，不解析值、不记录 `env.Err()`；`Group(prefix)` 视图上调用时实际检查完整前缀（分组前缀 + 参数）；应用层用 `HasPrefix("DB_")` / `HasPrefix("REDIS_")` / `HasPrefix("QUEUE_")` 判定模块是否已配置，显式空串算存在；
+- **按 `Options.Modules` 显式装配**：env 键本身不再启用模块；`app.New` 只为 `Options.Modules` 启用的模块读取/校验对应配置（未启用模块的残留 `DB_*`/`REDIS_*`/`CACHE_*`/`QUEUE_*`/`FILESYSTEM_*`/`API_DOCS_*`/`WEBSOCKET_*` 键被忽略）；详见 [app.md](app.md)「显式模块装配（Options.Modules）」；
+- **`Has` / `HasPrefix`**：只检查已合并环境（真实环境 + `.env`）中的 key 是否存在，不解析值、不记录 `env.Err()`；`Group(prefix)` 视图上调用时实际检查完整前缀（分组前缀 + 参数）；显式空串算存在；`HasPrefix` 不再用于 `app` 的模块启用判定；
 - **空串与缺失不同**：缺失用默认值；显式空串按“已设置”处理（见上节行为规则），不要把可选覆盖写成空值；
 - `.env` 不提交 git；`.env.example` 提交且保持最小；真实密码/密钥由部署环境（K8s Secret、systemd EnvironmentFile、平台变量）注入；
 - 对本地零外部依赖的 API：`.env` 可以只有 `APP_NAME`/`APP_DEBUG`，甚至完全不写（全部走默认值：`:8080`、console+daily 日志、memory 等）。
@@ -213,14 +213,14 @@ config/
 | Group 分组 | `env.Group("HTTP_").Int("PORT", ...)` 读 `HTTP_PORT`；未设置回退默认；非法值在根 `env.Err()` 中体现且键名为完整 key；空 prefix 等价根 Env；分组不修改根 Env | `go test ./config -run TestGroup` |
 | 全局 App 配置 | `AppFromEnv` 读 `APP_NAME`/`APP_ENV`/`APP_DEBUG`/`APP_TIMEZONE`/`APP_LOCALE`/`APP_FALLBACK_LOCALE` 与默认值；`APP_TIMEZONE=PRC` 归一为 `Asia/Shanghai`、空回退默认；`APP_ENV`/`APP_LOCALE`/`APP_FALLBACK_LOCALE` 为空回退默认；各子系统 `ConfigFromEnv` 用同一值和默认 | `go test ./config -run TestApp` |
 | 调试开关 | `APP_DEBUG` 为唯一调试开关：web/database/redis 的 `Config.Debug` 取自 `config.AppFromEnv(env).Debug`；`LOG_LEVEL` 独立控制日志最低级别（默认 `info`），不随 `APP_DEBUG` 改变；不再读取 `HTTP_MODE`、`DB_LOG_SQL_VALUES` | 各组件 `TestConfigDebug` / 代码审查 |
-| 最小化配置 | 各示例的 `.env.example` 只包含启动必需/本部署差异项，其余键注释或省略并指向模块文档；模块文档的配置表列出完整键与默认值；未配置 `DB_*`/`REDIS_*`/`QUEUE_*` 时不读取也不校验对应键（Redis 在 cache/queue 选 `redis` 驱动时自动启用），出现任意这些前缀的键即启用对应模块并校验；空环境变量下各 `ConfigFromEnv` 仅对真正的 `Require` 项报错 | 审查示例 `.env.example` + 各组件配置默认值测试（`logging`/`cache`/`queue`/`schedule`/`filesystem`/`auth` 的 `TestConfig`，`web` 的 `TestServer`/`TestCORS`，`database`/`redis` 的 `TestConfigSingle`，`config` 的 `TestApp`） |
+| 最小化配置 | 各示例的 `.env.example` 只包含启动必需/本部署差异项，其余键注释或省略并指向模块文档；模块文档的配置表列出完整键与默认值；`app` 只为 `Options.Modules` 启用的模块读取/校验对应键（未启用时不读取也不校验，残留键被忽略）；空环境变量下各 `ConfigFromEnv` 仅对真正的 `Require` 项报错 | 审查示例 `.env.example` + 各组件配置默认值测试（`logging`/`cache`/`queue`/`schedule`/`filesystem`/`auth` 的 `TestConfig`，`web` 的 `TestServer`/`TestCORS`，`database`/`redis` 的 `TestConfigSingle`，`config` 的 `TestApp`） |
 | 组件配置 | 组件 `ConfigFromEnv(env)` 读取默认值与非法值；非法值在 `env.Err()` 中体现 | 各组件测试 |
 
-### 验收（配置即启用）
+### 验收（显式模块装配）
 
 | 场景 | 预期 | 测试 |
 |---|---|---|
-| Has / HasPrefix | `Has` 判断精确 key 存在（真实环境或 `.env`，显式空串为 true）；`HasPrefix` 判断任意前缀 key 存在；`Group` 视图叠加前缀；只检查存在性，不解析值、不产生 `env.Err()` | `go test ./config -run '^TestEnvHas$'` |
+| Has / HasPrefix | `Has` 判断精确 key 存在（真实环境或 `.env`，显式空串为 true）；`HasPrefix` 判断任意前缀 key 存在；`Group` 视图叠加前缀；只检查存在性，不解析值、不产生 `env.Err()`；两者不参与 `app` 模块启用 | `go test ./config -run '^TestEnvHas$'` |
 
 ## 默认值（已确认）
 

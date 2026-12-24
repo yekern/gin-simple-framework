@@ -1,7 +1,7 @@
 # 配置总览（示例配置与配置说明书）
 
-> 状态：已实现｜日期：2026-12-23
-> 模块装配：内置模块按配置启用——Cache 默认 memory、Filesystem 默认 local 始终装配，Database 出现任意 `DB_*`、Redis 出现任意 `REDIS_*` 或被 cache/queue 选择、Queue 出现任意 `QUEUE_*`、API 文档出现任意 `API_DOCS_*` 才装配（详见 [app.md](app.md)「配置即启用」）
+> 状态：已实现｜日期：2026-12-24
+> 模块装配：核心模块始终装配；可选模块由 `app.Options.Modules` 显式声明（`Database`/`Redis`/`Cache`/`Queue`/`Filesystem` 布尔开关，`APIDoc`/`WebSocket` 非 nil），启用后才读取对应 `*_*` 环境变量（详见 [app.md](app.md)「显式模块装配（Options.Modules）」）
 > 作用：汇总全部可配置环境变量，提供一份可直接复制的示例配置与逐项说明
 > 权威来源：各键的详细行为、校验与验收以对应模块设计文档为准（每节附链接）
 
@@ -16,15 +16,15 @@
   - `duration`：Go duration 字符串，如 `500ms`、`10s`、`2m`、`1h`、`168h`（**没有 `d` 单位**）
   - `list`：逗号分隔，自动去空白与空项
 - `APP_DEBUG` 是唯一调试开关（gin 模式/错误详情、gorm SQL/参数值、redis 命令 debug）；`LOG_LEVEL` 是独立的最低日志级别，不随 `APP_DEBUG` 改变。
-- 内置模块按配置前缀判定：任意 `DB_*`/`REDIS_*`/`QUEUE_*`/`API_DOCS_*` 键都算对应模块已配置（显式空串也算）；无这些前缀且未被 cache/queue 选为 `redis` 驱动时不读取、不校验、不注册对应命令且 `App` 字段为 nil（Redis 在 cache/queue 选 `redis` 驱动时自动启用并使用默认配置）；Cache/Filesystem 始终装配默认 memory/local；`API_DOCS_*` 启用 `apidoc`（自动挂载文档端点并注册 `docs:generate`）；`JWT_*`、`COOKIE_*`、`SESSION_*`、`VIEW_PATH`、`NOTIFICATION_*`、`WEBSOCKET_*`、`CAPTCHA_*` 仅在业务代码手动接入 `auth`/`cookie`/`session`/`view`/`notification`/`websocket`/`captcha` 时读取；判定规则见 [app.md](app.md)「配置即启用」。
+- 可选模块按 `Options.Modules` 显式启用：未启用的模块不读取、不校验对应 env（残留 `DB_*`/`REDIS_*`/`CACHE_*`/`QUEUE_*`/`FILESYSTEM_*`/`API_DOCS_*`/`WEBSOCKET_*` 键被忽略），`App` 字段为 nil 且不注册对应命令；启用后读取对应 env（缺失键取默认值，非法值或缺失必填项启动失败）。依赖不隐式启用：Cache/Queue 选 `redis` 驱动要求 `Modules.Redis`，选 `database` 驱动要求 `Modules.Database`。`JWT_*`、`COOKIE_*`、`SESSION_*`、`VIEW_PATH`、`NOTIFICATION_*`、`CAPTCHA_*` 仅在业务代码手动接入 `auth`/`cookie`/`session`/`view`/`notification`/`captcha` 时读取；判定规则见 [app.md](app.md)「显式模块装配（Options.Modules）」。
 - 多连接/多磁盘（DB/Redis/Filesystem）：不设 `*_CONNECTIONS`/`FILESYSTEM_DISKS` 时为单个 `default`；设置后列表第一项为默认，每个命名实例继承公共 `*_*` 再应用 `*_<NAME>_*` 覆盖。
 - 旧键 `HTTP_ADDR` 已在 1.3.0 拆分为 `HTTP_HOST` + `HTTP_PORT`，不再读取。
 
 ## 2. 汇总示例配置
 
-可直接复制为 `.env`，按需修改；完整键说明见第 3 节。任意 `DB_*`/`REDIS_*`/`QUEUE_*` 键都算配置存在，残留旧键会启用模块并可能校验失败，升级时需清理不再使用的键。
+可直接复制为 `.env`，按需修改；完整键说明见第 3 节。env 键本身不再启用模块：可选模块须在 `app.Options.Modules` 显式启用，未启用时残留旧键会被忽略。
 
-> 注释说明：`CACHE_DRIVER`/`FILESYSTEM_DRIVER` 只选择驱动（Cache/Filesystem 始终装配）；`REDIS_MODE`/`QUEUE_DRIVER` 属于对应模块的配置键，设置即启用 Redis/Queue（`QUEUE_*` 任意键同理）；`CACHE_DRIVER=redis` 或 `QUEUE_DRIVER=redis` 会自动启用 Redis。
+> 注释说明：`CACHE_DRIVER`/`FILESYSTEM_DRIVER` 只选择驱动；这些配置只在 `app.Options.Modules` 启用对应模块后才被读取；选 `redis` 驱动须同时启用 `Modules.Redis`，选 `database` 驱动须同时启用 `Modules.Database`（不隐式启用）。
 
 ```dotenv
 # ===== 全局 APP =====
@@ -60,7 +60,7 @@ LOG_MODE=daily
 LOG_FILE=storage/logs/app.log
 LOG_RETENTION_DAYS=14
 
-# ===== 数据库（配置 DB_* 即启用；mysql/postgres 必须设置 DB_DATABASE） =====
+# ===== 数据库（在 Options.Modules.Database=true 时读取；mysql/postgres 必须设置 DB_DATABASE） =====
 DB_DRIVER=mysql
 DB_HOST=127.0.0.1
 DB_PORT=3306
@@ -74,7 +74,7 @@ DB_MAX_IDLE_CONNS=5
 DB_CONN_MAX_LIFETIME=30m
 DB_SLOW_THRESHOLD=200ms
 
-# ===== Redis（出现 REDIS_* 或被 cache/queue 选为 redis 驱动时启用；sentinel/cluster 用 REDIS_ADDRS / REDIS_MASTER_NAME） =====
+# ===== Redis（在 Options.Modules.Redis=true 时读取；sentinel/cluster 用 REDIS_ADDRS / REDIS_MASTER_NAME） =====
 REDIS_MODE=standalone
 REDIS_HOST=127.0.0.1
 REDIS_PORT=6379
@@ -165,7 +165,7 @@ CAPTCHA_BEHAVIOR_TYPE=slide
 CAPTCHA_TOLERANCE=5
 CAPTCHA_TTL=120s
 
-# ===== API 文档（配置任意 API_DOCS_* 键时 app 自动装配 apidoc；未配置不读取） =====
+# ===== API 文档（在 Options.Modules.APIDoc 非 nil 时读取并装配；未启用不读取） =====
 API_DOCS_PATH=/docs
 API_DOCS_SPEC_PATH=/openapi.json
 API_DOCS_UI=scalar
@@ -267,7 +267,7 @@ FILESYSTEM_PATH_STYLE=false
 
 ### 3.5 数据库 `DB_*`
 
-权威细节见 [database.md](database.md)；时区与调试读 `APP_TIMEZONE`/`APP_DEBUG`。
+权威细节见 [database.md](database.md)；时区与调试读 `APP_TIMEZONE`/`APP_DEBUG`。仅在 `app.Options.Modules.Database=true` 时由 `app.New` 读取；启用后无任何 `DB_*` 键会因无可打开连接而启动失败。
 
 | 配置键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -289,7 +289,7 @@ FILESYSTEM_PATH_STYLE=false
 
 ### 3.6 Redis `REDIS_*`
 
-权威细节见 [redis.md](redis.md)；调试读 `APP_DEBUG`。
+权威细节见 [redis.md](redis.md)；调试读 `APP_DEBUG`。仅在 `app.Options.Modules.Redis=true` 时由 `app.New` 读取（无键时使用默认 standalone 配置）。
 
 | 配置键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -313,7 +313,7 @@ FILESYSTEM_PATH_STYLE=false
 
 ### 3.7 缓存 `CACHE_*`
 
-权威细节见 [cache.md](cache.md)。
+权威细节见 [cache.md](cache.md)。仅在 `app.Options.Modules.Cache=true` 时由 `app.New` 读取；默认 memory 无需额外配置，`redis`/`database` 驱动分别要求同时启用 `Modules.Redis`/`Modules.Database`。
 
 | 配置键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -326,7 +326,7 @@ FILESYSTEM_PATH_STYLE=false
 
 ### 3.8 队列 `QUEUE_*`
 
-权威细节见 [queue.md](queue.md)。
+权威细节见 [queue.md](queue.md)。仅在 `app.Options.Modules.Queue=true` 时由 `app.New` 读取；默认驱动 `redis` 要求同时启用 `Modules.Redis`，`database` 驱动要求同时启用 `Modules.Database`。
 
 | 配置键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -422,7 +422,7 @@ FILESYSTEM_PATH_STYLE=false
 
 ### 3.15 WebSocket `WEBSOCKET_*`（可选）
 
-权威细节见 [websocket.md](websocket.md)。仅在业务代码手动调用 `websocket.ConfigFromEnv` 并 `websocket.New` 时读取；`websocket` 不进入 `app` 装配，也不会因出现 `WEBSOCKET_*` 自动启用；业务手动 `websocket.New` 并把 `Hub.Handler(...)` 挂到路由。`Subprotocols`、`CheckOrigin`、`Logger` 只通过 `Config` 代码字段配置，不读环境变量。
+权威细节见 [websocket.md](websocket.md)。使用框架 `app` 时在 `app.Options.Modules.WebSocket` 非 nil（`&websocket.Options{...}`）时读取 `WEBSOCKET_*` 并构造 `App.WebSocket *websocket.Hub`（关闭应用时自动关闭）；未启用时不读取也不校验。业务在 `Options.Routes` 中把 `a.WebSocket.Handler(...)` 挂到路由。非 `app` 项目或需要多个 Hub 时仍可手动 `websocket.ConfigFromEnv` + `websocket.New`。`Subprotocols`、`CheckOrigin`、`Logger` 通过 `websocket.Options`（或手动 `Config`）代码字段配置，不读环境变量。
 
 | 配置键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -455,7 +455,7 @@ FILESYSTEM_PATH_STYLE=false
 
 ### 3.17 API 文档 `API_DOCS_*`（可选）
 
-权威细节见 [apidoc.md](apidoc.md)。使用框架 `app` 时**配置即启用**：任意 `API_DOCS_*` 键出现后，`app.New` 自动调用 `apidoc.ConfigFromEnv`、在 `opts.Routes` 之后调用 `apidoc.Mount` 挂载运行时端点并注册 `docs:generate`，`App.APIDoc` 非 nil；未配置任何 `API_DOCS_*` 键时不读取、不校验、不挂载、不注册命令。文档信息（Title/Version/Description/BaseURL）与安全方案通过 `apidoc.Options` 代码传入（`app` 装配经 `app.Options.APIDoc`）；`Config.Logger` 仅代码字段，不读环境变量（`app` 装配使用应用 logger）。非 `app` 项目或需自定义挂载位置时，仍可在业务代码手动调用 `apidoc.ConfigFromEnv`、在 `Build` 前调用 `apidoc.Mount` 并在 `console` 或 `app.Options.Commands` 注册 `apidoc.Command`（此时不要同时配置 `API_DOCS_*`，否则 `docs:generate` 会重复注册导致启动失败）。
+权威细节见 [apidoc.md](apidoc.md)。使用框架 `app` 时**显式装配**：`app.Options.Modules.APIDoc` 非 nil（`&apidoc.Options{...}`）时，`app.New` 调用 `apidoc.ConfigFromEnv`（缺失键取默认值）、在 `opts.Routes` 之后调用 `apidoc.Mount` 挂载运行时端点并注册 `docs:generate`，`App.APIDoc` 非 nil；`Modules.APIDoc == nil` 时不读取、不校验、不挂载、不注册命令（仅配置 `API_DOCS_*` 不会启用）。文档信息（Title/Version/Description/BaseURL）与安全方案经 `Modules.APIDoc` 传入；`Config.Logger` 仅代码字段，不读环境变量（`app` 装配使用应用 logger）。非 `app` 项目或需自定义挂载位置时，在业务代码手动调用 `apidoc.ConfigFromEnv`、在 `Build` 前调用 `apidoc.Mount` 并在 `console` 或 `app.Options.Commands` 注册 `apidoc.Command`（未启用 `Modules.APIDoc`，不要重复注册）。
 
 | 配置键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -464,11 +464,11 @@ FILESYSTEM_PATH_STYLE=false
 | `API_DOCS_UI` | string | `scalar` | `scalar` \| `none`；`none` 只注册 JSON 端点，不注册 UI 路由 |
 | `API_DOCS_SCALAR_JS_URL` | string | `https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.2/dist/browser/standalone.js` | Scalar standalone 脚本地址；站内路径（以 `/` 开头、非 `//`、不含 `\` 与空白）或绝对 `http(s)://` URL（host 非空）；`UI=none` 时仍校验 |
 
-> 空串按默认值（不记错）；非空非法值记入 `env.Err()` 并回退默认值；四个键无论 `UI` 取值都校验。`apidoc.Mount` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，非法值返回含 `Config.<字段>` 名的错误）。`app` 自动装配清单：配置任意 `API_DOCS_*` 键即可，`app.New` 自动挂载 `GET <API_DOCS_SPEC_PATH>` 与（`UI=scalar` 时）`GET <API_DOCS_PATH>`（隐藏原始路由，首次请求懒生成并缓存；生成失败记 error 日志返回 HTTP 500）并自动注册 `docs:generate`（`--out` 自动创建父目录写文件、`--format=json`）；`app.Options.APIDoc` 可定制文档信息/安全方案。手动接入清单（非 `app` 或自定义挂载）：在 `app.Options.Commands` 或 `main` 中注册 `apidoc.Command(engine, opts)`，并在 `Build` 前调用 `apidoc.Mount(r, cfg, opts)`。
+> 空串按默认值（不记错）；非空非法值记入 `env.Err()` 并回退默认值；四个键无论 `UI` 取值都校验。`apidoc.Mount` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，非法值返回含 `Config.<字段>` 名的错误）。`app` 装配清单：设置 `app.Options.Modules.APIDoc`（可为 `&apidoc.Options{}` 使用默认配置），`app.New` 自动读取 `API_DOCS_*`、挂载 `GET <API_DOCS_SPEC_PATH>` 与（`UI=scalar` 时）`GET <API_DOCS_PATH>`（隐藏原始路由，首次请求懒生成并缓存；生成失败记 error 日志返回 HTTP 500）并自动注册 `docs:generate`（`--out` 自动创建父目录写文件、`--format=json`）。手动接入清单（非 `app` 或自定义挂载）：在 `app.Options.Commands` 或 `main` 中注册 `apidoc.Command(engine, opts)`，并在 `Build` 前调用 `apidoc.Mount(r, cfg, opts)`。
 
 ### 3.18 文件系统 `FILESYSTEM_*`
 
-权威细节见 [filesystem.md](filesystem.md)。
+权威细节见 [filesystem.md](filesystem.md)。仅在 `app.Options.Modules.Filesystem=true` 时由 `app.New` 读取；默认 local 磁盘无需额外配置。
 
 | 配置键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|

@@ -23,8 +23,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// 内置模块按配置自动装配：未配置 DB_*/QUEUE_* 时只装配核心 + 默认 memory cache/local filesystem；
-	// 需要数据库/Redis/队列时配置对应 DB_*/QUEUE_*/REDIS_* 环境变量即可。
+	// 核心模块始终装配；可选模块通过 Options.Modules 显式启用（本模板只需要路由，
+	// 需要数据库/Redis/队列/缓存/文件系统时在 Modules 中按需开启）。
 	os.Exit(app.Run(ctx, os.Args[1:], app.Options{
 		Version: version,
 		Routes:  routes.Register,

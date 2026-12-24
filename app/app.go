@@ -1,9 +1,10 @@
-// Package app 是应用唯一的装配点：Options 列出注册项和自定义扩展 Packages，
-// New 读取配置、按配置自动装配内置模块，Run 按子命令决定进程角色。
+// Package app 是应用唯一的装配点：Options 列出注册项、可选模块声明 Modules 和自定义扩展 Packages，
+// New 为 Options.Modules 启用的模块读取配置并装配，Run 按子命令决定进程角色。
 //
-// 核心（config/logging/i18n/validation/web/console/schedule）不依赖任何外部服务；
-// Database/Redis/Queue 由对应配置前缀是否存在决定是否装配，Cache/Filesystem 始终装配默认
-// memory/local；Options.Packages 仅用于自定义扩展。
+// 核心（config/logging/i18n/validation/web/console/schedule）不依赖任何外部服务、始终装配；
+// Database/Redis/Cache/Queue/Filesystem/APIDoc/WebSocket 仅在 Options.Modules 显式启用时
+// 读取对应 env 并装配（未启用时不读取、不校验、App 字段为 nil 且不注册对应命令）；
+// Options.Packages 仅用于自定义扩展。
 package app
 
 import (
@@ -27,6 +28,7 @@ import (
 	"github.com/yekern/gin-simple-framework/schedule"
 	"github.com/yekern/gin-simple-framework/validation"
 	"github.com/yekern/gin-simple-framework/web"
+	"github.com/yekern/gin-simple-framework/websocket"
 )
 
 // Options 是应用的装配清单。main 只填这张表，不写装配流程。
@@ -43,27 +45,30 @@ type Options struct {
 	// Validation 在默认 validator 创建后调用，用于注册自定义规则或消息。
 	Validation func(v *validation.Validator) error
 
+	// Modules 显式声明要装配的可选模块；零值表示全部不装配（不读取、不校验对应 env，
+	// App 字段为 nil，也不注册对应内置命令）。启用后读取对应 env 配置：缺失键取默认值，
+	// 非法值或缺失必填项导致启动失败。扩展仍通过 Packages（自定义扩展）。
+	Modules Modules
+
 	// Routes 注册 HTTP 路由与中间件；只有已启用模块在 App 上非 nil。
 	// 返回 error 时应用启动失败（例如业务自行构造的 auth guard 校验失败）。
 	Routes func(r *routing.Engine, a *App) error
 	// Schedule 定义定时任务（由 schedule:run / schedule:work 执行）。
 	Schedule func(s *schedule.Schedule, a *App)
-	// QueueEvents 链式注册队列回调（需要配置 Queue：任意 QUEUE_* 键）。
+	// QueueEvents 链式注册队列回调（需要启用 Modules.Queue）。
 	QueueEvents func(q *queue.Queue) *queue.Queue
-	// Jobs 是队列作业类型列表（jobs.All()，需要配置 Queue）。
+	// Jobs 是队列作业类型列表（jobs.All()，需要启用 Modules.Queue）。
 	Jobs []any
-	// Seeders 是填充器列表（seeders.All()，需要配置 Database：任意 DB_* 键）。
+	// Seeders 是填充器列表（seeders.All()，需要启用 Modules.Database）。
 	Seeders []database.Seeder
-	// APIDoc 定制 OpenAPI 文档信息与安全方案（Title/Version/Description/BaseURL/SecuritySchemes）。
-	// 仅在配置任意 API_DOCS_* 键时生效；nil 使用 apidoc 默认值（Title "API"、Version "dev"）。
-	APIDoc *apidoc.Options
 	// Commands 返回业务自定义命令（依赖从 App 取）。
 	Commands func(a *App) []console.Command
 	// Configure 在所有组件和命令装配完成后调用，用于最后的校验或调整。
 	Configure func(a *App) error
 }
 
-// App 是装配完成的应用。Cache 与 Filesystem 始终非 nil；DB/Redis/Queue 仅在对应配置存在时非 nil。
+// App 是装配完成的应用。核心组件（Env/Config/Logger/Translator/Validator/Schedule/Engine/Server/Console）
+// 始终非 nil；可选模块仅在 Options.Modules 显式启用时非 nil。
 type App struct {
 	Env        *config.Env
 	Config     config.App
@@ -71,13 +76,14 @@ type App struct {
 	Translator *i18n.Translator
 	Validator  *validation.Validator
 
-	DB         *database.Manager   // 配置了任意 DB_* 键时非 nil
-	Redis      *redis.Manager      // 配置了任意 REDIS_* 键，或 cache/queue 选择 redis 驱动时非 nil
-	Cache      *cache.Cache        // 始终装配（默认 memory）
-	Queue      *queue.Queue        // 配置了任意 QUEUE_* 键时非 nil
-	Filesystem *filesystem.Manager // 始终装配（默认 local）
+	DB         *database.Manager   // Options.Modules.Database 为 true 时非 nil
+	Redis      *redis.Manager      // Options.Modules.Redis 为 true 时非 nil
+	Cache      *cache.Cache        // Options.Modules.Cache 为 true 时非 nil（默认 memory）
+	Queue      *queue.Queue        // Options.Modules.Queue 为 true 时非 nil
+	Filesystem *filesystem.Manager // Options.Modules.Filesystem 为 true 时非 nil（默认 local）
 	Schedule   *schedule.Schedule  // 核心模块，始终可用
-	APIDoc     *apidoc.Config      // 配置了任意 API_DOCS_* 键时非 nil（已挂载文档端点并注册 docs:generate）
+	APIDoc     *apidoc.Config      // Options.Modules.APIDoc 非 nil 时非 nil（已挂载文档端点并注册 docs:generate）
+	WebSocket  *websocket.Hub      // Options.Modules.WebSocket 非 nil 时非 nil（关闭应用时自动关闭）
 
 	Engine  *routing.Engine
 	Server  *web.Server
@@ -87,52 +93,48 @@ type App struct {
 	closers []func() error
 }
 
-// builtinConfigs 保存按配置读取的内置模块配置及启用判定。
+// builtinConfigs 保存按 Options.Modules 启用的可选模块配置。
 type builtinConfigs struct {
-	dbConfigured      bool
-	db                database.Config
-	redisNeeded       bool
-	redis             redis.Config
-	cache             cache.Config
-	queueConfigured   bool
-	queue             queue.Config
-	filesystem        filesystem.Config
-	apiDocsConfigured bool
-	apiDocs           apidoc.Config
+	database   database.Config
+	redis      redis.Config
+	cache      cache.Config
+	queue      queue.Config
+	filesystem filesystem.Config
+	apiDocs    apidoc.Config
+	webSocket  websocket.Config
 }
 
-// readBuiltinConfigs 读取内置模块配置。未配置的 DB/Queue 不读取也不校验；
-// Cache/Filesystem 始终读取。Redis 在出现 REDIS_* 键，或 cache/queue 选择 redis 驱动时需要。
-func readBuiltinConfigs(env *config.Env) builtinConfigs {
-	cfg := builtinConfigs{
-		dbConfigured:    env.HasPrefix("DB_"),
-		queueConfigured: env.HasPrefix("QUEUE_"),
-		cache:           cache.ConfigFromEnv(env),
-		filesystem:      filesystem.ConfigFromEnv(env),
+// readBuiltinConfigs 只为 Options.Modules 显式启用的模块读取配置；未启用的模块
+// 不读取也不校验对应 env 键（残留键被忽略）。
+func readBuiltinConfigs(env *config.Env, mods Modules) builtinConfigs {
+	var cfg builtinConfigs
+	if mods.Database {
+		cfg.database = database.ConfigFromEnv(env)
 	}
-	cfg.apiDocsConfigured = env.HasPrefix("API_DOCS_")
-	if cfg.apiDocsConfigured {
-		cfg.apiDocs = apidoc.ConfigFromEnv(env)
+	if mods.Redis {
+		cfg.redis = redis.ConfigFromEnv(env)
 	}
-	if cfg.dbConfigured {
-		cfg.db = database.ConfigFromEnv(env)
+	if mods.Cache {
+		cfg.cache = cache.ConfigFromEnv(env)
 	}
-	if cfg.queueConfigured {
+	if mods.Queue {
 		cfg.queue = queue.ConfigFromEnv(env)
 	}
-	cfg.redisNeeded = env.HasPrefix("REDIS_") ||
-		cfg.cache.Driver == "redis" ||
-		(cfg.queueConfigured && cfg.queue.Driver == "redis")
-	if cfg.redisNeeded {
-		cfg.redis = redis.ConfigFromEnv(env)
+	if mods.Filesystem {
+		cfg.filesystem = filesystem.ConfigFromEnv(env)
+	}
+	if mods.APIDoc != nil {
+		cfg.apiDocs = apidoc.ConfigFromEnv(env)
+	}
+	if mods.WebSocket != nil {
+		cfg.webSocket = websocket.ConfigFromEnv(env)
 	}
 	return cfg
 }
 
-// New 装配应用。核心组件始终初始化；内置模块按配置自动装配：
-// 任意 DB_* 键装配 Database，任意 REDIS_* 键或 cache/queue 选择 redis 驱动时装配 Redis，
-// 任意 QUEUE_* 键装配 Queue，任意 API_DOCS_* 键装配 API 文档（挂载端点并注册 docs:generate）；
-// Cache 与 Filesystem 始终装配。Options.Packages 仅用于自定义扩展：
+// New 装配应用。核心组件始终初始化；可选模块按 Options.Modules 显式装配：
+// 启用后读取对应 env 配置（缺失键取默认值，非法值/缺失必填项启动失败）并在 App 上非 nil；
+// 未启用时不读取、不校验、不注册对应命令且 App 字段为 nil。Options.Packages 仅用于自定义扩展：
 // Configure 先于统一 env.Err()，Init 在内置模块之后按列表顺序执行。
 func New(ctx context.Context, opts Options) (*App, error) {
 	env := opts.Env
@@ -140,17 +142,18 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		env = config.NewEnv(".env")
 	}
 
-	// 1. 核心配置 + 内置模块配置（按配置存在性决定是否读取），再执行自定义扩展 Configure，
+	// 1. 核心配置 + 可选模块配置（仅为 Options.Modules 启用的模块读取），再执行自定义扩展 Configure，
 	// 统一汇总一次 env.Err()
 	appCfg := config.AppFromEnv(env)
 	logCfg := logging.ConfigFromEnv(env)
 	webCfg := web.ConfigFromEnv(env)
 	corsCfg := web.CORSConfigFromEnv(env)
 	schedCfg := schedule.ConfigFromEnv(env)
-	builtins := readBuiltinConfigs(env)
+	mods := opts.Modules
+	builtins := readBuiltinConfigs(env, mods)
 	docsOpts := apidoc.Options{}
-	if opts.APIDoc != nil {
-		docsOpts = *opts.APIDoc
+	if mods.APIDoc != nil {
+		docsOpts = *mods.APIDoc
 	}
 
 	seen := make(map[string]bool, len(opts.Packages))
@@ -219,28 +222,49 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	webCfg.Validator = v
 	a.Translator, a.Validator = tr, v
 
-	// 4. 注册项依赖按配置判定：Seeders 需要 DB 已配置，Jobs/QueueEvents 需要 Queue 已配置
-	if len(opts.Seeders) > 0 && !builtins.dbConfigured {
-		return fail(errors.New("Options.Seeders 需要配置 Database（任意 DB_* 环境变量）"))
+	// 4. 注册项与驱动依赖按 Options.Modules 判定（不隐式启用未装配的模块）
+	if len(opts.Seeders) > 0 && !mods.Database {
+		return fail(errors.New("Options.Seeders 需要启用 Database（Options.Modules.Database = true）"))
 	}
-	if (len(opts.Jobs) > 0 || opts.QueueEvents != nil) && !builtins.queueConfigured {
-		return fail(errors.New("Options.Jobs / QueueEvents 需要配置 Queue（任意 QUEUE_* 环境变量）"))
+	if (len(opts.Jobs) > 0 || opts.QueueEvents != nil) && !mods.Queue {
+		return fail(errors.New("Options.Jobs / QueueEvents 需要启用 Queue（Options.Modules.Queue = true）"))
 	}
-	if opts.APIDoc != nil && !builtins.apiDocsConfigured {
-		return fail(errors.New("Options.APIDoc 需要配置 API 文档（任意 API_DOCS_* 环境变量）"))
+	if mods.Cache {
+		switch builtins.cache.Driver {
+		case "redis":
+			if !mods.Redis {
+				return fail(errors.New("缓存驱动 redis 需要启用 Redis（Options.Modules.Redis = true）"))
+			}
+		case "database":
+			if !mods.Database {
+				return fail(errors.New("缓存驱动 database 需要启用 Database（Options.Modules.Database = true）"))
+			}
+		}
+	}
+	if mods.Queue {
+		switch builtins.queue.Driver {
+		case "redis":
+			if !mods.Redis {
+				return fail(errors.New("队列驱动 redis 需要启用 Redis（Options.Modules.Redis = true）"))
+			}
+		case "database":
+			if !mods.Database {
+				return fail(errors.New("队列驱动 database 需要启用 Database（Options.Modules.Database = true）"))
+			}
+		}
 	}
 
-	// 5. 按固定顺序装配内置模块：Database → Redis → Cache → Queue → Filesystem，
+	// 5. 按固定顺序装配已启用模块：Database → Redis → Cache → Queue → Filesystem → WebSocket，
 	// 失败路径逆序关闭已打开资源
-	if builtins.dbConfigured {
-		mgr, err := database.Open(ctx, builtins.db, logger)
+	if mods.Database {
+		mgr, err := database.Open(ctx, builtins.database, logger)
 		if err != nil {
 			return fail(fmt.Errorf("数据库初始化失败: %w", err))
 		}
 		a.DB = mgr
 		a.OnClose(mgr.Close)
 	}
-	if builtins.redisNeeded {
+	if mods.Redis {
 		mgr, err := redis.Open(ctx, builtins.redis, logger)
 		if err != nil {
 			return fail(fmt.Errorf("Redis 初始化失败: %w", err))
@@ -248,17 +272,19 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		a.Redis = mgr
 		a.OnClose(mgr.Close)
 	}
-	cacheStore, err := cache.Open(builtins.cache, cache.Dependencies{
-		Env:    env,
-		Redis:  a.Redis,
-		DB:     a.DB,
-		Logger: logger,
-	})
-	if err != nil {
-		return fail(fmt.Errorf("缓存初始化失败: %w", err))
+	if mods.Cache {
+		cacheStore, err := cache.Open(builtins.cache, cache.Dependencies{
+			Env:    env,
+			Redis:  a.Redis,
+			DB:     a.DB,
+			Logger: logger,
+		})
+		if err != nil {
+			return fail(fmt.Errorf("缓存初始化失败: %w", err))
+		}
+		a.Cache = cacheStore
 	}
-	a.Cache = cacheStore
-	if builtins.queueConfigured {
+	if mods.Queue {
 		q, err := queue.Open(builtins.queue, queue.Dependencies{
 			Env:    env,
 			Redis:  a.Redis,
@@ -273,12 +299,29 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		}
 		a.Queue = q
 	}
-	fs, err := filesystem.Open(ctx, builtins.filesystem, env, logger)
-	if err != nil {
-		return fail(fmt.Errorf("文件系统初始化失败: %w", err))
+	if mods.Filesystem {
+		fs, err := filesystem.Open(ctx, builtins.filesystem, env, logger)
+		if err != nil {
+			return fail(fmt.Errorf("文件系统初始化失败: %w", err))
+		}
+		a.Filesystem = fs
+		a.OnClose(fs.Close)
 	}
-	a.Filesystem = fs
-	a.OnClose(fs.Close)
+	if mods.WebSocket != nil {
+		wsCfg := builtins.webSocket
+		wsCfg.Subprotocols = mods.WebSocket.Subprotocols
+		wsCfg.CheckOrigin = mods.WebSocket.CheckOrigin
+		wsCfg.Logger = mods.WebSocket.Logger
+		if wsCfg.Logger == nil {
+			wsCfg.Logger = logger
+		}
+		hub, err := websocket.New(wsCfg)
+		if err != nil {
+			return fail(fmt.Errorf("WebSocket 初始化失败: %w", err))
+		}
+		a.WebSocket = hub
+		a.OnClose(hub.Close)
+	}
 
 	// 6. 自定义扩展包 Init：此时内置模块已装配，可访问 a.DB/a.Cache 等
 	for _, m := range opts.Packages {
@@ -335,7 +378,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 			return fail(fmt.Errorf("路由注册失败: %w", err))
 		}
 	}
-	if builtins.apiDocsConfigured {
+	if mods.APIDoc != nil {
 		docsCfg := builtins.apiDocs
 		docsCfg.Logger = logger
 		if err := apidoc.Mount(r, docsCfg, docsOpts); err != nil {
@@ -364,7 +407,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	if a.Queue != nil {
 		cmds = append(cmds, consolecommands.QueueWork(a.Queue))
 	}
-	if builtins.apiDocsConfigured {
+	if mods.APIDoc != nil {
 		cmds = append(cmds, apidoc.Command(a.Engine, docsOpts))
 	}
 	for _, m := range opts.Packages {

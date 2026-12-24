@@ -1,6 +1,6 @@
 // Package websocket upgrades HTTP requests to WebSocket connections and
-// provides explicit rooms with broadcast. It is an opt-in package and is not
-// assembled by app.
+// provides explicit rooms with broadcast. It is an opt-in package; the app
+// assembles a default Hub when Options.Modules.WebSocket is non-nil.
 package websocket
 
 import (
@@ -39,6 +39,16 @@ type Config struct {
 	Subprotocols     []string                 // code only
 	CheckOrigin      func(*http.Request) bool // code only; overrides AllowedOrigins
 	Logger           *slog.Logger             // code only; nil uses slog.Default()
+}
+
+// Options carries code-only WebSocket settings used when the app assembles the
+// default Hub (app.Options.Modules.WebSocket). Environment settings come from
+// WEBSOCKET_* via ConfigFromEnv; a nil Options field falls back to the app
+// logger or the documented default.
+type Options struct {
+	Subprotocols []string
+	CheckOrigin  func(*http.Request) bool
+	Logger       *slog.Logger
 }
 
 // DefaultConfig returns a Config with every default applied.

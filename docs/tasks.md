@@ -1,12 +1,12 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-24
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–31 模块均为 `已实现`；T01–T157 全部完成）
-> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T157，阶段 0–31，只读）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–32 模块均为 `已实现`；T01–T158 全部完成）
+> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T158，阶段 0–32，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
 > websocket 规划审查：[`reviews/2026-12-24-websocket-plan/review.md`](reviews/2026-12-24-websocket-plan/review.md)
 > captcha/apidoc 规划审查：[`reviews/2026-12-24-captcha-apidoc-plan/review.md`](reviews/2026-12-24-captcha-apidoc-plan/review.md)
-> 当前阶段：阶段 31 apidoc 接入 `app` 装配（T157）已完成；阶段 0–31 全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：阶段 32 显式模块装配（T158）已完成；阶段 0–32 全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > websocket 审查整改：T136–T146 已完成并迁入归档；P1-1、P2-1～P2-3 已修复
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
@@ -46,7 +46,7 @@
 
 ## 3. 阶段总览
 
-已完成阶段：阶段 0–31（T01–T157），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+已完成阶段：阶段 0–32（T01–T158），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
 待开始阶段：无。
 
@@ -114,7 +114,8 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 
 ## 7. 当前进度
 
-- 全部任务（T01–T157，阶段 0–31）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+- 全部任务（T01–T158，阶段 0–32）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+- 阶段 32 显式模块装配（T158）已完成并归档：`app.Options.Modules` 显式启用 Database/Redis/Cache/Queue/Filesystem（bool）与 APIDoc/WebSocket（指针选项）；未启用不读取/校验对应 env；依赖不隐式启用；`app/modules.go`、`websocket.Options`；examples/app、scaffold 双模板、app/scaffold/routes 测试同步；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.25.0）。
 - 阶段 31 apidoc 接入 `app` 装配（T157）已完成并归档：任意 `API_DOCS_*` 键配置即启用（`app.New` 在 `Routes` 后自动 `apidoc.Mount`、自动注册 `docs:generate`、`App.APIDoc` 非 nil）；新增 `app.Options.APIDoc *apidoc.Options`；未配置禁用，非法配置与 `Options.APIDoc` 无配置启动报错；新增 `TestAPIDocAssembly`；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.24.0）。
 - 阶段 29 captcha（T147–T150）已完成并归档：可选独立 `captcha` 包（image/behavior 双模式、一次性 `cache.Pull` 校验、8 个 `CAPTCHA_*` 键）；`examples/captcha` 可编译；`docs/captcha.md` 状态 `已实现`；`docs/configuration.md` 新增 `CAPTCHA_*` 汇总；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.22.0）。
 - 阶段 30 apidoc（T151–T156）已完成并归档：可选独立 `apidoc` 包（路由链文档元数据、DTO Schema 反射、OpenAPI 3.0.3 生成、Scalar UI 与运行时挂载、`docs:generate` 命令）；`examples/apidoc` 可编译；`docs/apidoc.md` 状态 `已实现`；`docs/configuration.md` 新增 `API_DOCS_*` 汇总与手动接入清单；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.23.0）。

@@ -1,7 +1,7 @@
 # redis 设计（go-redis 薄封装 + 连接管理器）
 
-> 状态：已实现｜日期：2026-12-23
-> 模块装配：出现任意 `REDIS_*` 键，或 cache 驱动为 redis，或已配置 queue 的驱动为 redis 时装配 Redis；否则 `App.Redis` 为 nil；redis 包不新增开关，既有 `ConfigFromEnv`/惰性 `Open` 行为不变。详见 [app.md](app.md)「配置即启用」
+> 状态：已实现｜日期：2026-12-24
+> 模块装配：`app` 仅在 `Options.Modules.Redis = true` 时读取 `REDIS_*` 并装配 Redis（`App.Redis` 非 nil）；未启用时 `App.Redis` 为 nil 且不读取/校验 `REDIS_*`。cache/queue 选择 `redis` 驱动要求显式启用 `Modules.Redis`（不隐式启用）；redis 包不新增开关，既有 `ConfigFromEnv`/惰性 `Open` 行为不变。详见 [app.md](app.md)「显式模块装配（Options.Modules）」
 > 用法示例：`examples/redis/main.go`、`examples/redis/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/redis`
 
@@ -77,7 +77,7 @@ queued, err := queue.Open(queueCfg, queue.Dependencies{Env: env, Redis: redisMgr
 
 ### 配置与连接管理器
 
-> `redis.ConfigFromEnv` 保持现有默认配置与多连接规则；是否装配 Redis 由应用层按「出现 `REDIS_*` 或被 cache/queue 选择」判断。被 cache/queue 选中且未显式设置 `REDIS_*` 时使用本文默认值（本地 `127.0.0.1:6379`），连接仍为惰性。
+> `redis.ConfigFromEnv` 保持现有默认配置与多连接规则；`app` 仅在 `Options.Modules.Redis = true` 时读取 `REDIS_*` 并装配 Redis（未启用时不读取/校验，`App.Redis` 为 nil）。cache/queue 选择 `redis` 驱动要求显式启用 `Modules.Redis`（不隐式启用）；未显式设置 `REDIS_*` 时使用本文默认值（本地 `127.0.0.1:6379`），连接仍为惰性。
 
 ```go
 type Config struct {

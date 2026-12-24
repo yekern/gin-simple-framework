@@ -1,7 +1,7 @@
 # queue 设计（驱动接口 + 注册表 + Worker）
 
-> 状态：已实现｜日期：2026-12-23
-> 模块装配：queue 由配置启用——出现任意 `QUEUE_*` 键才装配（未设 `QUEUE_DRIVER` 时沿用默认 `redis`）；未配置时 `App.Queue` 为 nil、不注册 `queue:work`；`Jobs`/`QueueEvents` 非空但未配置 `QUEUE_*` 启动报错；`database` 驱动需要 DB 已配置，`redis` 自动启用 Redis。详见 [app.md](app.md)「配置即启用」
+> 状态：已实现｜日期：2026-12-24
+> 模块装配：`app` 仅在 `Options.Modules.Queue = true` 时读取 `QUEUE_*` 并装配 `App.Queue`（未设 `QUEUE_DRIVER` 时默认 `redis`，要求同时启用 `Modules.Redis`）；`database` 驱动要求同时启用 `Modules.Database`（不隐式启用）。未启用时 `App.Queue` 为 nil、不读取/校验 `QUEUE_*`、不注册 `queue:work`；`Jobs`/`QueueEvents` 非空要求启用 `Modules.Queue`。详见 [app.md](app.md)「显式模块装配（Options.Modules）」
 > 用法示例：`examples/queue/main.go`、`examples/queue/jobs/`、`examples/queue/.env.example`
 > 关联文档：[redis.md](redis.md)、[database.md](database.md)、[schema.md](schema.md)、[logging.md](logging.md)、[cache.md](cache.md)（同样的驱动注册表风格）
 > 包路径：`github.com/yekern/gin-simple-framework/queue`
@@ -144,7 +144,7 @@ QUEUE_POLL_INTERVAL=1s
 
 ## 配置
 
-> 应用层按“出现任意 `QUEUE_*` 键（包括 `QUEUE_DRIVER`）”判断是否装配队列；没有 `QUEUE_*` 时队列未启用且不注册 `queue:work`，不会回退到 redis/database 默认连接。出现 `QUEUE_*` 后，`QUEUE_DRIVER` 选择驱动，未设置时沿用默认 `redis`。
+> `app` 仅在 `Options.Modules.Queue = true` 时读取 `QUEUE_*` 并装配队列；未启用时不读取也不校验 `QUEUE_*`、`App.Queue` 为 nil 且不注册 `queue:work`。启用后缺失键取默认值：`QUEUE_DRIVER` 未设置时默认 `redis`（要求同时启用 `Modules.Redis`），选择 `database` 时要求同时启用 `Modules.Database`（不隐式启用）。
 
 ```go
 type Config struct {

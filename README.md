@@ -3,9 +3,9 @@
 一个受 Laravel 启发的 Go Web / 应用框架：把 gin、GORM、go-redis 等组件包装成项目自己的统一门面，**一个二进制文件同时承载 HTTP 服务、命令行、队列 Worker 和定时任务**。
 
 - 显式装配，无全局单例：入口只填写 `app.Options`，装配逻辑集中在框架 `app` 包。
-- 配置即启用：存在 `DB_*` / `REDIS_*` / `QUEUE_*` 配置前缀即装配对应模块；未配置模块保持关闭。
+- 显式模块装配：可选模块由 `app.Options.Modules` 显式启用；未启用时不读取/校验对应 env 并保持关闭。
 - 默认技术栈开箱即用：SQLite（纯 Go，无 CGO）+ memory 缓存 + database 队列 + 本地文件系统，**不依赖 Redis 即可运行**。
-- 文档先行：19 份模块设计文档、配置汇总与任务清单都在 [`docs/`](docs/README.md)。
+- 文档先行：31 份模块设计文档、配置汇总、任务清单与用户开发者使用手册都在 [`docs/`](docs/README.md)。
 
 ## 特性
 
@@ -96,7 +96,7 @@ config/ logging/ i18n/ validation/ web/ routing/ database/ redis/ cache/ queue/ 
 str/ collection/ cast/ datetime/   业务工具包
 cmd/gsf/        gsf 命令行（cobra）
 scaffold/       项目脚手架与内嵌模板
-docs/           模块设计文档、配置汇总与任务清单
+docs/           模块设计文档、配置汇总、任务计划与用户开发者使用手册
 examples/       各模块可运行示例；examples/app 为单二进制骨架
 ```
 

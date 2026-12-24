@@ -1,6 +1,6 @@
 # manual 设计（用户开发者使用手册）
 
-> 状态：已确认｜日期：2026-12-24
+> 状态：已实现｜日期：2026-12-24
 > 关联代码：`examples/`（27 个示例目录：26 个含 `main.go` 可运行，`examples/make` 为生成物汇总，`examples/app` 为单二进制应用骨架）
 > 契约：配置键/默认值/错误码仍以各 `docs/<module>.md` 与 [`configuration.md`](configuration.md) 为唯一来源，手册只引用不抄写
 > 已确认决策：2026-12-24 用户确认 Q1–Q4（见 §9）
@@ -129,8 +129,8 @@ docs/manual/
 | 编号 | 场景 | 预期 | 证据 |
 |---|---|---|---|
 | AC-01 | 手册入口可达 | `docs/README.md` 与根 `README.md` 均链接 `docs/manual/README.md` | `rg -n 'manual/README\.md' docs/README.md README.md` |
-| AC-02 | 模块覆盖完整 | 覆盖矩阵列出全部 27 个 `examples/*` 目录与 31 份模块设计文档，无遗漏 | `coverage_check`（定义在 `docs/tasks.md` 阶段 33 通用检查）通过 |
-| AC-03 | 页面结构齐全 | 每个手册页含 FR-03 的固定章节并引用可访问的 `examples/` 路径 | `page_check`（定义在 `docs/tasks.md` 阶段 33 通用检查，含示例路径存在性检查）通过 |
+| AC-02 | 模块覆盖完整 | 覆盖矩阵列出全部 27 个 `examples/*` 目录与 31 份模块设计文档，无遗漏 | `coverage_check`（定义在 `docs/archive/tasks-completed.md` 阶段 33 通用检查）通过 |
+| AC-03 | 页面结构齐全 | 每个手册页含 FR-03 的固定章节并引用可访问的 `examples/` 路径 | `page_check`（定义在 `docs/archive/tasks-completed.md` 阶段 33 通用检查，含示例路径存在性检查）通过 |
 | AC-04 | 链接与文档头 | 相对链接全部可达；手册页状态为 `已实现` | `link_check` + `page_check` 的状态检查 |
 | AC-05 | 示例可编译 | 全部示例构建通过；补改示例后 `go vet` 通过；`examples/app`、`examples/view` 测试通过 | `go build ./examples/...`；`go vet ./examples/...`；`go test -count=1 -v ./examples/app/... -run '^Test'`；`go test -count=1 -v ./examples/view -run '^TestTemplatesRender$'` |
 | AC-06 | 手册命令可运行 | 每个任务覆盖页面中的运行命令按 §7 运行约定实际执行，断言预期输出且无 `level=ERROR`；需外部服务的命令标注 SKIP 原因 | 任务报告贴出实际命令与输出 |
@@ -138,4 +138,4 @@ docs/manual/
 
 ## 11. 开发任务
 
-任务表见 [`docs/tasks.md`](tasks.md) §4「阶段 33 用户开发者使用手册（T159–T165）」；阶段 34 任务表已迁入 [`docs/archive/tasks-completed.md`](archive/tasks-completed.md)（阶段 34：轻量出站 HTTP 客户端，T166–T169）；本文件不复制任务状态（单一事实源）。
+阶段 33（用户开发者使用手册，T159–T165）与阶段 34（轻量出站 HTTP 客户端，T166–T169）的任务表均已完成并迁入 [`docs/archive/tasks-completed.md`](archive/tasks-completed.md)；本文件不复制任务状态（单一事实源）。

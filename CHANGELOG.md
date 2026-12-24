@@ -2,6 +2,22 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.27.0 - 2026-12-24
+
+### 新增
+
+- **用户开发者使用手册（阶段 33，T159–T165）**：
+  - `docs/manual/README.md` 作为手册入口，提供分组导航、27 个示例与 31 份设计文档覆盖矩阵及写作约定；`docs/README.md` 与根 `README.md` 链接手册入口。
+  - 按模块、按功能编写教程页面：`getting-started`、`config`、`logging`、`i18n`、`validation`、`http`、`routing`、`apidoc`、`httpclient`、`database`、`redis`、`filesystem`、`cache`、`queue`、`schedule`、`auth`、`cookie`、`session`、`csrf`、`captcha`、`websocket`、`event`、`notification`、`view`、`console`、`make`、`utils`、`app`；每页包含能做什么、运行前准备、快速开始、功能分节、常见问题与相关链接，代码片段取自 `examples/`。
+  - 示例补缺与修复：`examples/config` 改用项目 `logging`；`examples/logging` 失败演示改为 `Warn` 以符合“无 `level=ERROR`”验收；`examples/http` 增加 `RequestID`/`AccessLog`/`BodyLimit`/`Timeout`；`examples/apidoc` 增加 `docs:generate` 命令模式；`examples/cache` 增加自定义驱动注册与 `ClearPrefix` 演示；`examples/schedule` 显式演示异步/同步模式；`examples/database` 修复单条创建与 Seeder 同为 `WithSeed(42)` 导致的邮箱唯一约束冲突；`examples/filesystem` 移除过时未实现注释；`examples/redis` 增加 Lua `Eval` 演示；`examples/cookie` 增加加密 Cookie 读取端点。
+  - `docs/manual.md` 状态改为 `已实现`；阶段 33 任务表迁入 `docs/archive/tasks-completed.md`。
+
+### 验证
+
+- `go build ./examples/...`；`go vet ./examples/...`；`test -z "$(gofmt -l .)"`。
+- 手册结构/覆盖/链接：`page_check` 全部页面通过、`coverage_check` 通过、`link_check` 无断链、`! grep -l '^> 状态：草稿' docs/*.md`。
+- 示例命令与测试按 T159–T165 各任务验收执行并记录：`examples/app` 测试、`examples/view` 模板测试、各服务示例 curl 断言、`examples/event`/`notification`/`utils`/`console` 运行断言。
+
 ## 1.26.0 - 2026-12-24
 
 ### 新增

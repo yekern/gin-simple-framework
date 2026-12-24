@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T158、T166–T169）
+# 已完成任务归档（T01–T169）
 
 > 状态：已废弃｜日期：2026-12-24
-> 说明：阶段 0–32 与阶段 34（T01–T158、T166–T169）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–34（T01–T169）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–32、34，T01–T158、T166–T169）
+（原 `docs/tasks.md` §3；阶段 0–34，T01–T169）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -50,10 +50,11 @@ API 文档：  T151 routing 路由文档元数据 → T152 DTO Schema 反射 →
           → T154 配置/Scalar/运行时挂载 → T155 docs:generate CLI → T156 示例/文档/CHANGELOG 收尾
 API 文档装配：T157 apidoc 接入 app 装配（API_DOCS_* 配置即启用）
 显式模块装配：T158 app Options.Modules 显式启用可选模块（Database/Redis/Cache/Queue/Filesystem/APIDoc/WebSocket）
+开发者手册：T159 手册骨架/基础模块 → T160 HTTP 模块 → T161 数据基础 → T162 缓存/队列/调度 → T163 安全模块 → T164 扩展模块 → T165 工具与骨架/收尾（阶段 33）
 轻量 HTTP 客户端：T166 核心/JSON 便捷方法 → T167 Request 构建器 → T168 超时/重试/并发 → T169 示例/文档/CHANGELOG 1.26.0（阶段 34）
 ```
 
-## 历史任务清单（阶段 0–32、34）
+## 历史任务清单（阶段 0–34）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -441,6 +442,62 @@ API 文档装配：T157 apidoc 接入 app 装配（API_DOCS_* 配置即启用）
 |---|---|---|---|---|---|
 | T158 | `app.Options.Modules` 显式模块装配：`Database`/`Redis`/`Cache`/`Queue`/`Filesystem` 布尔开关与 `APIDoc`/`WebSocket` 指针选项；`readBuiltinConfigs(env, mods)` 只为启用模块读配置；依赖显式校验（Seeders/Jobs/QueueEvents/缓存队列 redis/database 驱动）；`App.WebSocket *websocket.Hub` 与 `websocket.Options`（Subprotocols/CheckOrigin/Logger）、`OnClose(hub.Close)`；未启用模块不读 env、不注册命令；examples/app、scaffold 双模板、app/scaffold/routes 测试同步；文档与 CHANGELOG（1.25.0）更新 | `app/app.go`、`app/modules.go`、`app/app_test.go`、`websocket/config.go`、`examples/app/cmd/app/main.go`、`examples/app/internal/routes/*`、`examples/app/app_test.go`、`scaffold/_template/app/cmd/app/main.go`、`scaffold/_template/mini/cmd/app/main.go`、`scaffold/scaffold_test.go`、`docs/**`、`CHANGELOG.md` | T157 | `go test -count=1 -v ./app -run '^(TestModulesAssembly\|TestAPIDocAssembly)$'`；`go test -count=1 ./app ./examples/app/... ./scaffold ./websocket`；`go build ./examples/app/...`；`go vet ./app ./websocket ./examples/app/...`；`test -z "$(gofmt -l app websocket examples/app scaffold)"` | 已完成 |
 
+### 阶段 33：用户开发者使用手册（T159–T165，已完成）
+
+设计依据：[`manual.md`](../manual.md)（已实现，2026-12-24）与审查记录 [`reviews/2026-12-24-manual-plan/review.md`](../reviews/2026-12-24-manual-plan/review.md)。按模块组逐页编写 `docs/manual/`，同步补齐示例缺口（Q2），每页按 `manual.md` §7 模板；示例运行与 `.env` 约定见 `manual.md` §7「运行约定」（在示例目录内 `cp .env.example .env` 后运行，用后删除；不能只以退出码 0 判定成功，必须断言预期输出且无 `level=ERROR`）。`docs/manual/README.md` 覆盖矩阵在各任务中增量补齐：只链接已创建页面，未写行先留纯文本，避免中间任务 `link_check` 失败。阶段 34（httpclient，T166–T169）已完成并归档；本阶段覆盖 27 个示例与 31 份设计文档（`docs/manual/httpclient.md` 由 T160 编写，`examples/httpclient` 无 `.env.example` 直接运行）。
+
+阶段 33 通用检查（任务行中的 `page_check` / `all_pages_check` / `coverage_check` / `redis_up` / `link_check` 先在本节定义后执行）：
+
+```bash
+page_check() {
+  for f in "$@"; do
+    for h in '## 能做什么' '## 运行前准备' '## 快速开始' '## 常见问题' '## 相关链接'; do
+      rg -q "^$h" "$f" || { echo "missing heading $h in $f"; return 1; }
+    done
+    rg -q '^## 功能：' "$f" || { echo "missing feature section in $f"; return 1; }
+    rg -q '^> 状态：已实现' "$f" || { echo "missing implemented status in $f"; return 1; }
+    local found=0
+    while IFS= read -r p; do
+      p=${p%/}
+      [ -e "$p" ] || { echo "missing example path $p in $f"; return 1; }
+      found=1
+    done < <(rg -o 'examples/[A-Za-z0-9_./-]+' "$f")
+    [ "$found" -eq 1 ] || { echo "missing examples reference in $f"; return 1; }
+  done
+}
+all_pages_check() {
+  for f in docs/manual/*.md; do
+    [ "$f" = docs/manual/README.md ] && continue
+    page_check "$f" || return 1
+  done
+}
+coverage_check() {
+  for d in examples/*/; do
+    n=$(basename "$d")
+    rg -q "examples/$n/" docs/manual/README.md || { echo "matrix missing example $n"; return 1; }
+  done
+  for m in config logging i18n validation web routing apidoc httpclient database schema sql-dialect redis cache captcha queue schedule auth cookie session csrf view notification event websocket filesystem console app scaffold make build utils; do
+    rg -q "$m\.md" docs/manual/README.md || { echo "matrix missing doc $m"; return 1; }
+  done
+}
+redis_up() {
+  command -v redis-cli >/dev/null 2>&1 && redis-cli -h 127.0.0.1 -p 6379 ping >/dev/null 2>&1
+}
+link_check() {
+  python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in fs if f.endswith('.md') for p in [os.path.join(r,f)] for s in [re.sub(r'\x60{3}.*?\x60{3}', '', open(p).read(), flags=re.S)] for s in [re.sub(r'\x60[^\x60\n]*\x60', '', s)] for t in re.findall(r'\]\(([^)#]+)', s) if not t.startswith(('http','mailto:')) and not os.path.exists(os.path.normpath(os.path.join(r,t)))]; print(bad); sys.exit(1 if bad else 0)"
+}
+```
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T159 | 手册骨架与基础模块：`docs/manual/README.md`（分组导航 + 覆盖矩阵骨架 + 写作约定）、`getting-started.md`、`config.md`、`logging.md`、`i18n.md`、`validation.md`；根 `README.md` 与 `docs/README.md` 链接手册入口；对照设计文档补 `examples/{config,logging,i18n,validation}` 缺口；页面按模板写好并实际运行命令 | `docs/manual/README.md`、`docs/manual/getting-started.md`、`docs/manual/config.md`、`docs/manual/logging.md`、`docs/manual/i18n.md`、`docs/manual/validation.md`、`examples/config/**`、`examples/logging/**`、`examples/i18n/**`、`examples/validation/**`、`README.md`、`docs/README.md` | T169 | `go build ./examples/config ./examples/logging ./examples/i18n ./examples/validation`；按运行约定逐个执行并断言输出：`(cd examples/config && cp .env.example .env && go run .)` 含 `配置已加载` 且无 `level=ERROR`；`(cd examples/logging && cp .env.example .env && go run .)`、`(cd examples/i18n && cp .env.example .env && go run .)` 退出 0 且无 `level=ERROR`；`(cd examples/validation && cp .env.example .env && go run .)` 含 `valid: ok` 且无 `level=ERROR`；删除临时 `.env`；`page_check docs/manual/getting-started.md docs/manual/config.md docs/manual/logging.md docs/manual/i18n.md docs/manual/validation.md`；`link_check`；`rg -n 'manual/README\.md' docs/README.md README.md`；`go vet ./examples/config ./examples/logging ./examples/i18n ./examples/validation`；`test -z "$(gofmt -l examples)"` | 已完成 |
+| T160 | HTTP 模块手册：`http.md`（web：封套/校验/中间件/CORS/资源路由/Without/Fallback）、`routing.md`（约束/命名路由/URL/Timeout/Match/原生路由）、`apidoc.md`（路由文档元数据/挂载/Scalar/`docs:generate`）、`httpclient.md`（构造选项/JSON 便捷方法/Request 构建器/幂等重试/非 2xx 错误，不读 `.env`）；补 `examples/{http,routing,apidoc}` 缺口并运行示例断言；`examples/httpclient` 无 `.env.example`，直接运行断言 | `docs/manual/http.md`、`docs/manual/routing.md`、`docs/manual/apidoc.md`、`docs/manual/httpclient.md`、`examples/http/**`、`examples/routing/**`、`examples/apidoc/**`、`examples/httpclient/**`、`docs/manual/README.md` | T159 | `go build ./examples/http ./examples/routing ./examples/apidoc ./examples/httpclient`；`(cd examples/httpclient && go run .)` 输出含 `GET 成功`、`POST 成功`、`自定义请求成功`、`重试后成功`、`非 2xx 响应`、`示例完成`，不出现 `top-secret` 且无 `level=ERROR`；服务示例按运行约定逐个在示例目录后台启动（`HTTP_PORT=18081` http、`18082` routing、`18083` apidoc），按页面 curl 断言（http：`POST /api/v1/users` 校验失败返回非 0 code 封套、`GET /api/v1/articles/1` 资源路由；routing：`GET /api/v1/users/abc` 返回 404、`GET /api/v1/ping`；apidoc：`GET /openapi.json` 含 `"openapi": "3.0.3"`、`GET /docs` 返回 200 HTML）后停进程并删除 `.env`；`page_check docs/manual/http.md docs/manual/routing.md docs/manual/apidoc.md docs/manual/httpclient.md`；`link_check`；`go vet ./examples/http ./examples/routing ./examples/apidoc ./examples/httpclient`；`test -z "$(gofmt -l examples)"` | 已完成 |
+| T161 | 数据基础手册：`database.md`（连接/迁移/Schema/SQL 方言/Factory/Faker/Seeder/DB 命令）、`redis.md`（连接管理/客户端/锁/Lua）、`filesystem.md`（local/S3/多磁盘/驱动注册）；修复 `examples/database` 重复 seed 导致 `users.email` UNIQUE 冲突的运行缺陷（`main.go` 与 `UserSeeder` 都使用 `WithSeed(42)`）；补对应示例缺口；Redis/S3 外部依赖在页面标明并提供默认路径 | `docs/manual/database.md`、`docs/manual/redis.md`、`docs/manual/filesystem.md`、`examples/database/**`、`examples/redis/**`、`examples/filesystem/**`、`docs/manual/README.md` | T159 | `go build ./examples/database ./examples/redis ./examples/filesystem`；`(cd examples/database && cp .env.example .env && go run .)` 输出含 `用户总数` 与 `count=21` 且无 `level=ERROR`；`(cd examples/filesystem && cp .env.example .env && go run .)` 输出含 `全部文件` 且无 `level=ERROR`；删除临时 `.env`；`redis_up` 成功时运行 `(cd examples/redis && cp .env.example .env && go run .)` 且无 `level=ERROR`，否则任务报告标注 SKIP（原因：本机 `redis-cli -h 127.0.0.1 -p 6379 ping` 失败）；`page_check docs/manual/database.md docs/manual/redis.md docs/manual/filesystem.md`；`link_check`；`go vet ./examples/database ./examples/redis ./examples/filesystem`；`test -z "$(gofmt -l examples)"` | 已完成 |
+| T162 | 缓存/队列/调度手册：`cache.md`（驱动/注册/Remember/原子操作/前缀清理）、`queue.md`（派发/Worker/重试/DLQ/事件/驱动）、`schedule.md`（Call/Job/Exec/同步异步/锁/命令）；`queue` 示例保持 Redis 驱动，页面给出 database 驱动接线指向 `examples/app`；对照文档审计缺口（cache 驱动矩阵、queue worker/DLQ、schedule 模式）并补示例或记录不适用理由 | `docs/manual/cache.md`、`docs/manual/queue.md`、`docs/manual/schedule.md`、`examples/cache/**`、`examples/queue/**`、`examples/schedule/**`、`docs/manual/README.md` | T159 | `go build ./examples/cache ./examples/queue ./examples/schedule`；`(cd examples/cache && cp .env.example .env && go run .)` 输出含 `缓存命中` 且无 `level=ERROR`；`(cd examples/schedule && cp .env.example .env && go run .)` 输出含 `schedule task succeeded` 且无 `level=ERROR`；删除临时 `.env`；`redis_up` 成功时 `(cd examples/queue && cp .env.example .env && go run .)` 输出含 `已派发`、后台启动 `go run . -worker` 断言日志含 `worker 启动` 后中断停止、除 `NOSCRIPT No matching script`（Lua 脚本缓存首次回退的已知日志）外无 `level=ERROR`，否则标注 SKIP；`page_check docs/manual/cache.md docs/manual/queue.md docs/manual/schedule.md`；`link_check`；`go vet ./examples/cache ./examples/queue ./examples/schedule`；`test -z "$(gofmt -l examples)"` | 已完成 |
+| T163 | 安全模块手册：`auth.md`（JWT Guard/Provider/RefreshStore 三种实现/多 Guard）、`cookie.md`、`session.md`（Store/Flash/轮换）、`csrf.md`、`captcha.md`（image/behavior）；补对应示例缺口；外部依赖（auth 的 Redis RefreshStore）在页面标明 | `docs/manual/auth.md`、`docs/manual/cookie.md`、`docs/manual/session.md`、`docs/manual/csrf.md`、`docs/manual/captcha.md`、`examples/auth/**`、`examples/cookie/**`、`examples/session/**`、`examples/csrf/**`、`examples/captcha/**`、`docs/manual/README.md` | T159 | `go build ./examples/auth ./examples/cookie ./examples/session ./examples/csrf ./examples/captcha`；服务示例按运行约定逐个在示例目录后台启动（cookie 18084、csrf 18085、session 18086、captcha 18087），按页面 curl 断言（Cookie `GET /theme` 返回 `"code":0` 与 `theme`；CSRF `GET /form` 取 token 后 `POST /submit`；Session 登录后带 Cookie `GET /me`；Captcha `GET /api/captcha` 后 `POST /api/login` 一次性校验）后停进程并删除 `.env`；`redis_up` 成功时 `(cd examples/auth && cp .env.example .env && go run .)` 无 `level=ERROR`，否则标注 SKIP；`page_check docs/manual/auth.md docs/manual/cookie.md docs/manual/session.md docs/manual/csrf.md docs/manual/captcha.md`；`link_check`；`go vet ./examples/auth ./examples/cookie ./examples/session ./examples/csrf ./examples/captcha`；`test -z "$(gofmt -l examples)"` | 已完成 |
+| T164 | 扩展模块手册：`websocket.md`（连接/心跳/慢客户端/房间广播）、`event.md`（精确/接口监听/ContinueOnError/队列监听）、`notification.md`（频道/收件箱/log）、`view.md`（视图名/布局 block/go:embed）；补对应示例缺口 | `docs/manual/websocket.md`、`docs/manual/event.md`、`docs/manual/notification.md`、`docs/manual/view.md`、`examples/websocket/**`、`examples/event/**`、`examples/notification/**`、`examples/view/**`、`docs/manual/README.md` | T159 | `go build ./examples/websocket ./examples/event ./examples/notification ./examples/view`；`(cd examples/event && go run .)`（无 `.env.example`）输出含 `监听器` 且无 `level=ERROR`；`(cd examples/notification && cp .env.example .env && go run .)` 输出含 `站内消息` 与 `unread=1` 且无 `level=ERROR`；`go test -count=1 -v ./examples/view -run '^TestTemplatesRender$'`；view（18088）/websocket（18089）按运行约定后台启动，curl 断言 `GET /` 返回 200 HTML、`GET /ws/echo` 带 WebSocket Upgrade 头返回 101 后停进程并删除 `.env`；`page_check docs/manual/websocket.md docs/manual/event.md docs/manual/notification.md docs/manual/view.md`；`link_check`；`go vet ./examples/websocket ./examples/event ./examples/notification ./examples/view`；`test -z "$(gofmt -l examples)"` | 已完成 |
+| T165 | 工具与骨架手册 + 阶段收尾：`console.md`、`make.md`、`utils.md`、`app.md`（`Options`/`Modules`/单二进制角色/JWT 手动接入）；补 `examples/{console,make,utils,app}` 缺口；若改动 `examples/app` 则同步 `scaffold/_template/app` 与 `TestTemplate` 计数；`docs/manual/README.md` 覆盖矩阵补齐 27 个示例与 31 份设计文档映射；`docs/manual.md` 状态 `已实现`；`docs/README.md` 挂 `docs/manual/README.md`；根 `README.md` 完成链接；`CHANGELOG.md`（1.27.0）；任务表迁入归档 | `docs/manual/console.md`、`docs/manual/make.md`、`docs/manual/utils.md`、`docs/manual/app.md`、`docs/manual/README.md`、`docs/manual.md`、`examples/console/**`、`examples/make/**`、`examples/utils/**`、`examples/app/**`、`scaffold/_template/app/**`、`scaffold/scaffold_test.go`、`README.md`、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`、`CHANGELOG.md` | T159–T164 | `go build ./examples/...`；`(cd examples/utils && go run .)` 输出含 `utils 示例` 且无 `level=ERROR`；`(cd examples/console && cp .env.example .env && go run . list)` 输出含 `greet`；`(cd examples/console && cp .env.example .env && go run . greet Alice)` 输出含 `Hello, Alice!`；删除临时 `.env`；`go test -count=1 -v ./examples/app/... -run '^Test'`；若改动 `examples/app` 则 `go test -count=1 -v ./scaffold -run '^TestTemplate$'` 通过；`coverage_check`；`all_pages_check`；`link_check`；`! grep -l '^> 状态：草稿' docs/*.md`；`go vet ./examples/...`；`test -z "$(gofmt -l .)"` | 已完成 |
+
 ### 阶段 34：轻量出站 HTTP 客户端（T166–T169，已完成）
 
 > 设计依据：[`httpclient.md`](../httpclient.md)（`已实现`，2026-12-24；Q-01～Q-04 按默认决策确认）。独立可选包：不读 `.env`、不进入 `app` 装配、不新增第三方依赖、不修改 `logging`/`web`；`examples/httpclient` 无 `.env.example`，直接在示例目录 `go run .`。
@@ -454,6 +511,7 @@ API 文档装配：T157 apidoc 接入 app 装配（API_DOCS_* 配置即启用）
 
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- 用户开发者使用手册：`docs/manual.md` 已实现（阶段 33，T159–T165 已完成并归档）。新增 `docs/manual/` 全部模块教程页与覆盖矩阵（27 个示例、31 份设计文档）；手册入口挂入 `docs/README.md` 与根 `README.md`；补齐示例缺口与修复（logging/config/http/apidoc/cache/schedule/database/filesystem/redis/cookie）；`CHANGELOG.md` 1.27.0。
 - HTTP 客户端：`docs/httpclient.md` 已实现（阶段 34，T166–T169 已完成并归档）。新增可选独立 `httpclient` 包（`Option`/`WithLogger`/`WithTimeout`/`WithRetry`、JSON 便捷方法 `Get`/`Post`/`Put`/`Patch`/`Delete`、`Request` 构建器 `NewRequest/Header/Query/JSON/Body/Do`、`*Error` 与展示 URL/512-rune 截断、幂等重试与固定退避、debug 日志、`HTTPClient`/`CloseIdleConnections`、nil 安全与并发安全）；不读环境变量、不进入 `app` 装配；`examples/httpclient` 可编译并运行；`docs/configuration.md` 补充不读环境变量；`CHANGELOG.md` 1.26.0。
 - 显式模块装配：`docs/app.md` 已实现（阶段 32，T158 已完成并归档）。新增 `app.Options.Modules`（Database/Redis/Cache/Queue/Filesystem bool、APIDoc/WebSocket 指针选项）与 `app/modules.go`；未启用模块不读取/校验 env 且 App 字段为 nil、不注册命令；依赖不隐式启用；WebSocket 可按 `Modules.WebSocket` 装配 `App.WebSocket` 并随 Close 关闭；examples/app 与 scaffold 双模板、测试、文档同步；`CHANGELOG.md` 1.25.0。
 - API 文档装配：`docs/apidoc.md` 已实现（阶段 31，T157 已完成并归档）。`apidoc` 按配置前缀进入 `app` 装配：任意 `API_DOCS_*` 键配置即启用，`app.New` 在 `opts.Routes` 之后自动 `apidoc.Mount` 并注册 `docs:generate`，新增 `app.Options.APIDoc` / `App.APIDoc`；未配置不读取、不挂载、不注册；`TestAPIDocAssembly` 覆盖禁用/启用/定制/UI=none/错误路径；`docs/apidoc.md`、`docs/app.md`、`docs/configuration.md`、`docs/console.md` 同步；`CHANGELOG.md` 1.24.0。

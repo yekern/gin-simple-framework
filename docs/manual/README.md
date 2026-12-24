@@ -49,13 +49,16 @@
 - [notification](notification.md)：频道注册、站内消息收件箱、日志频道与异步发送。
 - [view](view.md)：点分视图名、布局 block 独立编译、go:embed 与直接写 HTML。
 
-### 工具与骨架（待阶段 33 后续任务补齐）
+### 工具与骨架
 
-`console.md`、`make.md`、`utils.md`、`app.md`
+- [console](console.md)：命令定义与注册、参数/flag、退出码、内置帮助与框架自带命令。
+- [make](make.md)：11 类代码生成器、子包路径、迁移推导、只创建新文件与注册提示。
+- [utils](utils.md)：`str` 字符串、`collection` 切片与 map、`cast` 严格转换、`datetime` 时间。
+- [app](app.md)：`Options` 装配、显式 `Options.Modules`、单二进制角色、JWT 手动接入与自定义扩展。
 
 ## 页面索引与覆盖矩阵
 
-矩阵覆盖全部 27 个示例目录与 31 份模块设计文档。手册页一列只链接已创建的页面，未创建页面先写纯文本文件名；设计文档已存在，直接链接。
+矩阵覆盖全部 27 个示例目录与 31 份模块设计文档。设计文档已存在，直接链接。
 
 | 示例目录 | 手册页 | 设计文档 | 备注 |
 |---|---|---|---|
@@ -63,8 +66,8 @@
 | `examples/logging/` | [logging.md](logging.md) | [logging.md](../logging.md) | 日志 |
 | `examples/i18n/` | [i18n.md](i18n.md) | [i18n.md](../i18n.md) | 多语言 |
 | `examples/validation/` | [validation.md](validation.md) | [validation.md](../validation.md) | 校验与翻译 |
-| `examples/app/` | [getting-started.md](getting-started.md)（骨架入门）、`app.md` | [app.md](../app.md)、[scaffold.md](../scaffold.md)、[build.md](../build.md) | 单二进制骨架；`scaffold.md`/`build.md` 映射到入门与 `make.md` |
-| `examples/make/` | [getting-started.md](getting-started.md)（脚手架）、`make.md` | [make.md](../make.md)、[scaffold.md](../scaffold.md)、[build.md](../build.md) | 生成物汇总 |
+| `examples/app/` | [getting-started.md](getting-started.md)（骨架入门）、[app.md](app.md) | [app.md](../app.md)、[scaffold.md](../scaffold.md)、[build.md](../build.md) | 单二进制骨架；`scaffold.md`/`build.md` 映射到入门与 `make.md` |
+| `examples/make/` | [getting-started.md](getting-started.md)（脚手架）、[make.md](make.md) | [make.md](../make.md)、[scaffold.md](../scaffold.md)、[build.md](../build.md) | 生成物汇总 |
 | `examples/http/` | [http.md](http.md) | [web.md](../web.md) | `web.md` 拆为 `http.md` 与 `routing.md` |
 | `examples/routing/` | [routing.md](routing.md) | [routing.md](../routing.md)、[web.md](../web.md) | 路由 |
 | `examples/apidoc/` | [apidoc.md](apidoc.md) | [apidoc.md](../apidoc.md) | API 文档 |
@@ -84,8 +87,8 @@
 | `examples/event/` | [event.md](event.md) | [event.md](../event.md) | 事件 |
 | `examples/notification/` | [notification.md](notification.md) | [notification.md](../notification.md) | 通知 |
 | `examples/view/` | [view.md](view.md) | [view.md](../view.md) | 视图 |
-| `examples/console/` | `console.md` | [console.md](../console.md) | 命令行 |
-| `examples/utils/` | `utils.md` | [utils.md](../utils.md) | 工具包 |
+| `examples/console/` | [console.md](console.md) | [console.md](../console.md) | 命令行 |
+| `examples/utils/` | [utils.md](utils.md) | [utils.md](../utils.md) | 工具包 |
 
 ## 写作约定
 

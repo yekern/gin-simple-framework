@@ -1,10 +1,10 @@
 # 分片实现任务计划
 
-> 状态：已确认｜日期：2026-12-23
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（已完成模块均为 `已实现`；T01–T122 全部完成）
+> 状态：已确认｜日期：2026-12-24
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–24 模块均为 `已实现`；`notification`、`event` 已确认待开发；T01–T122 全部完成）
 > 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T122，阶段 0–24，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
-> 当前阶段：无（阶段 0–24 全部完成）；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：阶段 25 notification（T123–T126）、阶段 26 event（T127–T129）待开始；阶段 0–24 已完成；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
 
@@ -45,13 +45,36 @@
 
 已完成阶段：阶段 0–24（T01–T122），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
+待开始阶段：阶段 25 notification（T123–T126）、阶段 26 event（T127–T129），任务表见 §4。
+
 ## 4. 任务清单
 
-当前无未完成任务。新阶段在此按顺序追加小节与表格，列固定为：
+待开始阶段按顺序追加如下，列固定为：
 
 ```text
 | ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
 ```
+
+### 阶段 25：notification（消息通知 + 站内消息，T123–T126）
+
+> 设计依据：[`notification.md`](notification.md)（`已确认`）。频道化消息投递 + 站内消息收件箱；不进入 `app` 装配；`NOTIFICATION_*` 仅配置站内消息存储。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T123 | 配置与站内消息存储：`Config`/`ConfigFromEnv`（`NOTIFICATION_DB_CONNECTION` 空选默认连接、`NOTIFICATION_DB_TABLE=notifications`、空表名归一、非法表名记入 `env.Err()` 并回退）；`NewInbox` 校验表名、非 nil `DB`、连接解析；`CreateInboxTable`/`DropInboxTable`（`notifications` 表列与索引）；`StoredMessage`；`List`（按 `id DESC`、`UnreadOnly`、`Limit` 默认 20 上限 100、`Offset` 校验）、`UnreadCount`、`MarkRead`（只更新未读行、幂等返回行数）、`MarkAllRead`、`Delete`、`Data` JSON 往返与非法值报错、收件人隔离；SQLite 单元测试 + MySQL/PostgreSQL 集成用例按环境变量跳过 | `notification/config.go`、`notification/inbox.go`、`notification/config_test.go`、`notification/inbox_test.go` | 无 | `go test -count=1 -v ./notification -run '^TestConfig$'`；`go test -count=1 -v ./notification -run '^TestInbox$'`；`go test -count=1 -v ./notification -run '^TestDatabaseIntegration$'`（未设环境变量时 skip 并注明） | 待开始 |
+| T124 | 频道与通知发送：`Text`、`Messages`、`Notification[N]`、`Channel`、`NewChannel[N,R,M]`（名称 `^[a-z][a-z0-9_]*$`、重名/非法名与 nil `route`/`send` 由 `New` 返回错误）、`Notifier`/`New`/`Send`/`Channels`（先准备全部收件人并校验频道/载荷/路由，再按收件人顺序与频道注册顺序投递；缺省/nil/`route=false`/收件人类型不匹配跳过；未知频道、载荷类型不匹配、`Messages` 错误时不投递任何消息；投递首错停止且错误含频道名与收件人键；零收件人 no-op；nil 通知报错）、`InboxChannel`（`inbox` 名称、`Text` 载荷写入站内消息）；并发 `Send` | `notification/notification.go`、`notification/channel.go`、`notification/inbox.go`（频道部分）、`notification/channel_test.go`、`notification/send_test.go` | T123 | `go test -count=1 -v ./notification -run '^(TestChannel\|TestSend)$'`；`go test -race -count=1 ./notification -run '^TestSend$'` | 待开始 |
+| T125 | 日志频道：`LogChannel[N]`（`log` 名称、`Text` 载荷；nil logger 用 `slog.Default()`；Info 级记录 `component=notification`、`channel=log`、`recipient`/`type`/`title`/`body`/`link`；不访问数据库） | `notification/log.go`、`notification/log_test.go` | T124 | `go test -count=1 -v ./notification -run '^TestLogChannel$'` | 待开始 |
+| T126 | 收尾：`examples/notification` 编译通过（建表、发送、未读列表/计数、标记已读）；`docs/notification.md` 状态改 `已实现`；`docs/configuration.md` 新增 `NOTIFICATION_*` 汇总；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/notification/**`、`docs/notification.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T123–T125 | `go test -count=1 -v ./notification -run '^(TestConfig\|TestChannel\|TestSend\|TestInbox\|TestLogChannel)$'`；`go test -count=1 -v ./notification -run '^TestDatabaseIntegration$'`（未设环境变量时 skip 并注明）；`go build -o /dev/null ./examples/notification`；`go vet ./notification ./examples/notification`；`test -z "$(gofmt -l notification examples/notification)"` | 待开始 |
+
+### 阶段 26：event（事件分发与监听，T127–T129）
+
+> 设计依据：[`event.md`](event.md)（`已确认`）。进程内泛型事件分发与队列监听；不进入 `app` 装配；无环境变量配置。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T127 | 事件分发核心：`Listener`、`Listen[E]`、`ContinueOnError`（返回副本）、`Info`、`Dispatcher`、`New`（nil handler 校验）、`Dispatch`（精确类型/接口实现/`any` 匹配；注册顺序同步执行；首错停止；`ContinueOnError` 继续并 `errors.Join`；`nil` 事件返回 `ErrNilEvent`；`ctx` 原样传递；panic 不 recover）、`HasListeners`、`Listeners`（元数据副本）、nil 分发器安全；并发 `Dispatch` | `event/event.go`、`event/event_test.go` | 无 | `go test -count=1 -v ./event -run '^(TestListen\|TestDispatch\|TestListeners)$'`；`go test -race -count=1 ./event -run '^TestDispatch$'` | 待开始 |
+| T128 | 队列监听：`ListenQueued[E,J](q, func(E) J)` 在派发时调用 `q.Dispatch` 入队并返回队列错误；nil 队列由 `New` 拒绝；任务未注册返回队列错误；`ContinueOnError` 下入队失败不阻止后续监听 | `event/event.go`（队列监听部分）、`event/queue_test.go` | T127、T30 | `go test -count=1 -v ./event -run '^TestQueued$'` | 待开始 |
+| T129 | 收尾：`examples/event` 编译通过（精确/接口监听、`ContinueOnError`、`Listeners` 元数据）；`docs/event.md` 状态改 `已实现`；`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` 同步；全包测试与静态检查 | `examples/event/**`、`docs/event.md`、`docs/README.md`、`docs/tasks.md`、`CHANGELOG.md` | T127、T128 | `go test -count=1 -v ./event -run '^(TestListen\|TestDispatch\|TestListeners\|TestQueued)$'`；`go test -race -count=1 ./event -run '^TestDispatch$'`；`go build -o /dev/null ./examples/event`；`go vet ./event ./examples/event`；`test -z "$(gofmt -l event examples/event)"` | 待开始 |
 
 阶段全部完成后，把该阶段的标题、说明与任务表整段迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，§3 只保留一行完成记录。
 
@@ -104,6 +127,8 @@ python3 -c "import os,re,sys; bad=[(p,t) for r,_,fs in os.walk('docs') for f in 
 ## 7. 当前进度
 
 - 全部任务（T01–T122，阶段 0–24）已完成；任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+- 阶段 25 notification（T123–T126）待开始；设计文档 [`notification.md`](notification.md) 已确认。
+- 阶段 26 event（T127–T129）待开始；设计文档 [`event.md`](event.md) 已确认。
 - 阶段 24（`gsf build`）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 阶段 23（view）已完成（任务表已迁入归档）；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)。
 - 新需求流程：先确认设计文档（`docs/<module>.md`）→ 在本文件追加阶段任务 → 逐任务验收 → 阶段完成后迁入归档。

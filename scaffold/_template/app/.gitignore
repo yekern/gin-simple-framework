@@ -17,6 +17,7 @@ storage/
 
 # Build / test artifacts
 /bin/
+build/
 *.test
 *.out
 coverage.out

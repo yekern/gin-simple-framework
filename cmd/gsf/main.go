@@ -33,7 +33,7 @@ func newRootCommand(version string) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.SetVersionTemplate("gsf {{.Version}}\n")
-	root.AddCommand(newNewCommand(), newMakeCommand())
+	root.AddCommand(newNewCommand(), newMakeCommand(), newBuildCommand())
 	return root
 }
 

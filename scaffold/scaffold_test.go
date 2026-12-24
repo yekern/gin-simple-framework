@@ -353,7 +353,7 @@ func TestTemplate(t *testing.T) {
 		}
 
 		gitignore := readTemplate(t, templateRootApp, ".gitignore")
-		for _, want := range []string{".env", "storage/"} {
+		for _, want := range []string{".env", "storage/", "build/"} {
 			if !strings.Contains(gitignore, want) {
 				t.Errorf("full .gitignore missing %q:\n%s", want, gitignore)
 			}
@@ -410,7 +410,7 @@ func TestTemplate(t *testing.T) {
 			}
 		}
 		gitignore := readTemplate(t, templateRootMini, ".gitignore")
-		for _, want := range []string{".env", "storage/"} {
+		for _, want := range []string{".env", "storage/", "build/"} {
 			if !strings.Contains(gitignore, want) {
 				t.Errorf(".gitignore missing %q:\n%s", want, gitignore)
 			}

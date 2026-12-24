@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -106,6 +107,10 @@ func newConn(wsConn *gorilla.Conn, ctx context.Context, cancel context.CancelFun
 		closeDone:   make(chan struct{}),
 	}
 	wsConn.SetReadLimit(cfg.ReadLimit)
+	_ = wsConn.SetReadDeadline(time.Now().Add(cfg.PongWait))
+	wsConn.SetPongHandler(func(string) error {
+		return wsConn.SetReadDeadline(time.Now().Add(cfg.PongWait))
+	})
 	wsConn.SetCloseHandler(func(code int, text string) error {
 		msg := gorilla.FormatCloseMessage(code, "")
 		_ = wsConn.WriteControl(gorilla.CloseMessage, msg, time.Now().Add(cfg.WriteTimeout))
@@ -344,6 +349,10 @@ func (c *Conn) readError() error {
 
 func (c *Conn) readPump() {
 	for {
+		if err := c.ws.SetReadDeadline(time.Now().Add(c.cfg.PongWait)); err != nil {
+			c.handleReadError(err)
+			return
+		}
 		messageType, data, err := c.ws.ReadMessage()
 		if err != nil {
 			c.handleReadError(err)
@@ -371,6 +380,11 @@ func (c *Conn) handleReadError(err error) {
 		c.terminate(0, "", false, &CloseError{Code: CloseMessageTooBig, Text: "read limit exceeded"})
 		return
 	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		c.terminate(CloseGoingAway, "heartbeat timeout", true, fmt.Errorf("websocket: heartbeat timeout: %w: %w", err, ErrClosed))
+		return
+	}
 	var closeErr *gorilla.CloseError
 	if errors.As(err, &closeErr) && closeErr.Code != gorilla.CloseAbnormalClosure {
 		c.terminate(0, "", false, &CloseError{Code: closeErr.Code, Text: closeErr.Text})
@@ -380,6 +394,8 @@ func (c *Conn) handleReadError(err error) {
 }
 
 func (c *Conn) writePump() {
+	ticker := time.NewTicker(c.cfg.PingInterval)
+	defer ticker.Stop()
 	for {
 		if c.closed.Load() {
 			return
@@ -387,6 +403,17 @@ func (c *Conn) writePump() {
 		select {
 		case <-c.ctx.Done():
 			return
+		case <-ticker.C:
+			if c.closed.Load() {
+				return
+			}
+			if err := c.ws.WriteControl(gorilla.PingMessage, nil, time.Now().Add(c.cfg.WriteTimeout)); err != nil {
+				if errors.Is(err, gorilla.ErrCloseSent) {
+					return
+				}
+				c.terminate(0, "", false, fmt.Errorf("websocket: ping failed: %w: %w", err, ErrClosed))
+				return
+			}
 		case out := <-c.send:
 			if c.closed.Load() {
 				c.completePending()

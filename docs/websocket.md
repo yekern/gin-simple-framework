@@ -225,7 +225,7 @@ var (
 
 ### 连接生命周期与上下文
 
-- 包内部为每条连接启动读泵与写泵：读泵独占底层读取（处理控制帧、分发数据消息），写泵独占底层写入（数据消息、Ping、Close 帧）。业务侧 `Read`/`ReadJSON` 从内部有界接收队列（容量 16 条）取消息；队列满时读泵暂停读取形成背压。
+- 包内部为每条连接启动读泵与写泵：读泵独占底层读取（处理控制帧、分发数据消息）；写泵负责数据消息与 Ping，Close 帧由终止路径或 `CloseHandler` 通过 gorilla 允许并发调用的 `WriteControl` 写出，底层写互斥由 gorilla 保证。业务侧 `Read`/`ReadJSON` 从内部有界接收队列（容量 16 条）取消息；队列满时读泵暂停读取形成背压。
 - `Conn.Context()` 从握手请求上下文派生并可取消：对端关闭、心跳超时、读写错误、慢客户端、`Conn.Close`、`Hub.Close` 都会取消；`HandlerFunc` 执行前 `c.Request` 的上下文被替换为该连接上下文，因此 `logging.From(c.Request.Context())` 可用且随连接结束取消。
 - `HandlerFunc` 返回时：返回 `nil` 且连接未关闭 → 以 `1000` 关闭；返回 error → 记录 error 日志并以 `1011` 关闭；发生 panic → 包内 recover、记录 error 与堆栈、以 `1011` 关闭（不交给 `web.Recovery`，避免向已劫持的连接写响应）。
 - 升级后的连接不再属于 `http.Server` 的活跃请求，`web.Server.Run` / `http.Server.Shutdown` 不会关闭也不会等待它们；应用必须在停机时调用 `hub.Close()`（示例在 `ctx.Done()` 时关闭）。`Hub.Close()` 之后到达的新升级请求在升级前返回 `ErrClosed`。

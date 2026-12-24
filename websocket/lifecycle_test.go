@@ -3,10 +3,13 @@ package websocket
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	gorilla "github.com/gorilla/websocket"
 
 	"github.com/yekern/gin-simple-framework/routing"
 	"github.com/yekern/gin-simple-framework/web"
@@ -242,6 +245,95 @@ func TestLifecycle(t *testing.T) {
 		}
 		if err := <-results; err != nil {
 			t.Fatalf("Close(1013): %v", err)
+		}
+	})
+
+	t.Run("close waits for pending write bounded by write timeout", func(t *testing.T) {
+		const (
+			writeTimeout = 500 * time.Millisecond
+			clientDelay  = 100 * time.Millisecond
+		)
+		hub, err := New(Config{
+			Logger:       discardLogger(),
+			SendBuffer:   1,
+			WriteTimeout: writeTimeout,
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		type result struct {
+			sendErr  error
+			closeErr error
+			elapsed  time.Duration
+		}
+		results := make(chan result, 1)
+		ready := make(chan struct{})
+		srv := newWSTestServer(t, func(engine *routing.Engine) {
+			engine.GET("/ws", hub.Handler(func(c *web.Context, conn *Conn) error {
+				sendErr := conn.Send(strings.Repeat("x", 4*1024*1024))
+				close(ready)
+				if sendErr != nil {
+					results <- result{sendErr: sendErr}
+					return nil
+				}
+				start := time.Now()
+				closeErr := conn.Close(CloseNormal, "")
+				results <- result{closeErr: closeErr, elapsed: time.Since(start)}
+				return nil
+			}))
+		})
+		client, _, err := dialWSTest(srv, "/ws", nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer client.Close()
+		if tcp, ok := client.UnderlyingConn().(*net.TCPConn); ok {
+			if err := tcp.SetReadBuffer(1024); err != nil {
+				t.Fatalf("set read buffer: %v", err)
+			}
+		}
+		select {
+		case <-ready:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for server send")
+		}
+		time.Sleep(clientDelay)
+
+		var dataMessages int
+		var closeErr *gorilla.CloseError
+		for {
+			if err := client.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatalf("set read deadline: %v", err)
+			}
+			mt, _, err := client.ReadMessage()
+			if err == nil {
+				if mt == gorilla.TextMessage {
+					dataMessages++
+				}
+				continue
+			}
+			var ce *gorilla.CloseError
+			if errors.As(err, &ce) {
+				closeErr = ce
+				break
+			}
+			t.Fatalf("client read error = %v, want close 1000", err)
+		}
+		if closeErr.Code != CloseNormal {
+			t.Fatalf("close code = %d, want 1000", closeErr.Code)
+		}
+		if dataMessages != 1 {
+			t.Fatalf("received %d data messages, want 1", dataMessages)
+		}
+		res := <-results
+		if res.sendErr != nil || res.closeErr != nil {
+			t.Fatalf("Send/Close errors = (%v, %v), want nil", res.sendErr, res.closeErr)
+		}
+		if res.elapsed < clientDelay/2 {
+			t.Fatalf("Close returned after %v, expected it to wait for the pending write", res.elapsed)
+		}
+		if res.elapsed > 3*writeTimeout {
+			t.Fatalf("Close took %v, expected a bound near WriteTimeout %v", res.elapsed, writeTimeout)
 		}
 	})
 

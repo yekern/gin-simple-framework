@@ -42,9 +42,12 @@
 - [csrf](csrf.md)：签名 Cookie 双提交保护、表单/请求头 token、Rotate。
 - [captcha](captcha.md)：图片验证码与行为验证码、一次性校验、缓存存储与配置。
 
-### 扩展（待阶段 33 后续任务补齐）
+### 扩展
 
-`websocket.md`、`event.md`、`notification.md`、`view.md`
+- [websocket](websocket.md)：连接升级、文本/JSON 读写、心跳、慢客户端、房间广播与关闭。
+- [event](event.md)：精确/接口监听、ContinueOnError、队列监听与监听器元数据。
+- [notification](notification.md)：频道注册、站内消息收件箱、日志频道与异步发送。
+- [view](view.md)：点分视图名、布局 block 独立编译、go:embed 与直接写 HTML。
 
 ### 工具与骨架（待阶段 33 后续任务补齐）
 
@@ -77,10 +80,10 @@
 | `examples/session/` | [session.md](session.md) | [session.md](../session.md) | 会话 |
 | `examples/csrf/` | [csrf.md](csrf.md) | [csrf.md](../csrf.md) | CSRF |
 | `examples/captcha/` | [captcha.md](captcha.md) | [captcha.md](../captcha.md) | 人机验证 |
-| `examples/websocket/` | `websocket.md` | [websocket.md](../websocket.md) | WebSocket |
-| `examples/event/` | `event.md` | [event.md](../event.md) | 事件 |
-| `examples/notification/` | `notification.md` | [notification.md](../notification.md) | 通知 |
-| `examples/view/` | `view.md` | [view.md](../view.md) | 视图 |
+| `examples/websocket/` | [websocket.md](websocket.md) | [websocket.md](../websocket.md) | WebSocket |
+| `examples/event/` | [event.md](event.md) | [event.md](../event.md) | 事件 |
+| `examples/notification/` | [notification.md](notification.md) | [notification.md](../notification.md) | 通知 |
+| `examples/view/` | [view.md](view.md) | [view.md](../view.md) | 视图 |
 | `examples/console/` | `console.md` | [console.md](../console.md) | 命令行 |
 | `examples/utils/` | `utils.md` | [utils.md](../utils.md) | 工具包 |
 

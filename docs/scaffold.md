@@ -18,6 +18,7 @@
 - `examples/app` 是单二进制应用骨架（`cmd/app` + 框架 `app` 包装配 + 目录约定），新项目手工复制后要逐处改 import 路径、`APP_NAME`、`go.mod`、`go.sum`、`.gitignore`，容易漏改或带错版本。
 - `go get` 无法初始化一个还不存在的项目：只写当前模块的 `go.mod`/`go.sum`，不创建目录和文件。
 - 完整复制 `examples/app` 不能开箱运行：它在 `Options.Modules` 显式启用 Database/Cache/Queue/Filesystem，并通过 `.env.example` 提供 SQLite + memory cache + database queue + local filesystem 配置（Redis 可选）且手动接入 JWT 示例，缺 `.env`（或 `JWT_SECRET` 等最小配置）时 `go run ./cmd/app --help` 初始化失败；`.env.example` 即最小配置。
+- 上线前检查：模板 `.env.example` 默认 `APP_ENV=local`、`APP_DEBUG=true` 便于本地调试；部署前把 `.env` 改为 `APP_ENV=production`、`APP_DEBUG=false`，关闭 gin 错误详情与 GORM SQL/Redis debug 输出（本地调试默认保留不改）。
 - 新需求（已实现，T68–T70）：默认 `gsf new` 改为完整版（复制 `examples/app` 的非测试文件，直接获得迁移/填充/队列/认证等完整能力），只有显式 `--mini` 才生成最小可运行骨架；T65–T67（cobra CLI）与 T71–T72（SQLite 默认栈）先行落地，T68 双模板、T69 `new --mini`、T70 文档收尾均已完成。
 - 配套认证改版（T71–T72 已完成，见 [auth.md](auth.md)）：`auth` 内置数据库 RefreshStore（表 `refresh_tokens`），`examples/app` 默认栈已切换为 SQLite + memory cache + database queue + local filesystem（Redis 可选、不默认启用）；完整版模板同步该默认栈，默认验收不需要 Redis/miniredis。
 - 缓存数据库驱动（已完成，见 [cache.md](cache.md)）：`cache` 新增内置 `database` 驱动与 `cache_entries` 迁移辅助；`examples/app` 与完整版模板增加 `20261223_create_cache_entries.go` 默认迁移（T74 时完整版模板为 21 个非测试文件 / 22 个内嵌文件 / 生成 23 个文件；T84–T85 删除 `internal/application` 后见 §6.1），默认 `CACHE_DRIVER=memory` 不变。

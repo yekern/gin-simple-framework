@@ -343,7 +343,7 @@ FILESYSTEM_PATH_STYLE=false
 | `QUEUE_NAME` | string | `default` | 默认队列名（未指定队列且作业未设置队列时使用） |
 | `QUEUE_REDIS_CONNECTION` | string | 未设置或空串时取 `redis.Manager` 默认连接 | 仅 `driver=redis`：使用的 Redis 命名连接，显式非空名称按名称解析 |
 | `QUEUE_DB_CONNECTION` | string | 未设置或空串时取 `database.Manager` 默认连接 | 仅 `driver=database`：使用的数据库命名连接，显式非空名称按名称解析 |
-| `QUEUE_DB_TABLE` | string | `queue_jobs` | 仅 `driver=database`：队列表名，只允许字母/数字/下划线 |
+| `QUEUE_DB_TABLE` | string | `queue_jobs` | 仅 `driver=database`：队列表名，只允许 `[A-Za-z_][A-Za-z0-9_]*`（字母或下划线开头，其余字母/数字/下划线） |
 | `QUEUE_MAX_ATTEMPTS` | int | `3` | 默认最大尝试次数（含首次）；必须 ≥1 |
 | `QUEUE_TIMEOUT` | duration | `60s` | 默认单次执行超时；必须 >0 |
 | `QUEUE_BACKOFF` | duration | `10s` | 默认重试前等待；必须 ≥0 |

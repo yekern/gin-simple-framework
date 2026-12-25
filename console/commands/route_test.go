@@ -227,12 +227,14 @@ func TestTable(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr=%q", code, errBuf)
 	}
 
+	// Root UseNamed registered before Build applies to every routing route
+	// (middleware is resolved from the final root/group scope at Build time).
 	want := strings.Join([]string{
 		"METHOD    PATH    NAME         MIDDLEWARE",
-		"GET       /users  users.index  -         ",
-		"POST      /users  users.store  -         ",
-		"GET,POST  /multi  -            -         ",
-		"*         /any    -            -         ",
+		"GET       /users  users.index  auth,log  ",
+		"POST      /users  users.store  auth,log  ",
+		"GET,POST  /multi  -            auth,log  ",
+		"*         /any    -            auth,log  ",
 		"GET       /both   both         auth,log  ",
 		"",
 	}, "\n")

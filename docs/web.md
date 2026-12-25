@@ -292,7 +292,7 @@ func (s *Server) Shutdown(ctx context.Context) error
 - `ReadTimeout` 约束读取完整请求（请求头 + 请求体）的时长，填补慢速请求体不受 `ReadHeaderTimeout` 约束的缺口；`HTTP_READ_TIMEOUT` 默认 30s。
 - `Run(ctx)`：先 `net.Listen`（端口占用等错误直接返回）→ `Serve(ctx, ln)`；`Serve` 在开始监听前检查 handler 是否实现 `interface{ Build() error }`（如 `*routing.Engine`），返回错误则不监听、不调用 Serve；然后注册 `SIGINT/SIGTERM`（只有 `Run` 注册；`Serve` 仅响应 ctx）→ 服务；收到取消后停止接收新请求，最多等 `ShutdownTimeout` 让在途请求结束；超时则强制 `Close` 并返回错误；全部正常结束返回 nil；日志带 `component=http`。测试用 `Serve(ctx, ln)` 可安全用 `ctx` 取消并获取 `ln.Addr()`，不需要发进程信号。
 - `Shutdown(ctx)` 直接转发底层 `http.Server.Shutdown`；`Server.Server` 字段可访问标准库 `*http.Server`。
-- 不设置默认 `WriteTimeout`（上传/流式响应可能较长）；`ServerConfig` 没有 `WriteTimeout` 字段，需要时通过嵌入的 `Server.Server.WriteTimeout` 设置。
+- 不设置默认 `WriteTimeout`（`http.Server` 默认 `0` = 不启用；上传/流式响应可能较长）；`ServerConfig` 没有 `WriteTimeout` 字段，需要时通过嵌入的 `*http.Server` 设置（如 `srv.Server.WriteTimeout = 30 * time.Second`）。
 - 不在库里调用 `os.Exit`。
 
 ## 文件布局

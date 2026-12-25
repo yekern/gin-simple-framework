@@ -212,9 +212,11 @@ config/
 | `.env` 文件 | 文件不存在忽略；格式错误报文件与行号；注释/引号/export 正常；List 拆分去空 | `go test ./config -run TestEnvFile` |
 | Group 分组 | `env.Group("HTTP_").Int("PORT", ...)` 读 `HTTP_PORT`；未设置回退默认；非法值在根 `env.Err()` 中体现且键名为完整 key；空 prefix 等价根 Env；分组不修改根 Env | `go test ./config -run TestGroup` |
 | 全局 App 配置 | `AppFromEnv` 读 `APP_NAME`/`APP_ENV`/`APP_DEBUG`/`APP_TIMEZONE`/`APP_LOCALE`/`APP_FALLBACK_LOCALE` 与默认值；`APP_TIMEZONE=PRC` 归一为 `Asia/Shanghai`、空回退默认；`APP_ENV`/`APP_LOCALE`/`APP_FALLBACK_LOCALE` 为空回退默认；各子系统 `ConfigFromEnv` 用同一值和默认 | `go test ./config -run TestApp` |
-| 调试开关 | `APP_DEBUG` 为唯一调试开关：web/database/redis 的 `Config.Debug` 取自 `config.AppFromEnv(env).Debug`；`LOG_LEVEL` 独立控制日志最低级别（默认 `info`），不随 `APP_DEBUG` 改变；不再读取 `HTTP_MODE`、`DB_LOG_SQL_VALUES` | 各组件 `TestConfigDebug` / 代码审查 |
-| 最小化配置 | 各示例的 `.env.example` 只包含启动必需/本部署差异项，其余键注释或省略并指向模块文档；模块文档的配置表列出完整键与默认值；`app` 只为 `Options.Modules` 启用的模块读取/校验对应键（未启用时不读取也不校验，残留键被忽略）；空环境变量下各 `ConfigFromEnv` 仅对真正的 `Require` 项报错 | 审查示例 `.env.example` + 各组件配置默认值测试（`logging`/`cache`/`queue`/`schedule`/`filesystem`/`auth` 的 `TestConfig`，`web` 的 `TestServer`/`TestCORS`，`database`/`redis` 的 `TestConfigSingle`，`config` 的 `TestApp`） |
-| 组件配置 | 组件 `ConfigFromEnv(env)` 读取默认值与非法值；非法值在 `env.Err()` 中体现 | 各组件测试 |
+| 调试开关 | `APP_DEBUG` 为唯一调试开关：web/database/redis 的 `Config.Debug` 取自 `config.AppFromEnv(env).Debug`；`LOG_LEVEL` 独立控制日志最低级别（默认 `info`），不随 `APP_DEBUG` 改变；不再读取 `HTTP_MODE`、`DB_LOG_SQL_VALUES` | `go test -count=1 -v ./web -run '^TestServer$'`；`go test -count=1 -v ./database ./redis -run '^TestConfigSingle$'`；`go test -count=1 -v ./logging -run '^TestConfig$'`；`go test -count=1 -v ./routing -run '^TestConfigDebug$'` |
+| 最小化配置 | 各示例的 `.env.example` 只包含启动必需/本部署差异项，其余键注释或省略并指向模块文档；模块文档的配置表列出完整键与默认值；`app` 只为 `Options.Modules` 启用的模块读取/校验对应键（未启用时不读取也不校验，残留键被忽略）；空环境变量下各 `ConfigFromEnv` 仅对真正的 `Require` 项报错 | `go test -count=1 -v ./examples/app ./examples/app/internal/routes -run '^(TestMinimalConfig\|TestAuthOptional)$'`；`go test -count=1 -v ./app -run '^TestModulesAssembly$'`；`go test -count=1 -v ./logging ./cache ./queue ./schedule ./filesystem ./auth -run '^TestConfig$'`；`go test -count=1 -v ./database ./redis -run '^TestConfigSingle$'`；`go test -count=1 -v ./web -run '^(TestServer\|TestCORS)$'`；`go test -count=1 -v ./config -run '^TestApp$'` |
+| 组件配置 | 组件 `ConfigFromEnv(env)` 读取默认值与非法值；非法值在 `env.Err()` 中体现（解析/语义错误） | `go test -count=1 -v ./logging ./cache ./queue ./schedule ./filesystem ./auth -run '^TestConfig$'`；`go test -count=1 -v ./database ./redis -run '^TestConfigSingle$'`；`go test -count=1 -v ./web -run '^(TestServer\|TestCORS)$'` |
+
+> 实测（2026-12-25，T186 收尾）：`go test -count=1 -v ./config -run '^(TestEnvPrecedence|TestEnvTypes|TestEnvErrors|TestEnvFile|TestGroup|TestApp|TestEnvHas)$'` 全部 PASS；全量 `go test -count=1 ./...` 通过（含上述组件配置默认值与 `TestMinimalConfig`/`TestModulesAssembly` 用例），细节见最终验收记录。
 
 ### 验收（显式模块装配）
 

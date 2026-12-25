@@ -23,7 +23,7 @@
 - CLI 改为子命令树：
 
   ```text
-  gsf new [--module path] [--no-tidy] <dir>
+  gsf new [--module path] [--no-tidy] [--mini] <dir>
   gsf make <kind> <Name> [...flags]
   gsf build [--package path] [--os goos] [--arch goarch] [--target os/arch]... [-o path] [--version string]
   ```
@@ -214,7 +214,7 @@ func Make(opts MakeOptions) (*MakeResult, error)
 
 ```text
 gsf
-├── new [--module path] [--no-tidy] <dir>
+├── new [--module path] [--no-tidy] [--mini] <dir>
 ├── make
 │   ├── model <Name>
 │   ├── migration [--create table|--table table] <name>
@@ -231,7 +231,7 @@ gsf
 ```
 
 - root 命令设置 `Version` 并自定义版本模板为 `gsf <version>`；设置 `SilenceUsage`/`SilenceErrors`，由入口统一输出与映射退出码。
-- `new` 子命令：`Args` 恰好 1 个位置参数；`--module`、`--no-tidy` 不变；成功输出保持 `created <dir> (<n> files)` + `next: cd <dir> && go run ./cmd/app`。
+- `new` 子命令：`Args` 恰好 1 个位置参数；`--module`、`--no-tidy` 不变，新增 `--mini`（默认 false=完整版，透传 `scaffold.Options.Mini`）；成功输出保持 `created <dir> (<n> files)` + 按模式输出 next：完整版 `next: cd <dir> && cp .env.example .env && go run ./cmd/app`，`--mini` `next: cd <dir> && go run ./cmd/app`。
 - `make` 父命令：`RunE` 打印子命令帮助（`gsf make` / `gsf make --help` 退出 0）；`Args` 拒绝多余位置参数并返回未知生成类型的用法错误（退出码 2）。
 - 每个生成器子命令：`Use: "<kind> <Name>"`、`Short` 描述、`Args` 恰好 1 个位置参数；`RunE` 调用共享 `runMake`。
 - `migration` 子命令：`--create`、`--table`（pflag，允许写在位置参数前后）；二者互斥在命令参数校验中检查（用法错误退出码 2）。
@@ -258,7 +258,7 @@ gsf
 | 运行错误（找不到 `go.mod`、名字/子包非法、前置文件缺失、目标已存在、生成器其他错误） | stderr：`error: <消息>`（不打印 usage） | 1 |
 | 成功 | stdout：`created <路径>` + 可选 `next: <提示>` | 0 |
 
-用法错误消息保留中文提示（例如 `用法: gsf make model <Name>`、`用法: gsf new [--module path] [--no-tidy] <dir>`）；`--create` 与 `--table` 同时使用时提示 `--create 与 --table 不能同时使用`。`Args`/flag 解析错误统一归为用法错误；`RunE` 内生成器返回的错误归为运行错误。用法错误同时输出出错命令的 usage；运行错误不输出 usage；`gsf make` 无参数与 `gsf make --help` 均输出子命令帮助并退出 0。
+用法错误消息保留中文提示（例如 `用法: gsf make model <Name>`、`用法: gsf new [--module path] [--no-tidy] [--mini] <dir>`）；`--create` 与 `--table` 同时使用时提示 `--create 与 --table 不能同时使用`。`Args`/flag 解析错误统一归为用法错误；`RunE` 内生成器返回的错误归为运行错误。用法错误同时输出出错命令的 usage；运行错误不输出 usage；`gsf make` 无参数与 `gsf make --help` 均输出子命令帮助并退出 0。
 
 ### 依赖边界
 

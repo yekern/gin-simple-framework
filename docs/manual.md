@@ -113,7 +113,7 @@ docs/manual/
 - 缺口判断标准：设计文档公开的核心 API 在示例中至少有可运行的调用；次要选项可只写手册代码片段并标注来源。
 - 补示例遵循既有约定：示例统一使用项目 `logging` 组件、默认免外部服务优先、不改已实现模块行为；若必须改框架代码，先停并回报，不夹带。
 - 示例改动后跑对应 `go build` 与 `go vet`；若涉及测试文件改动，再跑对应包测试。
-- 已知缺陷：`examples/database` 当前自身运行失败——`main.go` 用 `WithSeed(42)` 创建用户后，`seeders.UserSeeder` 用同一 seed 再生成 20 条，首条 `users.email` 触发 UNIQUE 冲突（`填充失败`），但因示例以日志报错并返回 0 而被退出码掩盖；T161 负责修复并以输出 `用户总数 count=21`、无 `level=ERROR` 作为验收。
+- 已修复（T161）：`examples/database` 不再先用 `WithSeed(42)` 建用户再让 `UserSeeder` 用同一 seed 批量创建 20 条；当前运行正常输出 `用户总数 count=21` 且无 `level=ERROR`。
 - 若补齐缺口改动 `examples/app`，必须同步 `scaffold/_template/app` 并跑 `scaffold` 模板测试（`TestTemplate` 校验两边非测试文件一致）。
 
 ## 9. 未决问题（已确认）

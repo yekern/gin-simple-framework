@@ -191,7 +191,7 @@ auth/ policy/ cookie/ session/ csrf/ captcha/ filesystem/ event/ notification/ v
 str/ collection/ cast/ datetime/   业务工具包
 cmd/gsf/  scaffold/                CLI 与项目脚手架（内嵌模板）
 docs/                              模块设计文档、配置汇总、任务归档与用户开发者使用手册
-examples/                          28 个可运行示例；examples/app 为单二进制骨架
+examples/                          28 个示例目录（27 个可运行，examples/make 为生成物汇总）；examples/app 为单二进制骨架
 ```
 
 ## 构建与部署
@@ -279,7 +279,7 @@ gsf build --version v1.2.3 -o dist/myapp    # 显式版本与输出路径（-o �
 | [`docs/scaffold.md`](docs/scaffold.md) | `gsf new` 双模板、文件计数与生成规则 |
 | [`docs/make.md`](docs/make.md) | `gsf make` 11 类生成器、子包路径与注册提示 |
 | [`docs/build.md`](docs/build.md) | `gsf build` 参数、产物命名、版本注入与错误契约 |
-| [`docs/archive/tasks-completed.md`](docs/archive/tasks-completed.md) | 阶段 0–35（T01–T172）已完成任务归档 |
+| [`docs/archive/tasks-completed.md`](docs/archive/tasks-completed.md) | 阶段 0–36（T01–T186）已完成任务归档 |
 
 ## 开源组件与许可证
 

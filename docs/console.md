@@ -278,7 +278,7 @@ func Usagef(format string, args ...any) error
 - 命令用 `c.Line` / `c.Linef` / `c.Table` 写 stdout，用 `c.Error` / `c.Errorf` 写 stderr；返回错误后 `Run` 统一写 stderr；
 - 取消：`ctx` 被取消不强制杀进程；命令自行响应 `ctx.Done()` 并返回（通常 `return ctx.Err()`）；`Run` 看到 `errors.Is(err, context.Canceled)` 返回 130 且不再打印；`context.DeadlineExceeded` 按普通错误（退出码 1）；
 - 不 recover panic：panic 直接暴露堆栈（由运行时输出）；需要自定义退出的命令返回 `Exitf`/`Exit`；
-- `Table` 不做颜色/宽字符对齐（按字节宽度），仅用于简单文本表格。
+- `Table` 按 `utf8.RuneCountInString` 的 rune 数左对齐、列间两个空格，不做颜色，也不处理 CJK 等宽字符的终端显示宽度，仅用于简单文本表格。
 
 ## 文件布局
 
@@ -335,7 +335,7 @@ console/commands/
 | flag | 标准库 `flag`；写在位置参数前；`-h`/`--help` 查看用法；不自定义简写 |
 | 内置入口 | `help`、`list`、`--version`；无参数打印帮助退出 0；无默认命令 |
 | 签名 | `New(name, version, logger)`；`Execute(ctx, args) error`；`Run(ctx, args) int` |
-| 退出码 | 0 成功；1 普通错误；2 用法错误（未知命令/flag/Usagef）；130 命令返回 error 满足 `errors.Is(err, context.Canceled)` 或因 `ctx.Err()==context.Canceled` 中断；`ExitError` 自定义 |
+| 退出码 | 0 成功；1 普通错误；2 用法错误（未知命令/flag/Usagef）；130 仅当命令返回 error 满足 `errors.Is(err, context.Canceled)`（`Run` 不按 `ctx.Err()` 推断；`serve`/`queue:work`/`schedule:work` 收到 SIGINT/SIGTERM 后正常返回时退出 0）；`ExitError` 自定义 |
 | 日志 | 复用传入 `*slog.Logger`，命令 `ctx` 里 `component=console`、`command=<name>`；命令内 `logging.From(ctx)` |
 | 输出 | `Line/Linef/Error/Errorf/Table`；纯文本无颜色/交互/进度条 |
 | 框架命令 | `console/commands` 提供 `serve`、`route:list`、`db:migrate`、`db:migrate:rollback`、`db:migrate:status`、`db:seed`、`queue:work`、`schedule:run`、`schedule:work`，按需注册 |

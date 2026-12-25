@@ -169,7 +169,7 @@ func ConfigFromEnv(env *config.Env) Config
 | `QUEUE_NAME` | `default` | 派发未指定队列、作业也没写 `JobOptions().Queue` 时使用的队列名 |
 | `QUEUE_REDIS_CONNECTION` | 未设置或空串时取 `redis.Manager` 默认连接 | 仅 `driver=redis` 使用；从 `redis.Manager.Client(name)` 取连接，显式非空名称按名称解析（例子用 `queue` 连接的 DB 2） |
 | `QUEUE_DB_CONNECTION` | 未设置或空串时取 `database.Manager` 默认连接 | 仅 `driver=database` 使用；从 `database.Manager.DB(name)` 取连接，显式非空名称按名称解析 |
-| `QUEUE_DB_TABLE` | `queue_jobs` | 仅 `driver=database` 使用；队列表名（只允许字母/数字/下划线，非法名称在 `Open` 报错） |
+| `QUEUE_DB_TABLE` | `queue_jobs` | 仅 `driver=database` 使用；队列表名（`[A-Za-z_][A-Za-z0-9_]*`，字母或下划线开头，其余字母/数字/下划线；非法名称在 `Open` 报错） |
 | `QUEUE_MAX_ATTEMPTS` | `3` | 作业未设置 `Tries` 时的最大尝试次数（包含首次） |
 | `QUEUE_TIMEOUT` | `60s` | 作业未设置 `Timeout` 时的单次执行超时 |
 | `QUEUE_BACKOFF` | `10s` | 作业未设置 `Backoff` 时的重试前等待 |

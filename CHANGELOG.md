@@ -2,6 +2,50 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.29.0 - 2026-12-25
+
+### 新增
+
+- **HTTP 默认防护（阶段 36，T173）**：`HTTP_READ_TIMEOUT`（默认 30s，写入 `http.Server.ReadTimeout`）；`HTTP_BODY_LIMIT`（默认 1048576 字节，`0` 禁用，负值/非法值记 `env.Err()` 并回退默认）经 `web.Config.BodyLimit` 挂入 `app.New` 默认根链；四个 `HTTP_*_TIMEOUT` 键的 `0`/负值记入 `env.Err()`（`must be positive`）并回退默认，无法解析的非法值由解析记为 `invalid duration` 并回退默认；`web.NewServer` 原样写入显式值（含 `0`）不再静默替换为默认。
+- **WebSocket 停机等待（T176）**：`WEBSOCKET_SHUTDOWN_TIMEOUT`（默认 5s，`<=0` 记 `env.Err()` 回退默认）；`Hub.Close` 以 `1001` 关闭连接后等待在途 handler 至多该时长（超时记 warn 返回），重复 `Close` 幂等；`App.Close` / `New` 失败回滚最先关闭 Hub（先于 `Options.Packages`/`Configure` 登记资源与 DB/Redis/Filesystem/日志）。
+- **CORS 语义错误前置（T183）**：`web.CORSConfigFromEnv` 将负 `MaxAge`、`*`+credentials、开启 `CORS_ALLOW_WILDCARD` 时多通配、非法来源写入 `env.Err()`（键名 `CORS_MAX_AGE`/`CORS_ALLOWED_ORIGINS`）并保留非法值供 `CORSConfig.Validate`/`web.CORS` 拒绝。
+
+### 修复与加固
+
+- **schedule Exec（T174）**：`cmd.WaitDelay=2s`；Unix 独立进程组 + 取消杀整组（新增 `schedule/exec_unix.go`，`ESRCH` 视为 `ErrProcessDone`；非 Unix 回退 `schedule/exec_other.go`）；取消/超时不再被孙进程持有管道拖住。stdout/stderr 改为流式：`Config.Output` 非 nil 时实时写入（`outputMu` 串行，写入错误并入失败原因），为 nil 时仅保留末尾 4 KiB 进失败 error（不再 `CombinedOutput` 全量入内存）。
+- **queue worker 优雅停机（T175）**：在途 job ctx 由 `context.WithoutCancel(worker ctx)` 派生并保留 logger/value 后套 job timeout；worker 取消不再取消在途 handler，停止 `Reserve` 新任务并等待当前 job settle 后返回 nil；settle 仍使用 `WithoutCancel`+30s；job timeout/panic 仍按失败重试。
+- **routing 入口与中间件顺序（T177–T178）**：`Engine` 覆写 `Run`/`RunTLS`/`RunUnix`/`RunFd`/`RunListener`/`RunQUIC`，先 `Build()`，失败或 lateErr 直接返回错误且不监听；路由/fallback 中间件在 `Build` 时按最终根/组作用域解析（根 `Use`/`UseNamed` 始终生效，同组后续 `Use`/`UseNamed` 对已注册路由生效；路径/名称/约束/超时/排除列表保持注册时快照）；自定义 fallback 执行最终根+组链一次；原生 gin 路由不执行 routing 根/组中间件（文档明确）。
+- **auth 中间件错误分类（T179）**：预期认证失败（`ErrUnauthenticated`/`ErrTokenInvalid`/`ErrTokenExpired`/`ErrUserNotFound`）保持固定 40100 + Abort；Provider/数据库故障与配置错误固定 `50000`/系统内部错误并记录原始原因（不含 token），不被 `web` 的 40000/50400 前缀规则改判。
+- **httpclient 非法 URL 脱敏（T180）**：`parseAbsoluteURL` 失败时克隆 `*url.Error` 并以文本方式移除 userinfo/query/fragment（含 scheme-relative 与前导空白/控制字节），`Get`/`Request.Do` 均不泄露 `?token=` 且保留 `errors.Is`/`errors.As` 链。
+- **session Redis key 脱敏（T181）**：存储 key 改为 `session:<SHA-256(id) hex>`（Cookie 仍保存原始 ID）；旧 `session:<id>` 键不兼容读取、随 TTL 自然过期。
+- **queue Redis 过期租约分批回收（T182）**：`Reserve` 的过期租约回收单次最多 100 条（`ZRANGEBYSCORE ... LIMIT 0 100`），积压由多轮 `Reserve` 分批清掉。
+- **CORS 前置校验（T183）**：`app.New` 在 `Options.Packages` 校验/`Configure` 与内置模块装配之前因 `CORS_*` 语义错误失败，不调用 `Package.Configure`/`Init`、不创建模块资源；错误带键名。
+- **示例/模板 seeder 幂等（T184）**：`examples/app/seeders/user_seeder.go` 与 `scaffold/_template/app/seeders/user_seeder.go` 按 DB 侧邮箱存在性仅插入缺失用户（首次 Demo + 10 个固定 factory 用户共 11 条不变；重复 `db:seed` 不新增、不改写已有行）。
+
+### 变更与升级须知
+
+- `HTTP_*_TIMEOUT` 的 `0` 或负值现在启动失败（记 `must be positive` 并回退默认）；直接构造 `web.ServerConfig` 时 `0` 原样生效。
+- `HTTP_BODY_LIMIT` 默认 1 MiB 且已挂入 `app.New` 默认根链：超过上限的请求默认返回 41300；`0` 可禁用。
+- `schedule` Exec 在 `Config.Output=nil` 时失败 error 仅保留末尾 4 KiB；`Config.Output` 非 nil 时失败输出写入 Output，不再重复进 error。
+- `queue:work` 收到 SIGINT/SIGTERM 后不再中止在途 job：停止领取新任务，等待在途 job 按自身 timeout 完成并 settle 后退出；需要更快停止请调整 job timeout 或使用进程管理等外部手段。
+- WebSocket `Hub.Close` 会等待在途 handler（≤ `WEBSOCKET_SHUTDOWN_TIMEOUT`，默认 5s）；`App.Close` 先关 Hub 再关闭其他已登记资源。
+- Session Redis 键变更：升级后旧会话不会被读取（随 TTL 过期），用户需重新登录。
+- routing：`Use`/`UseNamed` 必须在 `Build` 前调用；此前挂到分组后的中间件现在会作用于已注册路由；原生 gin 路由（`r.Static`、`r.Engine.*`）不经过 routing 中间件。
+- auth：Provider/数据库等内部错误改为 50000（不再伪装成 40100）；预期 token 错误仍为固定 40100。
+- CORS 非法配置现在启动即失败并带 `CORS_*` 键名（不再等到 `web.CORS` 构造阶段）。
+- 示例/模板 `db:seed` 可安全重复执行；既有生产数据的非种子行不受影响。
+- 规则与门禁（T185）：`AGENTS.md` 按 `Options.Modules` 显式装配重写（删除配置前缀自动装配，更新 32 份模块设计文档 + `manual.md`、包列表、阶段与版本口径）；`docs/tasks.md` §6 最终验收扩充 `-race` 与 `CGO_ENABLED=0` 包列表，并加入 `go build ./examples/...`、`go test -count=1 ./examples/...`、`test -s CHANGELOG.md`、草稿检查与文档链接检查；`README.md` 验证段同步。
+
+### 文档与收尾（T186）
+
+- 修正已确认文档项：`docs/configuration.md` WebSocket 装配注释与 list 规则、`docs/web.md` `WriteTimeout` 说明、`docs/queue.md`/`docs/configuration.md` `QUEUE_DB_TABLE` 规则（`[A-Za-z_][A-Za-z0-9_]*`）；`docs/make.md` 补齐 `gsf new --mini` 与完整版/最小版 next 提示；`docs/console.md` `Table` 按 rune 对齐与 130 退出码条件；`docs/manual.md` 标注 `examples/database` 失败已由 T161 修复；`docs/README.md` cache 描述补 database 驱动；`README.md` 示例计数；`docs/tasks.md` 阶段 31 旧描述标注已被 T158 取代；`docs/config.md` 验收证据改为可执行测试命令；`docs/scaffold.md` 增加上线前 `APP_DEBUG=false` 提醒。
+- 同步 `docs/README.md`、`AGENTS.md`、`README.md` 版本/任务计数；阶段 36 标题、说明与任务表迁入 `docs/archive/tasks-completed.md`，`docs/tasks.md` 仅保留预留事项与门禁。
+
+### 验证
+
+- `go test -count=1 ./...`；`go test -race -count=1 ./logging ./i18n ./redis ./cache ./queue ./schedule ./auth ./validation ./database ./scaffold ./app ./session ./view ./notification ./event ./websocket ./captcha ./httpclient ./policy`；`CGO_ENABLED=0 go test -count=1 ./database ./queue ./auth ./cache ./session ./console/commands ./scaffold`；`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...`；`go vet ./...`；`test -z "$(gofmt -l .)"`；`test -s CHANGELOG.md`；无草稿检查；§6 文档链接检查（输出 `[]`）；`go build ./examples/...`；`go test -count=1 ./examples/...`（外部 MySQL/PostgreSQL/Redis Sentinel/Cluster/S3 集成用例未设环境变量时按设计 SKIP）。
+- 各任务定向验收见 `docs/archive/tasks-completed.md` 阶段 36 任务表。
+
 ## 1.28.0 - 2026-12-25
 
 ### 新增

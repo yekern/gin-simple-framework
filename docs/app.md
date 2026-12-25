@@ -256,7 +256,7 @@ type App struct {
 2. `logging.New` → 得到 logger；不在 `New` 里改全局 `slog.Default`（测试友好）；`Run` 在成功创建 `app` 后调用 `slog.SetDefault(app.Logger)`；
 3. `i18n.New` + `opts.Messages` → `validation.New(WithTranslator, WithDefaultLocale)` + `opts.Validation` → 赋给 `webCfg.Validator`、`webCfg.Logger = logger`、`webCfg.Server.Logger = logger`；
 4. 校验依赖（不隐式启用模块）：`Seeders` 非空要求 `Modules.Database`；`Jobs`/`QueueEvents` 非空要求 `Modules.Queue`；缓存/队列选择 `redis` 驱动要求 `Modules.Redis`；选择 `database` 驱动要求 `Modules.Database`；否则返回错误并关闭已开资源；
-5. 按固定顺序装配已启用模块：Database → Redis → Cache → Queue → Filesystem → WebSocket（`Modules.WebSocket` 非 nil 时 `websocket.New` 并登记 `OnClose(hub.Close)`）；打开的资源用 `a.OnClose` 登记关闭；mysql/postgres 与 Redis 不在 `Open` 建立连接，SQLite 仍由驱动在 `database.Open` 初始化；任一模块失败即按已登记关闭栈逆序清理并返回错误；
+5. 按固定顺序装配已启用模块：Database → Redis → Cache → Queue → Filesystem → WebSocket（`Modules.WebSocket` 非 nil 时 `websocket.New` 并赋给 `a.WebSocket`；不登记进 `OnClose`，由关闭逻辑最先关闭，见下）；打开的资源用 `a.OnClose` 登记关闭；mysql/postgres 与 Redis 不在 `Open` 建立连接，SQLite 仍由驱动在 `database.Open` 初始化；任一模块失败即按已登记关闭栈逆序清理并返回错误（同样先关 Hub）；
 6. **for 循环**按列表顺序执行自定义包 `m.Init(ctx, app)`（此时内置模块已装配，可访问 `a.DB`/`a.Cache` 等）；失败按关闭栈逆序清理；
 7. `schedule.New`（全局 `APP_TIMEZONE`/`APP_ENV`；`a.Redis != nil` 才装 Locker，`a.Queue` 可为 nil）→ `opts.Schedule` → `Check`；无外部依赖也能工作（仅限制使用 Locker/Job 任务）；
 8. `routing.New(webCfg)`（gin 模式/代理/validator/Recovery/logger）→ `web.CORS(corsCfg)` 校验并构造跨域中间件 → 全局中间件 `RequestID`/`AccessLog`/`CORS`/`Locale`/`BodyLimit(webCfg.BodyLimit)`（默认 1 MiB，`HTTP_BODY_LIMIT=0` 禁用，负值/非法值启动失败）→ `web.NewServer`（`HTTP_READ_TIMEOUT` 默认 30s 写入 `http.Server.ReadTimeout`；四个 `HTTP_*_TIMEOUT` 的 `0`/负值启动失败）→ `opts.Routes(r, a)`（返回 error 则启动失败，例如业务手动构造的 auth guard 校验失败）→ `Modules.APIDoc != nil` 时：`apidoc.Mount(r, cfg, opts.Modules.APIDoc)`（`cfg.Logger = logger`，失败启动报错）并赋 `a.APIDoc`；
@@ -286,7 +286,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 - `app.Run(ctx, args, opts)` 供 `main` 用（创建成功后 `slog.SetDefault(app.Logger)`）；测试/嵌入时用 `app.New(ctx, opts)` 拿 `*App`，不修改全局默认 logger，再 `defer app.Close()`；
 - 空参数默认 `serve` 由应用层映射，不改 `console` 的「无默认命令」规则；
 - 返回值是 console 的退出码（0 成功 / 1 普通错误 / 2 用法错误 / 130 context 取消 / `ExitError` 自定义）；启动装配失败返回 1；
-- `App.Close()` 逆序调用通过 `a.OnClose` 登记的清理函数与 logger 的关闭函数，用 `errors.Join` 汇总；`New` 失败路径同样按已登记关闭栈逆序关闭；未启用可选模块时 `Close` 只关闭 logger。
+- `App.Close()` 先关闭 `App.WebSocket`（若已装配；`Hub.Close` 等待在途 handler ≤ `WEBSOCKET_SHUTDOWN_TIMEOUT`），再逆序调用通过 `a.OnClose` 登记的清理函数与 logger 的关闭函数，用 `errors.Join` 汇总；`New` 失败路径按同一顺序回滚（先关 Hub，再逆序关闭已登记关闭栈）；幂等：重复 `Close` 不重跑已清空的 closers（Hub.Close 幂等）；未启用可选模块时 `Close` 只关闭 logger。
 
 ### 显式模块装配（Options.Modules）
 
@@ -302,7 +302,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 | `queue` | `Modules.Queue: true` | `App.Queue == nil`；不读取 `QUEUE_*`；不注册 `queue:work` | 未设 `QUEUE_DRIVER` 时默认 `redis`，要求 `Modules.Redis`；选择 `database` 驱动要求 `Modules.Database`；`Jobs`/`QueueEvents` 非空要求启用；否则启动报错 |
 | `filesystem` | `Modules.Filesystem: true` | `App.Filesystem == nil`；不读取 `FILESYSTEM_*` | 默认 local 磁盘 `storage/app`；`FILESYSTEM_*` 配置非法或 driver 依赖缺失时启动报错 |
 | `apidoc` | `Modules.APIDoc: &apidoc.Options{...}`（非 nil） | `App.APIDoc == nil`；不读取 `API_DOCS_*`；不挂载文档端点；不注册 `docs:generate` | 读取 `API_DOCS_*`（缺失取默认）；非法路径/UI/JS URL 在 `env.Err()` 启动报错；`Options` 携带文档信息/安全方案 |
-| `websocket` | `Modules.WebSocket: &websocket.Options{...}`（非 nil） | `App.WebSocket == nil`；不读取 `WEBSOCKET_*` | 读取 `WEBSOCKET_*`（缺失取默认）；非法值启动报错；`Options` 提供代码字段 `Subprotocols`/`CheckOrigin`/`Logger`；`App.WebSocket` 在 `Close` 时自动关闭 |
+| `websocket` | `Modules.WebSocket: &websocket.Options{...}`（非 nil） | `App.WebSocket == nil`；不读取 `WEBSOCKET_*` | 读取 `WEBSOCKET_*`（缺失取默认）；非法值启动报错；`Options` 提供代码字段 `Subprotocols`/`CheckOrigin`/`Logger`；`App.WebSocket` 在 `Close` 时最先关闭（先于 `Options.Packages`/`Configure` 登记资源与 DB/Redis/Filesystem） |
 
 - 未启用的模块字段全为 `nil`（含 `Cache`/`Filesystem`）；`Schedule` 始终可用，调度锁/队列派发仅在对应模块非 nil 时启用。
 - 配置读取随启用走：未启用的模块不校验、不打开、不产生 `env.Err()`（残留 env 键被忽略）；已启用模块的非法键仍在启动时一次报错。mysql/postgres 与 Redis 连接仍为惰性（首次使用报错）；SQLite 仍由驱动在 `Open` 初始化。
@@ -314,7 +314,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 1. 读取核心配置与**仅为 `Options.Modules` 启用模块**读取的配置；校验自定义 `Options.Packages` 列表（nil/无名/重名返回错误），调用每个自定义包的 `m.Configure(env)`；统一检查一次 `env.Err()`；
 2. 初始化 logger、i18n、validation；
 3. 校验依赖（不隐式启用）：`Seeders` 要求 `Modules.Database`，`Jobs`/`QueueEvents` 要求 `Modules.Queue`，缓存/队列 `redis` 驱动要求 `Modules.Redis`，`database` 驱动要求 `Modules.Database`；
-4. 按固定顺序装配已启用模块：Database → Redis → Cache → Queue → Filesystem → WebSocket（`OnClose(hub.Close)`）；失败按已打开资源逆序关闭；
+4. 按固定顺序装配已启用模块：Database → Redis → Cache → Queue → Filesystem → WebSocket（`a.WebSocket` 由关闭逻辑最先关闭）；失败时先关闭 Hub，再按已打开资源逆序关闭；
 5. 按 `Options.Packages` 列表顺序执行自定义包 `m.Init(ctx, app)`（此时内置模块已装配，可访问 `a.DB`/`a.Cache` 等）；失败按关闭栈逆序清理；
 6. 装配 schedule、routing、console（核心命令 + 条件内置命令 + 自定义 `CommandPackage` 命令 + `Options.Commands`）；routing 阶段在 `Options.Routes` 之后按 `Modules.APIDoc != nil` 挂载 apidoc 端点并注册 `docs:generate`；
 7. 执行 `Options.Configure(a)`。
@@ -455,8 +455,8 @@ JWT_SECRET=change-me-to-a-long-random-secret-at-least-32-bytes
 
 1. `main` 创建 `signal.NotifyContext(SIGINT, SIGTERM)`，交给 `app.Run`；
 2. `Run` 调 `New`：配置错误、包顺序/重复/缺依赖、迁移外的初始化错误都返回并退出 1；mysql/postgres 与 Redis 连接失败不算启动错误，在首次实际使用时返回（SQLite 驱动初始化例外见 [database.md](database.md)）；错误不含密码/DSN/token；
-3. `New` 内打开的每个资源都登记 `closer`，失败路径按逆序关闭；成功后由 `Run` 的 `defer app.Close()` 关闭；
-4. `serve`：`consolecommands.HTTPServe` 调 `web.Server.Run(ctx)`，收到信号/ctx 取消后停止接收新请求、等待在途请求（≤ `HTTP_SHUTDOWN_TIMEOUT`），返回后 `Run` 关闭已启用的 DB/Redis/文件系统与日志；
+3. 除 WebSocket Hub 外，`New` 内打开的每个资源都登记 `closer`；Hub 不登记进 `OnClose`，由关闭逻辑最先关闭。失败路径先关闭 WebSocket Hub（等待在途 handler），再按已登记关闭栈逆序关闭；成功后由 `Run` 的 `defer app.Close()` 同样先关 Hub 再逆序关闭；
+4. `serve`：`consolecommands.HTTPServe` 调 `web.Server.Run(ctx)`，收到信号/ctx 取消后停止接收新请求、等待在途请求（≤ `HTTP_SHUTDOWN_TIMEOUT`），返回后 `Run` 先关闭 WebSocket Hub（等待在途 handler ≤ `WEBSOCKET_SHUTDOWN_TIMEOUT`），再关闭已启用的 DB/Redis/文件系统与日志；
 5. `queue:work`：`QueueWork` 调 `Worker.Run(ctx)`，ctx 取消后不再领取新任务；在途 job 使用与 worker 取消解耦的上下文（保留自身 timeout）完成并 settle 后退出，settle 不受取消影响；
 6. `schedule:run` / `schedule:work`：`ScheduleRun`/`ScheduleWork` 执行当前分钟到期任务，ctx 取消退出；
 7. 命令退出码统一由 `console.Run` 映射；库和业务代码不 `os.Exit`，只有 `main` 退出；
@@ -533,11 +533,11 @@ examples/app/
 | 配置错误早失败 | 已配置模块 + 业务代码：缺 `DB_DATABASE`、非法 `APP_DEBUG` 等在启动时一次报错并退出非零；示例手动接入 auth 时 `JWT_SECRET` 过短也由 routes 返回错误；错误不含密码/DSN/token；已打开资源在失败路径关闭 | `go test ./app -run TestConfigErrors` |
 | HTTP 链路 | 种子用户登录 `POST /api/v1/auth/login` 返回 access+refresh token（refresh 存 `refresh_tokens`）；带 access token 请求 `GET /api/v1/me` 返回当前用户；`POST /api/v1/users` 校验、入库、派发欢迎邮件；`GET /api/v1/users/:id`（id 必须为数字，否则 40400）走 cache；缺 DB/Queue 配置时 routes 返回启动错误而非请求期 panic | `go test ./examples/app -run TestHTTPFlow`（临时 SQLite + memory cache + database queue，无 Redis，断言 token/JSON/状态码） |
 | 默认 HTTP 防护 | 默认根链挂 `web.BodyLimit`（1 MiB，`0` 禁用，负值/非法值启动失败）；`HTTP_READ_TIMEOUT` 默认 30s 写入 `http.Server.ReadTimeout`；四个超时键 `0`/负值启动失败并报键名；超限请求体返回 41300 且不进入 handler | `go test ./app -run TestDefaultHTTPProtection`、`go test ./web -run '^(TestServerReadTimeout|TestServerTimeoutSemantics|TestBodyLimitConfig)$'` |
-| 优雅停机 | `SIGINT/SIGTERM` 后不再接新请求、等待在途请求（≤ `HTTP_SHUTDOWN_TIMEOUT`）、返回后关闭 DB/Redis/日志 | `go test ./web -run TestServer`、`go test ./examples/app -run TestShutdown` |
+| 优雅停机 | `SIGINT/SIGTERM` 后不再接新请求、等待在途请求（≤ `HTTP_SHUTDOWN_TIMEOUT`）、返回后先关闭 WebSocket Hub（等待在途 handler），再关闭 DB/Redis/文件系统/日志 | `go test ./web -run TestServer`、`go test ./examples/app -run TestShutdown`、`go test ./app -run TestCloseWebSocketBeforePackages` |
 | 数据库迁移/填充 | `./app db:migrate` 建表并记录 `schema_migrations`；重复执行无副作用；`./app db:seed` 全部执行；`./app db:seed users` 只跑一个；`./app db:migrate:status` 输出状态表 | `go test ./database -run TestSchemaMigration`、`go test ./examples/app -run TestDBCommands`（sqlite 临时库） |
 | 队列 worker | `./app queue:work --once` 消费一个任务并打印结果；`./app queue:work --queue=high,default` 阻塞消费；`SendWelcomeEmail.Handle` 被调用；`QueueEvents` 注册的回调触发；ctx 取消后不再领取新任务，在途 job 按自身 timeout 完成并 settle 后退出；传了 `Jobs`/`QueueEvents` 但未启用 `Modules.Queue`、传了 `Seeders` 但未启用 `Modules.Database` 时 `New` 报错 | `go test ./queue -run '^(TestWorker\|TestWorkerGracefulShutdown)$'`、`go test ./app -run '^(TestModulesAssembly\|TestPackages)$'` |
 | 定时任务 | `./app schedule:run` 执行到期任务；`./app schedule:work` 按分钟循环且取消后退出；多实例共享同一 Redis Locker 时同一任务同一分钟只执行一次 | `go test ./schedule -run TestMinuteClaim`、`go test ./examples/app -run TestScheduleCommands` |
-| 资源关闭 | 命令返回/停机后 DB、Redis、文件系统、日志文件均关闭；`New` 失败路径无泄漏；`os.Exit` 不跳过 `Run` 内的关闭 | `go test ./app -run TestClose` |
+| 资源关闭 | 命令返回/停机后 WebSocket Hub（等待在途 handler）、DB、Redis、文件系统、日志文件均关闭；`Close` 先关 Hub 再逆序关闭 Packages/Configure 登记资源与 DB/Redis/Filesystem；`New` 失败路径同序且无泄漏；`Close` 幂等；`os.Exit` 不跳过 `Run` 内的关闭 | `go test ./app -run '^(TestClose\|TestCloseWebSocketBeforePackages)$'` |
 | 最小化配置 | `examples/app/.env.example` 只包含 `APP_NAME`/`APP_ENV`/`APP_DEBUG`/`DB_DRIVER`/`QUEUE_DRIVER`/`CACHE_DRIVER`/`JWT_SECRET` 等最小项，其余配置默认值生效；文档索引可查全部可选键；示例在最小 `.env`（SQLite，无 Redis）下可启动 | `go test ./examples/app -run TestMinimalConfig` |
 
 ### 验收（显式模块装配）
@@ -545,7 +545,7 @@ examples/app/
 | 场景 | 预期 | 验证 |
 |---|---|---|
 | 默认禁用 | `Modules` 零值时 `app.New` 成功；`App.DB`/`Redis`/`Cache`/`Queue`/`Filesystem`/`APIDoc`/`WebSocket` 全为 nil；残留模块 env 键（含非法值）被忽略；`--help`/`list` 不含 `db:*`/`queue:work`/`docs:generate` | `go test -count=1 -v ./app -run '^TestModulesAssembly$'`；`go test -count=1 -v ./examples/app -run '^TestSimpleAPIHelp$'` |
-| 显式启用与依赖 | `Modules.Database` 启用读 `DB_*` 并注册 `db:*`（无 `DB_*` 启动失败）；`Modules.Redis`/`Cache`/`Filesystem` 无配置可用默认值；`Modules.Queue` 默认 redis 驱动要求 `Modules.Redis`、database 驱动要求 `Modules.Database`；`CACHE_DRIVER=redis`/`database` 同样要求显式启用依赖（不隐式启用）；`Modules.WebSocket` 非 nil 构建 Hub 并在 `Close` 关闭、非法 `WEBSOCKET_*` 启动报错；`Modules.APIDoc` 非 nil 按默认或 `API_DOCS_*` 挂载端点并注册 `docs:generate`；缺依赖/非法字段启动失败并关闭已开资源 | `go test -count=1 -v ./app -run '^(TestModulesAssembly|TestAPIDocAssembly)$'` |
+| 显式启用与依赖 | `Modules.Database` 启用读 `DB_*` 并注册 `db:*`（无 `DB_*` 启动失败）；`Modules.Redis`/`Cache`/`Filesystem` 无配置可用默认值；`Modules.Queue` 默认 redis 驱动要求 `Modules.Redis`、database 驱动要求 `Modules.Database`；`CACHE_DRIVER=redis`/`database` 同样要求显式启用依赖（不隐式启用）；`Modules.WebSocket` 非 nil 构建 Hub 并在 `Close` 最先关闭、非法 `WEBSOCKET_*` 启动报错；`Modules.APIDoc` 非 nil 按默认或 `API_DOCS_*` 挂载端点并注册 `docs:generate`；缺依赖/非法字段启动失败并关闭已开资源 | `go test -count=1 -v ./app -run '^(TestModulesAssembly|TestAPIDocAssembly)$'` |
 | 自定义扩展入口 | `Options.Packages` 中的自定义包 `Configure` 先于 `env.Err()`、`Init` 在内置模块之后按顺序执行且可读取 `a.DB`/`a.Cache`；`Configure` 中 `RegisterDriver` 注册的自定义 cache/queue/filesystem 驱动可被环境驱动名选中（`Init` 注册过晚不生效）；`CommandPackage` 命令注册；nil/无名/重名包报错；服务保存在 Package 实例上、经闭包注入 Routes/Commands（`App` 字段固定）；`app` 包不提供内置构造器 | `go test -count=1 -v ./app -run '^(TestCustomPackages|TestPackages)$'` |
 | 惰性连接保持 | mysql/postgres/Redis 指向关闭端口时启动与 `--help`/`list` 成功，首次查询/命令失败；SQLite 仍由驱动在 `Open` 初始化；配置错误早失败且错误不含密码/DSN/token | `go test -count=1 -v ./app -run '^(TestLazyConnections|TestConfigErrors)$'` |
 
@@ -571,7 +571,7 @@ examples/app/
 | 配置读取 | `New` 只为 `Options.Modules` 启用的模块读取配置并统一检查 `env.Err()`；未启用模块不读取也不校验（残留键被忽略）；已启用模块缺失键取默认值、非法值/缺失必填项启动失败；不再保留 `cmd/server` 独立入口和精简装配 |
 | 调试开关 | 只有全局 `APP_DEBUG`：web（gin 模式/错误回显）、database（SQL 逐条+参数值）、redis（逐条命令 debug）由它派生；`LOG_LEVEL` 独立控制日志最低级别（默认 `info`）；无 `HTTP_MODE`/`DB_LOG_SQL_VALUES` |
 | 命令注册 | `New` 固定注册 `serve`/`route:list`/`schedule:run`/`schedule:work`；`db:*` 仅在 `Modules.Database` 启用时注册，`queue:work` 仅在 `Modules.Queue` 启用时注册，`docs:generate` 仅在 `Modules.APIDoc` 非 nil 时注册；再注册自定义 `CommandPackage` 命令与 `Options.Commands(a)` 业务命令 |
-| 生命周期 | `main` 只 `os.Exit(app.Run(...))`；`Run` 内 `defer app.Close()` 逆序关闭资源；`New` 失败路径也关闭已打开资源 |
+| 生命周期 | `main` 只 `os.Exit(app.Run(...))`；`Run` 内 `defer app.Close()` 先关闭 WebSocket Hub 再逆序关闭资源；`New` 失败路径同序关闭已打开资源 |
 | 启动依赖 | 启动只校验配置与装配；mysql/postgres 与 Redis 不可达/认证失败在首次使用时暴露；SQLite 仍由驱动在 `Open` 初始化；未启用的可选模块不装配；`Modules` 零值时可启动并正常 `serve`/`list`/`--help` |
 | 扩展模块 | 新增外部子系统 = 实现 `Package`（Name/Configure/Init）+ 可选 `CommandPackage`，放进 `Options.Packages`；服务保存于 Package 实例并经闭包注入 Routes/Commands；Init 用 `a.OnClose` 登记清理；自定义驱动在 `Configure` 中 `RegisterDriver` 才能被内置模块装配选中；不改 `New` 内置流程 |
 | 测试方式 | 使用 `app.New` 时不改全局 logger；框架装配测试位于 `app/` 包；HTTP 测试用 `httptest`；真实监听测试用 `web.Server.Serve` + 随机端口；时间相关用注入的 Now/固定时间 |

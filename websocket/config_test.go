@@ -21,6 +21,7 @@ var websocketEnvKeys = []string{
 	"WEBSOCKET_PING_INTERVAL",
 	"WEBSOCKET_PONG_WAIT",
 	"WEBSOCKET_SEND_BUFFER",
+	"WEBSOCKET_SHUTDOWN_TIMEOUT",
 }
 
 func websocketTestEnv(t *testing.T, values map[string]string) *config.Env {
@@ -53,7 +54,8 @@ func TestConfig(t *testing.T) {
 		}
 		if cfg.HandshakeTimeout != 10*time.Second || cfg.ReadLimit != 65536 ||
 			cfg.WriteTimeout != 10*time.Second || cfg.PingInterval != 30*time.Second ||
-			cfg.PongWait != 60*time.Second || cfg.SendBuffer != 64 {
+			cfg.PongWait != 60*time.Second || cfg.SendBuffer != 64 ||
+			cfg.ShutdownTimeout != 5*time.Second {
 			t.Fatalf("unexpected defaults: %+v", cfg)
 		}
 		if len(cfg.AllowedOrigins) != 0 || len(cfg.Subprotocols) != 0 || cfg.CheckOrigin != nil {
@@ -71,7 +73,8 @@ func TestConfig(t *testing.T) {
 		}
 		if hub.cfg.HandshakeTimeout != 10*time.Second || hub.cfg.ReadLimit != 65536 ||
 			hub.cfg.WriteTimeout != 10*time.Second || hub.cfg.PingInterval != 30*time.Second ||
-			hub.cfg.PongWait != 60*time.Second || hub.cfg.SendBuffer != 64 {
+			hub.cfg.PongWait != 60*time.Second || hub.cfg.SendBuffer != 64 ||
+			hub.cfg.ShutdownTimeout != 5*time.Second {
 			t.Fatalf("unexpected normalized config: %+v", hub.cfg)
 		}
 		if hub.logger == nil || hub.logger != slog.Default() {
@@ -88,6 +91,7 @@ func TestConfig(t *testing.T) {
 			"WEBSOCKET_PING_INTERVAL":     "10s",
 			"WEBSOCKET_PONG_WAIT":         "20s",
 			"WEBSOCKET_SEND_BUFFER":       "8",
+			"WEBSOCKET_SHUTDOWN_TIMEOUT":  "7s",
 		})
 		cfg := ConfigFromEnv(env)
 		if err := env.Err(); err != nil {
@@ -95,7 +99,8 @@ func TestConfig(t *testing.T) {
 		}
 		if cfg.ReadLimit != 1024 || cfg.HandshakeTimeout != 5*time.Second ||
 			cfg.WriteTimeout != 3*time.Second || cfg.PingInterval != 10*time.Second ||
-			cfg.PongWait != 20*time.Second || cfg.SendBuffer != 8 {
+			cfg.PongWait != 20*time.Second || cfg.SendBuffer != 8 ||
+			cfg.ShutdownTimeout != 7*time.Second {
 			t.Fatalf("unexpected values: %+v", cfg)
 		}
 		if len(cfg.AllowedOrigins) != 2 || cfg.AllowedOrigins[0] != "https://Example.com" ||
@@ -112,6 +117,7 @@ func TestConfig(t *testing.T) {
 			"WEBSOCKET_PING_INTERVAL":     "bogus",
 			"WEBSOCKET_PONG_WAIT":         "bogus",
 			"WEBSOCKET_SEND_BUFFER":       "-3",
+			"WEBSOCKET_SHUTDOWN_TIMEOUT":  "0s",
 		})
 		cfg := ConfigFromEnv(env)
 		err := env.Err()
@@ -122,6 +128,7 @@ func TestConfig(t *testing.T) {
 			"WEBSOCKET_READ_LIMIT", "WEBSOCKET_HANDSHAKE_TIMEOUT",
 			"WEBSOCKET_WRITE_TIMEOUT", "WEBSOCKET_PING_INTERVAL",
 			"WEBSOCKET_PONG_WAIT", "WEBSOCKET_SEND_BUFFER",
+			"WEBSOCKET_SHUTDOWN_TIMEOUT",
 		} {
 			if !strings.Contains(err.Error(), key) {
 				t.Fatalf("error missing %s: %v", key, err)
@@ -129,7 +136,8 @@ func TestConfig(t *testing.T) {
 		}
 		if cfg.ReadLimit != 65536 || cfg.HandshakeTimeout != 10*time.Second ||
 			cfg.WriteTimeout != 10*time.Second || cfg.PingInterval != 30*time.Second ||
-			cfg.PongWait != 60*time.Second || cfg.SendBuffer != 64 {
+			cfg.PongWait != 60*time.Second || cfg.SendBuffer != 64 ||
+			cfg.ShutdownTimeout != 5*time.Second {
 			t.Fatalf("unexpected fallback config: %+v", cfg)
 		}
 	})
@@ -175,6 +183,7 @@ func TestConfig(t *testing.T) {
 			"PingInterval":     {PingInterval: -time.Second},
 			"PongWait":         {PongWait: -time.Second},
 			"SendBuffer":       {SendBuffer: -1},
+			"ShutdownTimeout":  {ShutdownTimeout: -time.Second},
 			"AllowedOrigins":   {AllowedOrigins: []string{"*"}},
 		}
 		for field, cfg := range cases {

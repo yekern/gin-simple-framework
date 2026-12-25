@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"sync"
+	"time"
 
 	gorilla "github.com/gorilla/websocket"
 
@@ -38,6 +39,7 @@ type Hub struct {
 	closed    bool
 	conns     map[*Conn]struct{}
 	rooms     map[string]map[*Conn]struct{}
+	handlers  sync.WaitGroup
 	closeOnce sync.Once
 }
 
@@ -95,6 +97,7 @@ func (h *Hub) Handler(handle HandlerFunc) web.DataHandlerFunc {
 			_ = conn.Close(CloseGoingAway, "server shutting down")
 			return nil, nil
 		}
+		defer h.handlers.Done()
 		defer h.unregister(conn)
 		go func() {
 			<-conn.Done()
@@ -227,9 +230,10 @@ func (h *Hub) Count(room string) int {
 	return len(h.rooms[room])
 }
 
-// Close closes every connection with 1001 and waits for the close actions to
-// finish. It is idempotent. Afterwards new upgrades fail with ErrClosed,
-// Broadcast returns ErrClosed, and Count returns 0.
+// Close closes every connection with 1001, waits for the close actions to
+// finish, and then waits for active handlers to return (bounded by
+// ShutdownTimeout). It is idempotent. Afterwards new upgrades fail with
+// ErrClosed, Broadcast returns ErrClosed, and Count returns 0.
 func (h *Hub) Close() error {
 	h.closeOnce.Do(func() {
 		h.mu.Lock()
@@ -251,8 +255,24 @@ func (h *Hub) Close() error {
 			}(conn)
 		}
 		wg.Wait()
+		h.waitHandlers()
 	})
 	return nil
+}
+
+func (h *Hub) waitHandlers() {
+	done := make(chan struct{})
+	go func() {
+		h.handlers.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(h.cfg.ShutdownTimeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		h.logger.Warn("handler shutdown timed out", "component", "websocket", "timeout", h.cfg.ShutdownTimeout)
+	}
 }
 
 func (h *Hub) isClosed() bool {
@@ -268,6 +288,7 @@ func (h *Hub) register(conn *Conn) bool {
 		return false
 	}
 	h.conns[conn] = struct{}{}
+	h.handlers.Add(1)
 	return true
 }
 

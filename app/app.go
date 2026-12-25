@@ -192,8 +192,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		closers: []func() error{closeLog},
 	}
 	fail := func(err error) (*App, error) {
-		_ = errors.Join(closeAll(a.closers)...)
-		a.closers = nil
+		_ = a.closeResources()
 		return nil, err
 	}
 
@@ -320,7 +319,6 @@ func New(ctx context.Context, opts Options) (*App, error) {
 			return fail(fmt.Errorf("WebSocket 初始化失败: %w", err))
 		}
 		a.WebSocket = hub
-		a.OnClose(hub.Close)
 	}
 
 	// 6. 自定义扩展包 Init：此时内置模块已装配，可访问 a.DB/a.Cache 等
@@ -460,9 +458,18 @@ func (a *App) OnClose(fn func() error) {
 	}
 }
 
-// Close 逆序关闭已启用模块和日志；幂等。
+// Close 先关闭 WebSocket Hub（等待在途 handler），再逆序关闭已登记资源和日志；幂等。
 func (a *App) Close() error {
-	errs := closeAll(a.closers)
+	return a.closeResources()
+}
+
+// closeResources 先关闭 WebSocket Hub（若已装配），再按登记逆序关闭其他资源。
+func (a *App) closeResources() error {
+	errs := make([]error, 0, len(a.closers)+1)
+	if a.WebSocket != nil {
+		errs = append(errs, a.WebSocket.Close())
+	}
+	errs = append(errs, closeAll(a.closers)...)
 	a.closers = nil
 	return errors.Join(errs...)
 }

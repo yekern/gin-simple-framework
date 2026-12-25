@@ -1431,6 +1431,94 @@ func TestCustomPackages(t *testing.T) {
 	})
 }
 
+func TestCloseWebSocketBeforePackages(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("Close closes hub before package and configure closers", func(t *testing.T) {
+		var events []string
+		var pkgSawClosed, configureSawClosed bool
+		pkg := &fakePackage{
+			name: "observer",
+			onInit: func(_ context.Context, a *App) error {
+				a.OnClose(func() error {
+					events = append(events, "package")
+					_, err := a.WebSocket.Broadcast("", map[string]string{"x": "y"})
+					pkgSawClosed = errors.Is(err, websocket.ErrClosed)
+					return nil
+				})
+				return nil
+			},
+		}
+		application, err := New(ctx, Options{
+			Env:      newAppTestEnv(t, nil),
+			Modules:  Modules{WebSocket: &websocket.Options{}},
+			Packages: []Package{pkg},
+			Configure: func(a *App) error {
+				a.OnClose(func() error {
+					events = append(events, "configure")
+					_, err := a.WebSocket.Broadcast("", map[string]string{"x": "y"})
+					configureSawClosed = errors.Is(err, websocket.ErrClosed)
+					return nil
+				})
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if err := application.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if !pkgSawClosed || !configureSawClosed {
+			t.Fatalf("hub not closed before closers: package=%v configure=%v", pkgSawClosed, configureSawClosed)
+		}
+		if got, want := strings.Join(events, ","), "configure,package"; got != want {
+			t.Fatalf("close order = %q, want %q", got, want)
+		}
+		if err := application.Close(); err != nil {
+			t.Fatalf("second Close: %v", err)
+		}
+		if got := strings.Join(events, ","); got != "configure,package" {
+			t.Fatalf("second Close re-ran closers: %q", got)
+		}
+	})
+
+	t.Run("New failure rollback closes hub before package closers", func(t *testing.T) {
+		var events []string
+		var sawClosed bool
+		pkg := &fakePackage{
+			name: "observer",
+			onInit: func(_ context.Context, a *App) error {
+				a.OnClose(func() error {
+					events = append(events, "package")
+					_, err := a.WebSocket.Broadcast("", map[string]string{"x": "y"})
+					sawClosed = errors.Is(err, websocket.ErrClosed)
+					return nil
+				})
+				return nil
+			},
+		}
+		routeErr := errors.New("routes failed")
+		_, err := New(ctx, Options{
+			Env:      newAppTestEnv(t, nil),
+			Modules:  Modules{WebSocket: &websocket.Options{}},
+			Packages: []Package{pkg},
+			Routes: func(*routing.Engine, *App) error {
+				return routeErr
+			},
+		})
+		if !errors.Is(err, routeErr) {
+			t.Fatalf("New error = %v, want route failure", err)
+		}
+		if !sawClosed {
+			t.Fatal("failure rollback closed package before hub")
+		}
+		if got, want := strings.Join(events, ","), "package"; got != want {
+			t.Fatalf("rollback events = %q, want %q", got, want)
+		}
+	})
+}
+
 func TestClose(t *testing.T) {
 	ctx := context.Background()
 

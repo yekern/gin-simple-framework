@@ -149,7 +149,7 @@ VIEW_PATH=resources/views
 NOTIFICATION_DB_CONNECTION=
 NOTIFICATION_DB_TABLE=notifications
 
-# ===== WebSocket（仅业务手动接入 websocket 时读取；不进入 app 装配） =====
+# ===== WebSocket（app.Options.Modules.WebSocket 非 nil 时装配；也可手动接入） =====
 WEBSOCKET_ALLOWED_ORIGINS=
 WEBSOCKET_READ_LIMIT=65536
 WEBSOCKET_HANDSHAKE_TIMEOUT=10s
@@ -157,6 +157,7 @@ WEBSOCKET_WRITE_TIMEOUT=10s
 WEBSOCKET_PING_INTERVAL=30s
 WEBSOCKET_PONG_WAIT=60s
 WEBSOCKET_SEND_BUFFER=64
+WEBSOCKET_SHUTDOWN_TIMEOUT=5s
 
 # ===== 验证码（仅业务手动接入 captcha 时读取；不进入 app 装配） =====
 CAPTCHA_MODE=image
@@ -438,8 +439,9 @@ FILESYSTEM_PATH_STYLE=false
 | `WEBSOCKET_PING_INTERVAL` | duration | `30s` | 服务端 Ping 间隔；必须大于 0 且小于 `WEBSOCKET_PONG_WAIT` |
 | `WEBSOCKET_PONG_WAIT` | duration | `60s` | 读/心跳空闲超时（上次读取到下一次读取的最长等待）；必须大于 `WEBSOCKET_PING_INTERVAL` |
 | `WEBSOCKET_SEND_BUFFER` | int | `64` | 每连接发送队列容量；满队以 `1013` 断开慢客户端；必须大于 0 |
+| `WEBSOCKET_SHUTDOWN_TIMEOUT` | duration | `5s` | `Hub.Close()` 等待在途 handler 退出的上限；`0` 或负值记 `env.Err()`（`must be positive`）并回退默认；超时记 warn 后返回 |
 
-> 非法值记入 `env.Err()` 并回退默认值；`WEBSOCKET_PING_INTERVAL >= WEBSOCKET_PONG_WAIT` 时两者一并回退默认值。`websocket.New(cfg)` 对直接构造的 `Config` 做同一套校验（零值取默认、负时长/非正 limit 与 buffer/跨字段约束/非法来源返回含字段名的错误）。WebSocket 路由不要挂 `web.Timeout`；已升级连接不受 `http.Server.Shutdown` 管理，停机时业务显式调用 `hub.Close()`。
+> 非法值记入 `env.Err()` 并回退默认值；`WEBSOCKET_PING_INTERVAL >= WEBSOCKET_PONG_WAIT` 时两者一并回退默认值。`websocket.New(cfg)` 对直接构造的 `Config` 做同一套校验（零值取默认、负时长/非正 limit 与 buffer/负 `ShutdownTimeout`/跨字段约束/非法来源返回含字段名的错误）。WebSocket 路由不要挂 `web.Timeout`；已升级连接不受 `http.Server.Shutdown` 管理。`Hub.Close()` 以 `1001` 关闭全部连接并等待在途 handler（≤ `WEBSOCKET_SHUTDOWN_TIMEOUT`），超时记 warn；`app` 装配下 `App.Close()` / `New` 失败回滚最先关闭 Hub（先于 `Options.Packages`/`Configure` 登记资源与 DB/Redis/Filesystem）。
 
 ### 3.16 验证码 `CAPTCHA_*`（可选）
 

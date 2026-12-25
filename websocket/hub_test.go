@@ -899,3 +899,123 @@ func TestHub(t *testing.T) {
 		}
 	})
 }
+
+func TestHubCloseWaitsHandlers(t *testing.T) {
+	t.Run("Close waits for blocked handler to return", func(t *testing.T) {
+		hub, err := New(Config{Logger: discardLogger(), ShutdownTimeout: time.Second})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(releaseHandler)
+		srv := newWSTestServer(t, func(engine *routing.Engine) {
+			engine.GET("/ws", hub.Handler(func(*web.Context, *Conn) error {
+				close(started)
+				<-release
+				return nil
+			}))
+		})
+		client, _, err := dialWSTest(srv, "/ws", nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer client.Close()
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("handler did not start")
+		}
+
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- hub.Close() }()
+		select {
+		case err := <-closeDone:
+			t.Fatalf("Close returned before handler released: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		releaseHandler()
+		select {
+		case err := <-closeDone:
+			if err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("Close did not return after handler released")
+		}
+		if hub.Count("") != 0 {
+			t.Fatalf("Count after Close = %d, want 0", hub.Count(""))
+		}
+		if err := hub.Close(); err != nil {
+			t.Fatalf("second Close: %v", err)
+		}
+	})
+
+	t.Run("Close times out when handler ignores connection context", func(t *testing.T) {
+		logger, buf := captureLogger(t)
+		hub, err := New(Config{Logger: logger, ShutdownTimeout: 50 * time.Millisecond})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		started := make(chan struct{})
+		handlerDone := make(chan struct{})
+		block := make(chan struct{})
+		var blockOnce sync.Once
+		releaseBlock := func() { blockOnce.Do(func() { close(block) }) }
+		t.Cleanup(releaseBlock)
+		srv := newWSTestServer(t, func(engine *routing.Engine) {
+			engine.GET("/ws", hub.Handler(func(*web.Context, *Conn) error {
+				close(started)
+				defer close(handlerDone)
+				<-block
+				return nil
+			}))
+		})
+		client, _, err := dialWSTest(srv, "/ws", nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer client.Close()
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("handler did not start")
+		}
+
+		start := time.Now()
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- hub.Close() }()
+		select {
+		case err := <-closeDone:
+			if err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Close did not return after ShutdownTimeout")
+		}
+		if elapsed := time.Since(start); elapsed < 40*time.Millisecond || elapsed > time.Second {
+			t.Fatalf("Close took %s, want about 50ms ShutdownTimeout", elapsed)
+		}
+		var sawTimeout bool
+		for _, entry := range parseLogEntries(t, buf) {
+			if entry["level"] == "WARN" && entry["component"] == "websocket" &&
+				entry["msg"] == "handler shutdown timed out" {
+				sawTimeout = true
+			}
+		}
+		if !sawTimeout {
+			t.Fatalf("missing handler shutdown timeout warn log: %s", buf.String())
+		}
+		if err := hub.Close(); err != nil {
+			t.Fatalf("second Close after timeout: %v", err)
+		}
+		releaseBlock()
+		select {
+		case <-handlerDone:
+		case <-time.After(time.Second):
+			t.Fatal("handler did not exit after release")
+		}
+	})
+}

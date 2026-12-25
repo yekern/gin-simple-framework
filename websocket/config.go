@@ -24,6 +24,7 @@ const (
 	defaultPingInterval     = 30 * time.Second
 	defaultPongWait         = 60 * time.Second
 	defaultSendBuffer       = 64
+	defaultShutdownTimeout  = 5 * time.Second
 )
 
 // Config describes WebSocket server settings. Zero values fall back to the
@@ -35,6 +36,7 @@ type Config struct {
 	PingInterval     time.Duration            // WEBSOCKET_PING_INTERVAL; default 30s
 	PongWait         time.Duration            // WEBSOCKET_PONG_WAIT; default 60s
 	SendBuffer       int                      // WEBSOCKET_SEND_BUFFER; default 64
+	ShutdownTimeout  time.Duration            // WEBSOCKET_SHUTDOWN_TIMEOUT; default 5s
 	AllowedOrigins   []string                 // WEBSOCKET_ALLOWED_ORIGINS; empty = same-origin only
 	Subprotocols     []string                 // code only
 	CheckOrigin      func(*http.Request) bool // code only; overrides AllowedOrigins
@@ -60,6 +62,7 @@ func DefaultConfig() Config {
 		PingInterval:     defaultPingInterval,
 		PongWait:         defaultPongWait,
 		SendBuffer:       defaultSendBuffer,
+		ShutdownTimeout:  defaultShutdownTimeout,
 		Logger:           slog.Default(),
 	}
 }
@@ -107,6 +110,12 @@ func ConfigFromEnv(env *config.Env) Config {
 		cfg.SendBuffer = defaultSendBuffer
 	}
 
+	cfg.ShutdownTimeout = env.Duration("WEBSOCKET_SHUTDOWN_TIMEOUT", cfg.ShutdownTimeout)
+	if cfg.ShutdownTimeout <= 0 {
+		env.AddError("WEBSOCKET_SHUTDOWN_TIMEOUT", "must be positive")
+		cfg.ShutdownTimeout = defaultShutdownTimeout
+	}
+
 	cfg.AllowedOrigins = nil
 	for i, raw := range env.List("WEBSOCKET_ALLOWED_ORIGINS") {
 		if _, err := parseOrigin(raw); err != nil {
@@ -146,6 +155,9 @@ func applyDefaults(cfg Config) Config {
 	if cfg.SendBuffer == 0 {
 		cfg.SendBuffer = defaultSendBuffer
 	}
+	if cfg.ShutdownTimeout == 0 {
+		cfg.ShutdownTimeout = defaultShutdownTimeout
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -175,6 +187,9 @@ func validateConfig(cfg Config) []error {
 	}
 	if cfg.SendBuffer <= 0 {
 		add("SendBuffer", "must be positive")
+	}
+	if cfg.ShutdownTimeout < 0 {
+		add("ShutdownTimeout", "must be positive")
 	}
 	if cfg.PingInterval < cfg.PongWait {
 		return errs

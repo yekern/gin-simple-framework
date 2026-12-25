@@ -1,7 +1,7 @@
 # 文档索引
 
-> 当前阶段：阶段 0–37（T01–T186、T202）已完成并归档，包括阶段 33 用户开发者使用手册（[`manual.md`](manual.md)，T159–T165，内容见 [`manual/README.md`](manual/README.md)）、阶段 34 轻量出站 HTTP 客户端（[`httpclient.md`](httpclient.md)，T166–T169）、阶段 35 资源级授权（[`policy.md`](policy.md)，T170–T172）、阶段 36 生产就绪整改（T173–T186）与阶段 37 routing 路由权限码（T202）。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
-> 任务状态来源：未完成任务/预留事项在 [`tasks.md`](tasks.md)；已完成阶段（0–37，T01–T186、T202）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
+> 当前阶段：阶段 0–38（T01–T186、T202、T203）已完成并归档，包括阶段 33 用户开发者使用手册（[`manual.md`](manual.md)，T159–T165，内容见 [`manual/README.md`](manual/README.md)）、阶段 34 轻量出站 HTTP 客户端（[`httpclient.md`](httpclient.md)，T166–T169）、阶段 35 资源级授权（[`policy.md`](policy.md)，T170–T172）、阶段 36 生产就绪整改（T173–T186）、阶段 37 routing 路由权限码（T202）与阶段 38 routing 组级文档隐藏与 apidoc 路由过滤（T203）。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 任务状态来源：未完成任务/预留事项在 [`tasks.md`](tasks.md)；已完成阶段（0–38，T01–T186、T202、T203）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
 
 ## 设计文档
 
@@ -14,8 +14,8 @@
 | [i18n.md](i18n.md) | 翻译消息表、回退、Accept-Language、占位符 |
 | [validation.md](validation.md) | go-playground/validator 封装、`binding` tag、错误翻译 |
 | [web.md](web.md) | gin 增强 Context、Wrap、中间件、CORS、HTTP Server |
-| [routing.md](routing.md) | gin 路由增强：Route 链式、命名路由、路由权限码 Code、约束、Resource、Without、Build |
-| [apidoc.md](apidoc.md) | API 文档：路由链文档元数据、DTO 反射生成 OpenAPI 3.0.3、Scalar UI、docs:generate；`app.Options.Modules.APIDoc` 非 nil 时由 `app` 装配（已实现） |
+| [routing.md](routing.md) | gin 路由增强：Route 链式、命名路由、路由权限码 Code、组级文档隐藏 Hidden、约束、Resource、Without、Build |
+| [apidoc.md](apidoc.md) | API 文档：路由链文档元数据、路由过滤（IncludePrefixes/ExcludePrefixes/组级 Hidden）、DTO 反射生成 OpenAPI 3.0.3、Scalar UI、docs:generate；`app.Options.Modules.APIDoc` 非 nil 时由 `app` 装配（已实现） |
 | [database.md](database.md) | GORM 连接管理器、DSN、日志、迁移、Factory/Faker/Seeder |
 | [schema.md](schema.md) | 自研 Schema 构建器（MySQL/PostgreSQL/SQLite） |
 | [sql-dialect.md](sql-dialect.md) | 跨模块 SQL 方言适配器：`database.Dialect` 方言识别、标识符引用、占位符重写、能力判断（已实现） |
@@ -57,8 +57,8 @@
 
 | 文档 | 用途 |
 |---|---|
-| [tasks.md](tasks.md) | 任务计划：执行规则、预留事项与最终验收门禁（阶段 0–37，T01–T186、T202 已全部归档；当前无待开始/进行中任务） |
-| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–37，T01–T186、T202）的阶段总览、任务表与历史进度记录（只读） |
+| [tasks.md](tasks.md) | 任务计划：执行规则、预留事项与最终验收门禁（阶段 0–38，T01–T186、T202、T203 已全部归档；当前无待开始/进行中任务） |
+| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–38，T01–T186、T202、T203）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 | [reviews/2026-12-24-websocket-plan/review.md](reviews/2026-12-24-websocket-plan/review.md) | websocket 模块设计与阶段 27 任务规划审查（只读快照） |
 | [reviews/2026-12-24-websocket-review-fixes/review.md](reviews/2026-12-24-websocket-review-fixes/review.md) | 阶段 28 websocket 审查整改（T136–T146）修复结果复审（只读快照） |

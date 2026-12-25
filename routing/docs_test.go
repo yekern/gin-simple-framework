@@ -3,12 +3,55 @@ package routing
 import (
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/yekern/gin-simple-framework/web"
 )
+
+func TestGroupHidden(t *testing.T) {
+	savedMode := gin.Mode()
+	t.Cleanup(func() { gin.SetMode(savedMode) })
+	logger, _ := newRoutingLogger()
+
+	r, err := New(web.Config{Logger: logger})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	handler := func(c *web.Context) (any, error) { return nil, nil }
+	api := r.Group("/api")
+	api.GET("/public", handler)
+	internal := api.Group("/internal").Hidden()
+	internal.GET("/direct", handler)
+	internal.Group("/v2").GET("/nested", handler)
+	// Doc replaces route metadata in bulk; group Hidden still applies.
+	internal.GET("/replaced", handler).Doc(RouteDocs{Summary: "kept"})
+	// Hidden returns a derived group and does not hide the original group.
+	api.GET("/still", handler)
+	// Engine.Hidden returns a derived root.
+	r.Hidden().GET("/root-hidden", handler)
+
+	got := make(map[string]bool, len(r.Routes()))
+	for _, info := range r.Routes() {
+		got[info.Path] = info.Docs.Hidden
+		if info.Path == "/api/internal/replaced" && info.Docs.Summary != "kept" {
+			t.Fatalf("replaced docs summary = %q", info.Docs.Summary)
+		}
+	}
+	want := map[string]bool{
+		"/api/public":             false,
+		"/api/internal/direct":    true,
+		"/api/internal/v2/nested": true,
+		"/api/internal/replaced":  true,
+		"/api/still":              false,
+		"/root-hidden":            true,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Docs.Hidden by path = %v, want %v", got, want)
+	}
+}
 
 func TestRouteDocs(t *testing.T) {
 	savedMode := gin.Mode()

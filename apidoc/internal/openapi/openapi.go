@@ -21,6 +21,8 @@ type Options struct {
 	Version         string
 	Description     string
 	BaseURL         string
+	IncludePrefixes []string
+	ExcludePrefixes []string
 	SecuritySchemes map[string]SecurityScheme
 }
 
@@ -143,6 +145,57 @@ func activeMethods(rt routing.RouteInfo) ([]string, bool) {
 	return methods, true
 }
 
+type routeFilter struct {
+	include []string
+	exclude []string
+}
+
+// normalizePrefixes trims, adds a leading slash, removes trailing slashes, and
+// skips blank entries. Only static prefixes are allowed.
+func normalizePrefixes(field string, raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		prefix := strings.TrimSpace(item)
+		if prefix == "" {
+			continue
+		}
+		if strings.ContainsAny(prefix, ":*") {
+			return nil, fmt.Errorf("apidoc: %s: prefix %q must be a static path", field, prefix)
+		}
+		if !strings.HasPrefix(prefix, "/") {
+			prefix = "/" + prefix
+		}
+		prefix = strings.TrimRight(prefix, "/")
+		if prefix == "" {
+			prefix = "/"
+		}
+		out = append(out, prefix)
+	}
+	return out, nil
+}
+
+func (f routeFilter) match(path string) bool {
+	if len(f.include) > 0 && !anyPrefixMatches(path, f.include) {
+		return false
+	}
+	if len(f.exclude) > 0 && anyPrefixMatches(path, f.exclude) {
+		return false
+	}
+	return true
+}
+
+func anyPrefixMatches(path string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if path == prefix || (prefix != "/" && strings.HasPrefix(path, prefix+"/")) || (prefix == "/" && strings.HasPrefix(path, "/")) {
+			return true
+		}
+	}
+	return false
+}
+
 func explicitOperationID(name string, methods []string, method string) string {
 	if len(methods) > 1 {
 		return name + "_" + method
@@ -163,6 +216,15 @@ func Generate(routes []routing.RouteInfo, opts Options) (*Document, error) {
 	}
 	opts.Description = strings.TrimSpace(opts.Description)
 	opts.BaseURL = strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
+	includePrefixes, err := normalizePrefixes("IncludePrefixes", opts.IncludePrefixes)
+	if err != nil {
+		return nil, err
+	}
+	excludePrefixes, err := normalizePrefixes("ExcludePrefixes", opts.ExcludePrefixes)
+	if err != nil {
+		return nil, err
+	}
+	filter := routeFilter{include: includePrefixes, exclude: excludePrefixes}
 
 	g := &generator{
 		schema:          schema.NewBuilder(),
@@ -186,6 +248,9 @@ func Generate(routes []routing.RouteInfo, opts Options) (*Document, error) {
 	// Reserve explicit operationIds before generating fallback IDs so an
 	// unnamed route can never steal an explicit route's OperationID.
 	for _, rt := range routes {
+		if !filter.match(rt.Path) {
+			continue
+		}
 		methods, ok := activeMethods(rt)
 		if !ok {
 			continue
@@ -204,6 +269,9 @@ func Generate(routes []routing.RouteInfo, opts Options) (*Document, error) {
 	}
 
 	for _, rt := range routes {
+		if !filter.match(rt.Path) {
+			continue
+		}
 		methods, ok := activeMethods(rt)
 		if !ok {
 			continue

@@ -1,6 +1,6 @@
 # apidoc 设计（OpenAPI 3.0 文档 + Scalar UI）
 
-> 状态：已实现｜日期：2026-12-24
+> 状态：已实现｜日期：2026-12-25
 > 用法示例：`examples/apidoc/main.go`、`examples/apidoc/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/apidoc`；路由元数据在 `routing`；CLI 命令由 `apidoc.Command` 提供（不进入 `console/commands`；`app.Options.Modules.APIDoc` 非 nil 时由 `app` 自动注册）
 > 第三方依赖：无（仅标准库）；文档 UI 使用固定版本 Scalar standalone bundle（默认 CDN，可配站内路径）
@@ -61,7 +61,7 @@ api.POST("/users", createUser).
 | `.Summary(s)` / `.Description(s)` | operation 摘要/详细说明 | |
 | `.Tags(tags...)` | OpenAPI tags | 可多次调用（追加）；去空白、忽略空串并按首次出现去重；未设置默认 `default` |
 | `.Deprecated()` | 标记接口废弃 | JSON `deprecated:true` |
-| `.Hidden()` | 从文档排除 | 与 `Raw` 路由、ANY 路由一起被生成器跳过 |
+| `.Hidden()` | 从文档排除 | 与 `Raw` 路由、ANY 路由一起被生成器跳过；也可在组上 `.Hidden()` 整组排除 |
 | `.Query(model)` | query 参数模型（struct 零值） | 字段名 `query` > `form` > `json` > Go 字段名；`binding` 推导 required 与约束；`nil` 清除 query 元数据 |
 | `.Request(model)` | JSON 请求体模型（struct 零值） | 固定生成 `application/json`，`required:true`；`nil` 清除请求体元数据 |
 | `.Response(description, body)` | 成功响应文档 | `body` 为响应 `data` 的 DTO 零值；`body` 为 nil 时 `data` 为通用空 schema；多次调用后者覆盖（仅一个 200 成功响应） |
@@ -118,7 +118,28 @@ if err := apidoc.Mount(r, docsCfg, apidoc.Options{
 - Scalar 页面标题使用解析后的 `Options.Title`（空则 `API`），与文档 `info.title` 一致。
 - `Mount` 不检查 `APP_ENV`：是否在生产暴露由业务决定（`app` 装配仅在设置 `Modules.APIDoc` 时挂载，生产可不设置或用手动挂载加中间件保护）。
 
-### 4. CLI 导出（可选）
+### 4. 路由过滤（IncludePrefixes / ExcludePrefixes、组级 Hidden）
+
+```go
+docsOpts := apidoc.Options{
+    Title:           "示例 API",
+    Version:         "1.0.0",
+    IncludePrefixes: []string{"/api/v1"},        // 只生成命中前缀的路由
+    ExcludePrefixes: []string{"/api/v1/admin"},  // 再排除命中的路由（优先于 Include）
+}
+
+internal := api.Group("/internal").Hidden() // 整组及子组不进入文档，运行时路由正常服务
+```
+
+- 过滤配置写在 `apidoc.Options`（代码配置，不读环境变量；经 `Options.Modules.APIDoc` 传入后对运行时 `Mount` 与 CLI `docs:generate` 同时生效）。
+- 前缀规范化：去首尾空白、自动补齐前导 `/`、去尾部 `/`；空项忽略；`/` 匹配全部；含 `:` 或 `*` 的前缀在 `Generate` 返回错误（只允许静态路径）。
+- 匹配按路径段边界且大小写敏感：`/api/v1/admin` 匹配 `/api/v1/admin` 与 `/api/v1/admin/stats`，不匹配 `/api/v1/administrator`。
+- `IncludePrefixes` 非空时只保留命中至少一个前缀的路由；`ExcludePrefixes` 最后排除（Exclude 优先）；两者都为空或只含空项时不过滤。
+- 过滤在 operationId 预留与 DTO/元数据校验之前执行：被排除的路由不占 operationId，也不因其非法 Query/Request 元数据让生成失败；且不会进入 tags/schemas。
+- 组级 `RouterGroup.Hidden()` / `Engine.Hidden()` 返回派生组（不修改原组，需在注册路由前调用），作用于该组及所有子组/路由；通过 `RouteInfo.Docs.Hidden` 暴露，`.Doc(RouteDocs{...})` 整体替换文档元数据后仍保持隐藏；运行时路由与服务不受影响。
+- 不支持按“分组身份”筛选（同一路径前缀下不同分组分别排除）；按分组排除请给组加 `Hidden()`，按前缀筛选用 `IncludePrefixes`/`ExcludePrefixes`。
+
+### 5. CLI 导出（可选）
 
 ```go
 // Modules.APIDoc 非 nil 的 app 装配会自动注册，无需再手动添加；
@@ -145,7 +166,7 @@ Commands: func(a *app.App) []console.Command {
 
 ## 配置（已确认）
 
-`Config` 零值字段取默认值；`ConfigFromEnv` 读取下列 `API_DOCS_*` 键：空串按默认值（不记错），非空非法值记入 `env.Err()` 并回退默认值。四个键无论 `UI` 取值都校验（`UI=none` 也校验路径与 `SCALAR_JS_URL`）。在 `app` 装配中仅当 `Options.Modules.APIDoc != nil` 时调用 `ConfigFromEnv`（缺失键取默认值；仅配置 `API_DOCS_*` 不启用）。`Mount` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，非空非法值返回含字段名的错误）。文档信息（Title/Version/Description/BaseURL）与安全方案定义通过 `Options` 代码传入（`app` 装配经 `Options.Modules.APIDoc`），不读环境变量。`Logger` 为代码字段，不读环境变量，nil 用 `slog.Default()`（`app` 装配使用应用 logger）。
+`Config` 零值字段取默认值；`ConfigFromEnv` 读取下列 `API_DOCS_*` 键：空串按默认值（不记错），非空非法值记入 `env.Err()` 并回退默认值。四个键无论 `UI` 取值都校验（`UI=none` 也校验路径与 `SCALAR_JS_URL`）。在 `app` 装配中仅当 `Options.Modules.APIDoc != nil` 时调用 `ConfigFromEnv`（缺失键取默认值；仅配置 `API_DOCS_*` 不启用）。`Mount` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，非空非法值返回含字段名的错误）。文档信息（Title/Version/Description/BaseURL/IncludePrefixes/ExcludePrefixes）与安全方案定义通过 `Options` 代码传入（`app` 装配经 `Options.Modules.APIDoc`），不读环境变量。`Logger` 为代码字段，不读环境变量，nil 用 `slog.Default()`（`app` 装配使用应用 logger）。
 
 | 配置键 | 默认 | 说明 |
 |---|---|---|
@@ -183,6 +204,8 @@ type Options struct {
     Version         string                    // 默认 "dev"
     Description     string
     BaseURL         string                    // 非空时生成 servers:[{url: BaseURL}]
+    IncludePrefixes []string                  // 只生成命中这些静态路径前缀的路由；空=不限制
+    ExcludePrefixes []string                  // 排除命中这些静态路径前缀的路由；优先于 IncludePrefixes
     SecuritySchemes map[string]SecurityScheme // 被 .Security/.SecurityOptional 引用的方案定义
 }
 
@@ -328,10 +351,10 @@ type RouteInfo struct {
   - 多方法路由（如 Resource update 的 `PUT`+`PATCH`）且 `.Name` 非空：`<Name>_<method>`（小写）；
   - 未命名：`<method>_<sanitizedPath>`（非字母数字转 `_`、去首尾 `_`、数字开头加 `_`），冲突时追加 `_2`、`_3`…；
   - 显式名称与已用 operationId 冲突报错；显式名称预留给未命名路由避让。
-- **跳过规则**：`RouteInfo.Raw`、`Docs.Hidden`、`Methods` 为 `["*"]` 的路由不生成 operation；重复的 `method+path` 报错。
+- **跳过规则**：`RouteInfo.Raw`、`Docs.Hidden`（含路由 `.Hidden()` 与组级 `Hidden()`）、`Methods` 为 `["*"]` 的路由不生成 operation；前缀过滤在更早阶段跳过；重复的 `method+path` 报错（仅对通过过滤的路由）。
 - **tags**：`.Tags` 追加时去空白、忽略空串并按首次出现去重；收集所有使用到的 tag 排序写入 `document.tags`；operation 未声明时用 `["default"]`。
 - **security**：`.Security(name)` 生成 `[{name: []}]`；`.SecurityOptional(name)` 生成 `[{name: []}, {}]`；引用的方案必须存在于 `Options.SecuritySchemes` 且定义合法（http 需 `Scheme`；apiKey 需 `In` 为 header/query/cookie 且 `Name` 非空），只输出被引用的方案。
-- **默认值**：`Options.Title` 为空用 `"API"`（Scalar 页面标题同为该解析值）；`Version` 为空用 `"dev"`；`BaseURL` 去尾部 `/`；`Info.Description` 去空白。
+- **默认值**：`Options.Title` 为空用 `"API"`（Scalar 页面标题同为该解析值）；`Version` 为空用 `"dev"`；`BaseURL` 去尾部 `/`；`Info.Description` 去空白；`IncludePrefixes`/`ExcludePrefixes` 为空或只含空项时不过滤。
 - JSON 输出由强类型 struct + `encoding/json` 生成，map 键自动排序，稳定可复现；`MarshalJSON` 追加末尾换行。
 
 ## 实现来源（复用 axon-framework 评估）
@@ -379,7 +402,7 @@ apidoc/
 - 不内置 Scalar JS 资源（默认 pinned CDN；可配站内路径）；不提供静态 HTML 导出（`docs:generate` 只输出 JSON）。
 - 不自动识别文件下载/流式/WebSocket 路由（需 `.Hidden()`；`r.Handle` 原始路由自动跳过）。
 - 不做 `APP_ENV=production` 自动拒绝；生产环境是否暴露由业务控制。
-- 不做多文档/版本化 spec 管理。
+- 不做多文档/版本化 spec 管理；不支持按分组标签/身份筛选（同前缀不同分组需分别用组级 `Hidden()`）；前缀过滤不读环境变量。
 
 ## 验收
 
@@ -388,6 +411,7 @@ apidoc/
 | 配置与构造 | `DefaultConfig` 默认值；`ConfigFromEnv` 读取 4 个 `API_DOCS_*` 键：空串取默认，非空非法 UI/路径/JS URL 记 `env.Err()` 回退；无论 `UI` 取值都校验全部键；`Mount` 拒绝 nil 引擎、非法路径（不以 `/` 开头/含空白）、`PATH==SPEC_PATH`、未知 UI、非法 `ScalarJSURL`（`//`、反斜杠、空白、非 http(s)；空串取默认值） | `go test -count=1 -v ./apidoc -run '^(TestConfig|TestMount)$'` |
 | 路由文档元数据 | `routing.Route` 链式 `.Summary/.Description/.Tags/.Deprecated/.Hidden/.Query/.Request/.Response/.Error/.Security/.SecurityOptional/.Doc` 可链式；`Routes()` 暴露 `Docs` 与 `Raw`（`Handle` 路由）；返回的 `Docs` 拷贝 slice、`Response` 指针与 `ErrorCodes`，改返回值不影响引擎；`.Security`/`.SecurityOptional` 互相覆盖（最后调用生效） | `go test -count=1 -v ./routing -run '^TestRouteDocs$'` |
 | 文档生成 | info/servers/tags/paths/components 正确；path 参数转换；query 参数与 required；requestBody `application/json`；成功封套 `data` 引用 DTO；`ErrorEnvelope` 组件；`x-error-codes` 顺序与空描述省略；`.Security`/`.SecurityOptional` 生效、scheme 定义（只输出被引用方案）；`.Query(nil)`/`.Request(nil)` 清除元数据；`.Tags` 去空白/去重；Raw/Hidden/ANY 路由跳过；重复 `method+path`、重复显式 operationId、未知 scheme、`Error(<=0)` 报错；空路由生成有效文档 | `go test -count=1 -v ./apidoc -run '^(TestGenerate|TestOperationID)$'` |
+| 路由过滤 | 无过滤生成全部；`IncludePrefixes` 仅保留命中前缀；`ExcludePrefixes` 排除精确路径与子路径但不误伤相似前缀（`/admin` vs `/administrator`）；Exclude 优先于 Include；`/` 根前缀全保留/全排除；空白项忽略且空白列表不过滤；前缀去空白/补前导 `/`/去尾 `/`；被过滤路由不占 operationId、不校验元数据且不进入 tags/schemas；含 `:`/`*` 前缀报错；`Mount`/`docs:generate` 共用 `Options` | `go test -count=1 -v ./apidoc -run '^TestGenerateRouteFilters$'` |
 | Schema 推导 | 基本类型/指针/时间/`[]byte`/slice/array/map/TextMarshaler；嵌入字段提升与消歧；匿名 struct 内联；命名 struct 递归 `$ref`、递归命名 slice/array/map/pointer 报错；未导出匿名非 struct 字段跳过；重名消歧；`json:"-"`；`doc`/`example`；`binding` 规则映射（required/min/max/len/gte/lte/gt/lt/oneof/email/url/uuid/alpha/alphanum/numeric）；query tag 优先级；保留名 `ErrorEnvelope` 不被覆盖；非法 query 模型与不支持类型报错 | `go test -count=1 -v ./apidoc/internal/schema -run '^TestSchema$'` |
 | operationId | 命名单方法用 Name；多方法 `Name_method`；未命名 `method_sanitizedPath`；碰撞追加 `_2`；显式名预留避让未命名；重复显式名报错 | `go test -count=1 -v ./apidoc -run '^TestOperationID$'` |
 | Scalar 页面 | `ScalarHTML` 输出 `api-reference` + `data-url` + JS script；默认 spec 路径 `/openapi.json`；标题/URL 经 `html/template` 转义；空标题回退 `API Documentation`；空 JS URL 报错 | `go test -count=1 -v ./apidoc -run '^TestScalarHTML$'` |
@@ -398,7 +422,7 @@ apidoc/
 
 ## 默认决策（已确认）
 
-按默认决策确认（Q-01～Q-09 全部采用默认值）。
+按默认决策确认（Q-01～Q-10 全部采用默认值）。
 
 | ID | 默认决策 |
 |---|---|
@@ -411,3 +435,4 @@ apidoc/
 | Q-07 | 运行时 `apidoc.Mount(r, cfg, opts)` 注册隐藏原始路由 `API_DOCS_SPEC_PATH` 与（`UI=scalar` 时）`API_DOCS_PATH`；不经过 `web` 封套但保留 `Mount` 时已注册的全局中间件（`Mount` 后追加的中间件不影响文档端点）；首次请求懒生成并缓存；Scalar 页面标题取解析后的 `Options.Title`（空则 `API`）；生成失败记 error 日志并返回 500；不按 `APP_ENV=production` 自动拒绝；`API_DOCS_UI=none` 只注册 JSON |
 | Q-08 | CLI：`apidoc.Command(r, opts)`（在 `apidoc` 包内，不放入 `console/commands`），命令名 `docs:generate`，`--out`（自动建目录）与 `--format json`；`app.Options.Modules.APIDoc` 非 nil 时由 `app` 自动注册；非 `app` 装配通过 `app.Options.Commands` 或不使用 `app` 时手动注册 |
 | Q-09 | `app.Options.Modules.APIDoc` 非 nil 时进入 `app` 装配（显式装配；仅配置 `API_DOCS_*` 不启用）；不修改 scaffold 模板；无新增第三方依赖；不内置 Scalar JS（固定版本 CDN 默认，可配站内路径）；不做 YAML/静态 HTML 导出、header/cookie 参数、多版本 spec 管理 |
+| Q-10 | 路由过滤：`Options.IncludePrefixes`/`ExcludePrefixes` 按静态路径前缀做段边界匹配；规范化去空白、补前导 `/`、去尾 `/`；空项忽略；`/` 表示全部；Exclude 优先于 Include；含 `:`/`*` 报错；过滤在 operationId 预留与元数据校验前；配置只经 `Options`（不读 env）；组级排除用 `routing.RouterGroup.Hidden()`（派生组、子组继承、`.Doc` 不清除），不做分组标签/身份筛选 |

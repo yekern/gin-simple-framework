@@ -1,6 +1,6 @@
 # apidoc 使用手册
 
-> 状态：已实现｜日期：2026-12-24
+> 状态：已实现｜日期：2026-12-25
 > 示例：`examples/apidoc/`
 > 设计文档：[docs/apidoc.md](../apidoc.md)｜路由：[docs/routing.md](../routing.md)｜装配：[docs/app.md](../app.md)｜配置参考：[configuration.md](../configuration.md)
 
@@ -10,7 +10,8 @@
 - 通过反射 DTO 的 `json`/`query`/`form`/`binding`/`doc`/`example` tag 生成 JSON Schema；
 - 生成 OpenAPI 3.0.3 JSON（统一 `{code,msg,data}` 封套与 `x-error-codes` 业务错误码）；
 - 运行时挂载 OpenAPI JSON 端点与 Scalar UI 页面；
-- 用 `docs:generate` 命令把文档导出到 stdout 或文件；在 `app` 装配中由 `Options.Modules.APIDoc` 自动挂载并注册命令。
+- 用 `docs:generate` 命令把文档导出到 stdout 或文件；在 `app` 装配中由 `Options.Modules.APIDoc` 自动挂载并注册命令；
+- 按路径前缀排除或只生成指定前缀（`Options.IncludePrefixes`/`ExcludePrefixes`），或用组级 `.Hidden()` 整组排除出文档（路由仍正常服务）。
 
 完整 Schema 规则、operationId 与配置校验见 [docs/apidoc.md](../apidoc.md)，本页不重复维护默认值表。
 
@@ -90,6 +91,23 @@ type createUserRequest struct {
 - 其它链式文档方法：`.Deprecated()`、`.Hidden()`、`.Security(name)`、`.SecurityOptional(name)`、`.Doc(routing.RouteDocs{...})`；安全方案需在 `apidoc.Options.SecuritySchemes` 定义；
 - `.Hidden()`、`Handle` 原始路由与 ANY 路由不会出现在生成的文档中；成功响应使用统一封套 schema，失败用 `ErrorEnvelope` 组件，业务错误码写入 `x-error-codes`。
 
+## 功能：按分组或前缀过滤文档
+
+```go
+docsOpts := apidoc.Options{
+	Title:           "示例 API",
+	Version:         "1.0.0",
+	IncludePrefixes: []string{"/api/v1"},        // 白名单：只生成命中前缀的路由
+	ExcludePrefixes: []string{"/api/v1/admin"},  // 排除：优先于 Include
+}
+
+internal := api.Group("/internal").Hidden() // 整组及子组不进入文档，路由仍正常服务
+```
+
+- 示例中 `GET /health` 被白名单排除、`GET /api/v1/admin/stats` 被前缀排除、`GET /api/v1/internal/jobs` 被组级 `Hidden()` 排除；这些路由运行时仍可访问；
+- 前缀按路径段边界匹配：`/api/v1/admin` 不匹配 `/api/v1/administrator`；前缀只允许静态路径，含 `:`/`*` 会在生成时报错；
+- `Mount` 与 `docs:generate` 共用 `apidoc.Options`，过滤规则同时生效；完整语义见 [docs/apidoc.md](../apidoc.md)「路由过滤」与 [docs/routing.md](../routing.md) 的组级 `Hidden()`。
+
 ## 功能：挂载运行时文档端点
 
 ```go
@@ -152,6 +170,7 @@ rm -f .env /tmp/openapi.json
 - **`docs:generate` 的 stdout 混入了 GIN-debug 日志？** 示例 `.env` 的 `APP_DEBUG=true` 会让 gin 在 debug 模式打印路由信息；脚本中用 `APP_DEBUG=false` 或改用 `--out` 写入文件获取纯 JSON。
 - **`/docs` 页面打不开或样式缺失？** Scalar 脚本默认从 CDN 加载；内网/离线环境把同一 pinned bundle 放到静态目录并配置 `API_DOCS_SCALAR_JS_URL` 为站内路径。
 - **文档里出现 `Handle` 路由或文档端点自己吗？** 不会；原始 `Handle`、`.Hidden()`、ANY 路由与文档端点本身都会被跳过。
+- **为什么某组/某前缀的接口没出现在文档里？** 检查 `apidoc.Options.IncludePrefixes`/`ExcludePrefixes` 与路由/组上的 `.Hidden()`；被过滤的路由仍正常提供 HTTP 服务。
 - **只配置了 `API_DOCS_*` 为什么没有生效？** 在 `app` 装配中必须显式启用 `Options.Modules.APIDoc`；单独使用 `apidoc.Mount` 时由业务自己挂载。
 - **启用 `Modules.APIDoc` 后重复注册命令启动失败？** 该模式已自动注册 `docs:generate`，不要再通过 `Options.Commands` 手动注册。
 - **自定义 `binding` 规则会生成到文档吗？** 未列出的规则（包括 `mobile`/`id_card` 与业务自定义规则）会被忽略且不报错；不支持的 Go 类型会让生成返回错误。

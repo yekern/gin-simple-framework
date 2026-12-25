@@ -3,6 +3,7 @@ package apidoc
 import (
 	"encoding/json"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -476,6 +477,111 @@ func TestGenerate(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				if _, err := Generate(tc.routes, tc.opts); err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("error = %v, want contains %q", err, tc.want)
+				}
+			})
+		}
+	})
+}
+
+func TestGenerateRouteFilters(t *testing.T) {
+	baseRoutes := []routing.RouteInfo{
+		{Methods: []string{"GET"}, Path: "/api/v1/users", Name: "users"},
+		{Methods: []string{"GET"}, Path: "/api/v1/admin/stats", Name: "admin.stats"},
+		{Methods: []string{"GET"}, Path: "/api/v1/admin", Name: "admin"},
+		{Methods: []string{"GET"}, Path: "/api/v1/administrator", Name: "administrator"},
+		{Methods: []string{"GET"}, Path: "/api/users", Name: "api.users"},
+		{Methods: []string{"GET"}, Path: "/health", Name: "health"},
+	}
+	pathKeys := func(doc *Document) []string {
+		keys := make([]string, 0, len(doc.Paths))
+		for path := range doc.Paths {
+			keys = append(keys, path)
+		}
+		sort.Strings(keys)
+		return keys
+	}
+	cases := []struct {
+		name string
+		opts Options
+		want []string
+	}{
+		{
+			name: "no filters includes all routes",
+			want: []string{"/api/users", "/api/v1/admin", "/api/v1/admin/stats", "/api/v1/administrator", "/api/v1/users", "/health"},
+		},
+		{
+			name: "include prefix keeps only matching segment boundary",
+			opts: Options{IncludePrefixes: []string{" api/v1/ "}},
+			want: []string{"/api/v1/admin", "/api/v1/admin/stats", "/api/v1/administrator", "/api/v1/users"},
+		},
+		{
+			name: "exclude prefix skips exact and descendants but not similar prefix",
+			opts: Options{ExcludePrefixes: []string{"/api/v1/admin/"}},
+			want: []string{"/api/users", "/api/v1/administrator", "/api/v1/users", "/health"},
+		},
+		{
+			name: "exclude wins over include",
+			opts: Options{IncludePrefixes: []string{"/api"}, ExcludePrefixes: []string{"/api/v1/admin"}},
+			want: []string{"/api/users", "/api/v1/administrator", "/api/v1/users"},
+		},
+		{
+			name: "root include keeps all",
+			opts: Options{IncludePrefixes: []string{"/"}},
+			want: []string{"/api/users", "/api/v1/admin", "/api/v1/admin/stats", "/api/v1/administrator", "/api/v1/users", "/health"},
+		},
+		{
+			name: "root exclude removes all",
+			opts: Options{ExcludePrefixes: []string{"/"}},
+			want: []string{},
+		},
+		{
+			name: "blank entries are ignored",
+			opts: Options{IncludePrefixes: []string{"", "  "}},
+			want: []string{"/api/users", "/api/v1/admin", "/api/v1/admin/stats", "/api/v1/administrator", "/api/v1/users", "/health"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Generate(baseRoutes, tc.opts)
+			if err != nil {
+				t.Fatalf("Generate: %v", err)
+			}
+			if got := pathKeys(doc); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("paths = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("filtered routes do not reserve ids or validate metadata", func(t *testing.T) {
+		routes := []routing.RouteInfo{
+			{Methods: []string{"GET"}, Path: "/public", Name: "dup"},
+			{Methods: []string{"GET"}, Path: "/private", Name: "dup", Docs: routing.RouteDocs{Query: "not-a-struct"}},
+		}
+		doc, err := Generate(routes, Options{IncludePrefixes: []string{"/public"}})
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		if got := pathKeys(doc); !reflect.DeepEqual(got, []string{"/public"}) {
+			t.Fatalf("paths = %v", got)
+		}
+		if got := mustOperation(t, doc, "/public", "get").OperationID; got != "dup" {
+			t.Fatalf("operationId = %q", got)
+		}
+	})
+
+	t.Run("non-static prefixes are rejected", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			opts Options
+			want string
+		}{
+			{name: "include param", opts: Options{IncludePrefixes: []string{"/api/:id"}}, want: "IncludePrefixes"},
+			{name: "exclude wildcard", opts: Options{ExcludePrefixes: []string{"/api/*rest"}}, want: "ExcludePrefixes"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := Generate(nil, tc.opts)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "static") {
+					t.Fatalf("Generate error = %v, want %q static", err, tc.want)
 				}
 			})
 		}

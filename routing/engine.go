@@ -121,6 +121,12 @@ func (e *Engine) Name(prefix string) *RouterGroup {
 	return e.root.Name(prefix)
 }
 
+// Hidden returns a derived root group whose routes are excluded from generated
+// API documentation.
+func (e *Engine) Hidden() *RouterGroup {
+	return e.root.Hidden()
+}
+
 // Where sets a root-level parameter constraint.
 func (e *Engine) Where(param string, c Constraint) *RouterGroup {
 	return e.root.Where(param, c)
@@ -447,6 +453,10 @@ func (e *Engine) Routes() []RouteInfo {
 	defer e.mu.Unlock()
 	infos := make([]RouteInfo, 0, len(e.routes))
 	for _, route := range e.routes {
+		docs := cloneRouteDocs(route.docs)
+		if route.group != nil && route.group.docsHidden {
+			docs.Hidden = true
+		}
 		infos = append(infos, RouteInfo{
 			Methods:    sortedRouteMethods(route.methods),
 			Path:       route.path,
@@ -454,7 +464,7 @@ func (e *Engine) Routes() []RouteInfo {
 			Code:       route.code,
 			Middleware: route.effectiveNamedMiddleware(),
 			Raw:        route.rawHandler != nil,
-			Docs:       cloneRouteDocs(route.docs),
+			Docs:       docs,
 		})
 	}
 	return infos

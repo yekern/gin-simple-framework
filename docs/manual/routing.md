@@ -12,7 +12,8 @@
 - 给路由设置权限码（`.Code("users.view")`），由 `Routes()` 的 `RouteInfo.Code` 读取后交给业务权限中间件判定；
 - 用 `UseNamed` + `Without` 排除个别路由的命名中间件；
 - 统一处理 `40400`/`40500` 封套与全局/前缀 `Fallback`；
-- 用 `Build()` 在启动前校验并注册到 gin，用 `Routes()` 输出路由元数据，或通过 `route:list` 命令查看。
+- 用 `Build()` 在启动前校验并注册到 gin，用 `Routes()` 输出路由元数据，或通过 `route:list` 命令查看；
+- 用组级 `.Hidden()` 把整组及子组路由排除出 API 文档生成（路由仍正常服务）。
 
 完整约束集合、Build 校验项与边界见 [docs/routing.md](../routing.md)，本页不重复维护契约。
 
@@ -176,6 +177,15 @@ for _, ri := range r.Routes() {
 - `Build` 结果缓存，重复调用幂等；`Build` 后继续注册会被忽略并在下一次 `Build` 返回错误；
 - `web.Server.Run`/`Serve` 会在监听前自动调用 `Build`；测试可显式 `r.Build()`；
 - `r.Routes()` 返回注册顺序的路由元数据（Build 前后均可读），`route:list` 命令基于它输出。
+
+## 功能：组级文档隐藏
+
+```go
+internal := api.Group("/internal").Hidden()
+internal.GET("/audit", auditLog) // 不进入 apidoc 生成的文档，运行时仍正常服务
+```
+
+`Hidden()` 返回派生组（原组不受影响，需在注册路由前调用），子组与子路由继承；`Routes()` 的 `RouteInfo.Docs.Hidden` 合并路由与祖先组的隐藏状态，`.Doc(RouteDocs{...})` 整体替换后仍隐藏。完整语义见 [docs/routing.md](../routing.md)。
 
 ## 常见问题
 

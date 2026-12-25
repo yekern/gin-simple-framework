@@ -35,6 +35,7 @@ type RouterGroup struct {
 	wheres     map[string]Constraint
 	timeout    time.Duration
 	timeoutSet bool
+	docsHidden bool
 }
 
 func (g *RouterGroup) scopeNode() *middlewareScope {
@@ -136,6 +137,14 @@ func (g *RouterGroup) UseNamed(name string, mw ...gin.HandlerFunc) *RouterGroup 
 func (g *RouterGroup) Name(prefix string) *RouterGroup {
 	child := g.derived()
 	child.namePrefix = g.namePrefix + prefix
+	return child
+}
+
+// Hidden returns a derived group whose routes (and descendant groups) are
+// excluded from generated API documentation. The original group is unchanged.
+func (g *RouterGroup) Hidden() *RouterGroup {
+	child := g.derived()
+	child.docsHidden = true
 	return child
 }
 

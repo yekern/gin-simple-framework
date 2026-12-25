@@ -60,6 +60,7 @@ func (g *RouterGroup) Handle(method, path string, h http.Handler) *Route        
 
 // 作用域（返回派生副本，不改原 group；需要接收返回值或链式继续调用）
 func (g *RouterGroup) Name(prefix string) *RouterGroup    // 路由名统一加前缀，如 "api."
+func (g *RouterGroup) Hidden() *RouterGroup                // 从 API 文档排除整组及子组/路由（派生组）
 func (g *RouterGroup) Where(param string, c Constraint) *RouterGroup
 func (g *RouterGroup) Timeout(d time.Duration) *RouterGroup
 func (g *RouterGroup) Without(names ...string) *RouterGroup // 排除继承的命名中间件
@@ -104,6 +105,7 @@ func (e *Engine) Handle(method, path string, h http.Handler) *Route
 func (e *Engine) Use(mw ...gin.HandlerFunc) *RouterGroup
 func (e *Engine) UseNamed(name string, mw ...gin.HandlerFunc) *RouterGroup
 func (e *Engine) Name(prefix string) *RouterGroup
+func (e *Engine) Hidden() *RouterGroup
 func (e *Engine) Where(param string, c Constraint) *RouterGroup
 func (e *Engine) Timeout(d time.Duration) *RouterGroup
 func (e *Engine) Without(names ...string) *RouterGroup
@@ -123,7 +125,7 @@ type RouteInfo struct {
     Code       string   // 路由权限码（Route.Code 设置）；未设置时为空串
     Middleware []string // 最终生效的命名中间件名（已应用 Without 过滤，按执行顺序；未命名的不列出）
     Raw        bool     // 通过 Handle 注册的原始 http.Handler 路由
-    Docs       RouteDocs // 路由链文档元数据（slice 与 Response 指针已拷贝）
+    Docs       RouteDocs // 路由链文档元数据（slice 与 Response 指针已拷贝；路由或祖先组 Hidden 时 Hidden=true）
 }
 
 type RouteDocs struct {
@@ -152,6 +154,10 @@ type RouteErrorDoc struct {
 ```
 
 - `Routes()` 返回的 `Docs` 是独立拷贝（`Tags`/`ErrorCodes` slice 与 `Response` 指针内容均复制），修改返回值不影响引擎；`Raw` 由 `Handle` 注册标记，用于文档生成器跳过原始路由。
+
+#### 组级文档隐藏
+
+- 组级 `Hidden()` 作用于该组及所有子组/路由：`Hidden()` 返回派生组（原组及其他派生组不受影响），需在注册路由前调用；`Routes()` 在副本上合并 `route.docs.Hidden || 祖先组 Hidden`，因此 `.Doc(RouteDocs{...})` 整体替换文档元数据后仍保持隐藏；只影响文档，路由注册、中间件与运行时响应不变。
 
 #### 注册、Build 与兼容
 
@@ -291,7 +297,7 @@ api.GET("/health", Health).Without("auth")           // 同上
 ```text
 routing/
 ├── engine.go      // Engine（嵌入 *gin.Engine + root RouterGroup）、显式转发方法、New、Build、URL、Routes、NoRoute/NoMethod/Fallback
-├── group.go       // RouterGroup（Group/Use/UseNamed/Name/Where/Timeout/Without/Resource/Match/Handle）
+├── group.go       // RouterGroup（Group/Use/UseNamed/Name/Hidden/Where/Timeout/Without/Resource/Match/Handle）
 ├── route.go       // Route（Name/Code/Middleware/Where/Timeout/Without）
 ├── docs.go        // RouteDocs/RouteResponseDoc/RouteErrorDoc 与 Route 链式文档方法
 ├── constraint.go  // Constraint、Number/Alpha/AlphaNumeric/UUID/ULID/In/Matches
@@ -324,6 +330,7 @@ routing/
 | 超时 | 组 Timeout 与路由覆盖（路由 > 最近组）；handler 等 ctx 返回 DeadlineExceeded → 50400；handler 超过 deadline 且未写响应 → Timeout 中间件补 50400；已写响应不改写；`Timeout(0)` 无超时 | `go test ./routing -run TestTimeout` |
 | Build 校验与启动 | 重复方法+路径、重复路由名、非法约束、gin 参数冲突等在 Build 返回 error；`web.Server.Run/Serve` 与 `Engine.Run` 等监听入口在监听前调用 Build、失败不监听；`Engine.ServeHTTP` 惰性 Build 失败返回 50000 | `go test ./routing -run TestBuild`；`go test ./routing -run TestEngineRunBuildsRoutes` |
 | 路由文档元数据 | `Route` 链式文档方法可链式并写入 `RouteInfo.Docs`；`Tags` 去空白/去空/去重；`Query(nil)`/`Request(nil)` 清除；`Response` 后者覆盖；`Security`/`SecurityOptional` 共用槽位；`Doc` 整体替换并拷贝输入；`Routes()` 返回隔离拷贝；`Handle` 路由 `Raw=true` | `go test ./routing -run TestRouteDocs` |
+| 组级文档隐藏 | `RouterGroup.Hidden()`/`Engine.Hidden()` 返回派生组；整组及子组路由 `RouteInfo.Docs.Hidden=true`；`.Doc` 整体替换后仍隐藏；原组不受影响；仅影响文档不影响路由运行 | `go test ./routing -run TestGroupHidden` |
 | 配置与调试 | `New(cfg)` 校验代理；空代理传 `nil` 给 gin（XFF 不改变 ClientIP）；`cfg.Validator` nil/传入实例均被 InstallGin；`cfg.Debug` 映射 gin Debug/Release 并影响未知错误回显；`cfg.Logger` 进入 Recovery/404/405/Wrap 日志；`ConfigFromEnv` 在 `web` 包 | `go test ./routing -run TestConfigDebug` |
 
 ## 默认值（已确认）
@@ -334,6 +341,7 @@ routing/
 | 注册方式 | 先收集进 Engine 路由表，`Build()` 时统一校验并注册到 gin；旧注册写法兼容（返回 `*Route`，可忽略） |
 | 路由名称 | 组 `Name(prefix)` 累加 + 路由 `.Name(name)`；非空名称必须唯一；空名不设置 |
 | 路由权限码 | 路由 `.Code(code)` 原样保存并由 `Routes()` 的 `RouteInfo.Code` 暴露；空串清除；不拼组前缀、不校验格式、不要求唯一；不实现权限判定 |
+| 文档隐藏 | 路由 `.Hidden()` 与组级 `Hidden()` 均通过 `RouteInfo.Docs.Hidden` 暴露；组级为派生组且子组继承；`.Doc` 整体替换不清除组隐藏；只影响文档 |
 | 约束不匹配 | `40400` 封套（HTTP 200），不进入 handler；约束在中间件链之后检查 |
 | 资源路由 | `Resource{Index, Store, Show, Update, Destroy}` 5 个动作；`Update` PUT/PATCH；`Parameter` 默认 `id` |
 | 404/405 | 统一封套：`40400` 路由不存在、`40500` 方法不允许并带 `Allow`；默认无 fallback 时使用内置响应 |

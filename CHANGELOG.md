@@ -2,6 +2,27 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.31.0 - 2026-12-25
+
+### 新增
+
+- **routing 组级文档隐藏（阶段 38，T203）**：新增 `RouterGroup.Hidden()` 与 `Engine.Hidden()`，返回派生组（原组及其他派生组不受影响，需在注册路由前调用），作用于该组及所有子组/路由；`Routes()` 在返回的 `RouteInfo.Docs` 副本上合并 `route.docs.Hidden || 祖先组 Hidden`，因此 `.Doc(RouteDocs{...})` 整体替换文档元数据后仍保持隐藏；只影响文档生成，路由注册、中间件链与运行时响应不变。
+- **apidoc 路由过滤（T203）**：`apidoc.Options` 新增 `IncludePrefixes []string` 与 `ExcludePrefixes []string`（代码配置，不读环境变量；经 `Options.Modules.APIDoc` 传入后对运行时 `/openapi.json`、`/docs` 与 CLI `docs:generate` 同时生效）。前缀规范化去首尾空白、补前导 `/`、去尾部 `/`、空项忽略、`/` 匹配全部；按路径段边界且大小写敏感匹配（`/api/v1/admin` 匹配自身与子路径，不匹配 `/api/v1/administrator`）；先按 `IncludePrefixes` 白名单筛选，再由 `ExcludePrefixes` 排除（Exclude 优先）；含 `:` 或 `*` 的前缀在生成时报错。过滤在 operationId 预留与 DTO/元数据校验之前执行，被排除路由不占 operationId、不校验元数据且不进入 tags/schemas。
+- `examples/apidoc` 演示三种排除：`/health` 被 `IncludePrefixes` 白名单排除、`/api/v1/admin/stats` 被 `ExcludePrefixes` 排除、`api.Group("/internal").Hidden()` 整组排除。`docs/apidoc.md` 新增「路由过滤」章节、`docs/routing.md` 新增「组级文档隐藏」章节，`docs/manual/apidoc.md`、`docs/manual/routing.md` 同步用法示例与 FAQ。
+
+### 变更与升级须知
+
+- `apidoc.Options` 新增 `IncludePrefixes`/`ExcludePrefixes` 字段（零值不过滤），现有 `Options` 行为不变；前缀列表为空或只含空项时不过滤。
+- `routing.RouterGroup` 新增 `Hidden()` 派生方法，`Engine.Hidden()` 转发到根组；`RouteInfo.Docs.Hidden` 现在同时反映路由 `.Hidden()` 与祖先组 `Hidden()`，其他 `RouteInfo` 字段与行为不变。
+- 不支持按分组身份/标签筛选（同路径前缀下不同分组需分别使用组级 `Hidden()`）；前缀过滤不读环境变量。
+
+### 验证
+
+- `go test -count=1 -v ./apidoc -run '^TestGenerateRouteFilters$'` 出现 `=== RUN` + `PASS`；`go test -count=1 -v ./routing -run '^TestGroupHidden$'` 出现 `=== RUN` + `PASS`。
+- `go test -count=1 ./apidoc ./routing` 通过；`go build -o /dev/null ./examples/apidoc`、`go vet ./routing ./apidoc ./examples/apidoc` 通过；`gofmt -l routing apidoc examples/apidoc` 无输出。
+- `examples/apidoc` 实际执行 `go run . docs:generate` 生成的 paths 仅 `/api/v1/users`，`/api/v1/admin/stats`、`/api/v1/internal/jobs`、`/health` 均被排除。
+- 文档链接检查输出 `[]`；无草稿检查通过；阶段 38 任务表迁入 `docs/archive/tasks-completed.md`。
+
 ## 1.30.0 - 2026-12-25
 
 ### 新增

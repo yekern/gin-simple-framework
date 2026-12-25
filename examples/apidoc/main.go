@@ -47,6 +47,18 @@ func listUsers(c *web.Context) (any, error) {
 	return listUsersResponse{Items: []userResponse{}}, nil
 }
 
+func health(c *web.Context) (any, error) {
+	return map[string]string{"status": "ok"}, nil
+}
+
+func adminStats(c *web.Context) (any, error) {
+	return map[string]int{"users": 0}, nil
+}
+
+func internalJobs(c *web.Context) (any, error) {
+	return []string{}, nil
+}
+
 func createUser(c *web.Context) (any, error) {
 	var req createUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -107,10 +119,33 @@ func main() {
 		Error(40000, "请求参数格式错误").
 		Error(42200, "参数校验失败")
 
+	// 前缀白名单：IncludePrefixes 只保留 /api/v1 下的路由；/health 不进入文档
+	r.GET("/health", health).
+		Name("health").
+		Summary("健康检查").
+		Tags("system")
+
+	// 前缀排除：ExcludePrefixes 跳过 /api/v1/admin 子树；路由仍正常服务
+	admin := api.Group("/admin")
+	admin.GET("/stats", adminStats).
+		Name("admin.stats").
+		Summary("管理统计").
+		Tags("admin")
+
+	// 分组排除：组级 Hidden() 作用于整组及子组（包括 .Doc 整体替换之后），
+	// 路由仍正常服务，只是不进入文档
+	internal := api.Group("/internal").Hidden()
+	internal.GET("/jobs", internalJobs).
+		Name("internal.jobs").
+		Summary("内部任务").
+		Tags("internal")
+
 	docsOpts := apidoc.Options{
-		Title:       "示例 API",
-		Version:     "1.0.0",
-		Description: "gin-simple-framework apidoc 用法示例",
+		Title:           "示例 API",
+		Version:         "1.0.0",
+		Description:     "gin-simple-framework apidoc 用法示例",
+		IncludePrefixes: []string{"/api/v1"},
+		ExcludePrefixes: []string{"/api/v1/admin"},
 	}
 
 	// CLI 导出：go run . docs:generate [--out docs/openapi.json]

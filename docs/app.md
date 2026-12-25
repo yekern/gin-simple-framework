@@ -252,14 +252,14 @@ type App struct {
 
 `New(ctx, opts)` 的装配顺序固定（任一步失败都会关闭已打开资源并返回错误）：
 
-1. `config.NewEnv(".env")`（或 `opts.Env`）→ 读核心配置（`APP_*`/`LOG_*`/`HTTP_*`/`CORS_*`/`SCHEDULE_*`）与**仅为 `Options.Modules` 启用模块**读取的配置（未启用的模块不读取也不校验，残留键被忽略）；校验自定义 `opts.Packages`（nil/无名/重名报错）→ **for 循环**每个自定义包 `m.Configure(env)` → 统一检查一次 `env.Err()`；
+1. `config.NewEnv(".env")`（或 `opts.Env`）→ 读核心配置（`APP_*`/`LOG_*`/`HTTP_*`/`CORS_*`/`SCHEDULE_*`）与**仅为 `Options.Modules` 启用模块**读取的配置（未启用的模块不读取也不校验，残留键被忽略）；若 `CORS_*` 语义校验失败（`CORSConfigFromEnv` 已把带键名的错误写入 `env.Err()`），在调用 `Options.Packages` 与装配内置模块之前直接返回配置错误；否则校验自定义 `opts.Packages`（nil/无名/重名报错）→ **for 循环**每个自定义包 `m.Configure(env)` → 统一检查一次 `env.Err()`；
 2. `logging.New` → 得到 logger；不在 `New` 里改全局 `slog.Default`（测试友好）；`Run` 在成功创建 `app` 后调用 `slog.SetDefault(app.Logger)`；
 3. `i18n.New` + `opts.Messages` → `validation.New(WithTranslator, WithDefaultLocale)` + `opts.Validation` → 赋给 `webCfg.Validator`、`webCfg.Logger = logger`、`webCfg.Server.Logger = logger`；
 4. 校验依赖（不隐式启用模块）：`Seeders` 非空要求 `Modules.Database`；`Jobs`/`QueueEvents` 非空要求 `Modules.Queue`；缓存/队列选择 `redis` 驱动要求 `Modules.Redis`；选择 `database` 驱动要求 `Modules.Database`；否则返回错误并关闭已开资源；
 5. 按固定顺序装配已启用模块：Database → Redis → Cache → Queue → Filesystem → WebSocket（`Modules.WebSocket` 非 nil 时 `websocket.New` 并赋给 `a.WebSocket`；不登记进 `OnClose`，由关闭逻辑最先关闭，见下）；打开的资源用 `a.OnClose` 登记关闭；mysql/postgres 与 Redis 不在 `Open` 建立连接，SQLite 仍由驱动在 `database.Open` 初始化；任一模块失败即按已登记关闭栈逆序清理并返回错误（同样先关 Hub）；
 6. **for 循环**按列表顺序执行自定义包 `m.Init(ctx, app)`（此时内置模块已装配，可访问 `a.DB`/`a.Cache` 等）；失败按关闭栈逆序清理；
 7. `schedule.New`（全局 `APP_TIMEZONE`/`APP_ENV`；`a.Redis != nil` 才装 Locker，`a.Queue` 可为 nil）→ `opts.Schedule` → `Check`；无外部依赖也能工作（仅限制使用 Locker/Job 任务）；
-8. `routing.New(webCfg)`（gin 模式/代理/validator/Recovery/logger）→ `web.CORS(corsCfg)` 校验并构造跨域中间件 → 全局中间件 `RequestID`/`AccessLog`/`CORS`/`Locale`/`BodyLimit(webCfg.BodyLimit)`（默认 1 MiB，`HTTP_BODY_LIMIT=0` 禁用，负值/非法值启动失败）→ `web.NewServer`（`HTTP_READ_TIMEOUT` 默认 30s 写入 `http.Server.ReadTimeout`；四个 `HTTP_*_TIMEOUT` 的 `0`/负值启动失败）→ `opts.Routes(r, a)`（返回 error 则启动失败，例如业务手动构造的 auth guard 校验失败）→ `Modules.APIDoc != nil` 时：`apidoc.Mount(r, cfg, opts.Modules.APIDoc)`（`cfg.Logger = logger`，失败启动报错）并赋 `a.APIDoc`；
+8. `routing.New(webCfg)`（gin 模式/代理/validator/Recovery/logger）→ `web.CORS(corsCfg)` 构造跨域中间件（独立调用仍校验；`app` 装配下非法 CORS 已在步骤 1 失败）→ 全局中间件 `RequestID`/`AccessLog`/`CORS`/`Locale`/`BodyLimit(webCfg.BodyLimit)`（默认 1 MiB，`HTTP_BODY_LIMIT=0` 禁用，负值/非法值启动失败）→ `web.NewServer`（`HTTP_READ_TIMEOUT` 默认 30s 写入 `http.Server.ReadTimeout`；四个 `HTTP_*_TIMEOUT` 的 `0`/负值启动失败）→ `opts.Routes(r, a)`（返回 error 则启动失败，例如业务手动构造的 auth guard 校验失败）→ `Modules.APIDoc != nil` 时：`apidoc.Mount(r, cfg, opts.Modules.APIDoc)`（`cfg.Logger = logger`，失败启动报错）并赋 `a.APIDoc`；
 9. `console.New` → 注册核心命令（`HTTPServe`、`RouteList(a.Engine)`、`ScheduleRun`、`ScheduleWork`）→ 按已启用模块注册内置命令（`a.DB != nil` 时 `db:*`，`a.Queue != nil` 时 `queue:work`，`Modules.APIDoc != nil` 时 `docs:generate`）→ **for 循环**调用实现 `CommandPackage` 的自定义包 `Commands(a)` → 再注册 `opts.Commands(a)` → 最后执行 `opts.Configure(a)`（可选）。
 
 ```go
@@ -311,7 +311,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 
 **装配顺序**
 
-1. 读取核心配置与**仅为 `Options.Modules` 启用模块**读取的配置；校验自定义 `Options.Packages` 列表（nil/无名/重名返回错误），调用每个自定义包的 `m.Configure(env)`；统一检查一次 `env.Err()`；
+1. 读取核心配置与**仅为 `Options.Modules` 启用模块**读取的配置；`CORS_*` 语义错误（`CORSConfigFromEnv` 写入 `env.Err()`）在此直接失败，不调用 `Options.Packages` 也不装配内置模块；否则校验自定义 `Options.Packages` 列表（nil/无名/重名返回错误），调用每个自定义包的 `m.Configure(env)`；统一检查一次 `env.Err()`；
 2. 初始化 logger、i18n、validation；
 3. 校验依赖（不隐式启用）：`Seeders` 要求 `Modules.Database`，`Jobs`/`QueueEvents` 要求 `Modules.Queue`，缓存/队列 `redis` 驱动要求 `Modules.Redis`，`database` 驱动要求 `Modules.Database`；
 4. 按固定顺序装配已启用模块：Database → Redis → Cache → Queue → Filesystem → WebSocket（`a.WebSocket` 由关闭逻辑最先关闭）；失败时先关闭 Hub，再按已打开资源逆序关闭；
@@ -323,7 +323,7 @@ func Run(ctx context.Context, args []string, opts Options) int {
 
 - 内置模块构造函数 `Database()`、`Redis()`、`Cache()`、`Queue()`、`Filesystem()` 已删除（`app` 包不提供）；启用方式统一为 `Options.Modules`；
 - `Options.Packages []Package` 保留给第三方/业务扩展：实现 `Name()`、`Configure(env)`、`Init(ctx, a)`，可选实现 `CommandPackage`；
-- 自定义包 `Configure` 在统一 `env.Err()` 前执行；`Init` 在内置模块之后按列表顺序执行，可用 `a.OnClose` 登记清理；自定义包之间的初始化顺序仍按列表顺序；
+- 自定义包 `Configure` 在统一 `env.Err()` 前执行（`CORS_*` 语义错误除外：非法 CORS 在 `Configure`/`Init` 与内置模块装配之前即失败，不创建模块资源）；`Init` 在内置模块之后按列表顺序执行，可用 `a.OnClose` 登记清理；自定义包之间的初始化顺序仍按列表顺序；
 - 为内置 cache/queue/filesystem 注册自定义驱动时，必须在**内置模块装配前**完成注册：在扩展包的 `init()` 或 `Package.Configure(env)` 中调用对应 `RegisterDriver`；`Package.Init` 执行时内置模块已装配，不能再影响驱动选择；
 - 不提供 DI 容器、反射自动发现或隐式模块启用。
 
@@ -447,7 +447,7 @@ JWT_SECRET=change-me-to-a-long-random-secret-at-least-32-bytes
 - 必需项只有未设就无法启动的：如 MySQL/PostgreSQL 的 `DB_DATABASE`；`JWT_SECRET` 只在业务手动接入 auth 时由业务代码 `Require`（应用骨架不读）；其它键缺失都用默认值；
 - 覆盖项只在需要改变默认值时添加：如 `REDIS_CONNECTIONS`/DB 划分、`REDIS_PASSWORD`、`CORS_ALLOWED_ORIGINS`、`HTTP_HOST`/`HTTP_PORT`、`LOG_LEVEL`、驱动切换、多数据源/多磁盘/多 Redis 连接等；
 - 调试开关只有全局 `APP_DEBUG`：web 的 gin 模式/错误回显、database 的 SQL 详细日志与参数值、redis 的命令调试日志都由它派生；`LOG_LEVEL` 是独立的日志最低级别（默认 `info`），不随 `APP_DEBUG` 改变；不再有 `HTTP_MODE`、`DB_LOG_SQL_VALUES`；
-- 配置读取随 `Options.Modules` 启用：未启用的模块不读取也不校验对应键（残留 `DB_*`/`REDIS_*`/`CACHE_*`/`QUEUE_*`/`FILESYSTEM_*`/`API_DOCS_*`/`WEBSOCKET_*` 被忽略）；已启用模块的非法值/缺失必填项在启动时一次报错；`JWT_*` 仅在业务代码手动接入 auth 时读取；`CORS_*` 属核心 web 配置，非法值在 `env.Err()` 中体现；
+- 配置读取随 `Options.Modules` 启用：未启用的模块不读取也不校验对应键（残留 `DB_*`/`REDIS_*`/`CACHE_*`/`QUEUE_*`/`FILESYSTEM_*`/`API_DOCS_*`/`WEBSOCKET_*` 被忽略）；已启用模块的非法值/缺失必填项在启动时一次报错；`JWT_*` 仅在业务代码手动接入 auth 时读取；`CORS_*` 属核心 web 配置，非法值/语义冲突（负 `MaxAge`、`*`+credentials、非法来源、开启 `CORS_ALLOW_WILDCARD` 时的多通配）由 `CORSConfigFromEnv` 记入 `env.Err()`（键名可定位），`app.New` 在 `Options.Packages.Configure`/`Init` 与内置模块装配之前失败；
 - 简单 API 只保留核心配置（`APP_*`、`LOG_*`、`HTTP_*`、`CORS_*`、`SCHEDULE_*`），甚至可以完全不写 `.env`（全部走默认值）；`Modules` 保持零值，不读取 `DB_*`/`REDIS_*`/`QUEUE_*` 等外部模块键；
 - `Options.Env` 可注入自定义 `*config.Env`（测试用）；配置结构本身仍由各模块 `ConfigFromEnv` 提供。
 
@@ -531,6 +531,7 @@ examples/app/
 | 启用但不连接 | 启用 `Modules.Database`/`Modules.Redis` 且 `DB_*`（mysql/postgres 指向关闭端口）与 `REDIS_*`（指向关闭端口）配置合法时，`app.New` 成功、`--help`/`list` 成功，不建立网络连接；首次实际查询/Redis 命令返回连接错误；配置错误/驱动依赖缺失仍在启动失败并关闭已初始化模块；SQLite 保持驱动初始化例外，不纳入本断言 | `go test -count=1 -v ./app -run '^TestLazyConnections$'`；`go test -count=1 -v ./examples/app -run '^TestSimpleAPIHelp$'` |
 | 认证可选 | 框架 `app` 包不读 `JWT_*`、不要求 `JWT_SECRET`、不 import `auth`；示例 `/me` 与 `/auth/login` 只在 `routes.go` 手动构造 guard 并 `Validate`（`handler`/`model` 保留用户示例并按需删除）；失败经 `Routes` error 让启动失败并关闭已打开资源 | `go test ./examples/app/internal/routes -run TestAuthOptional` |
 | 配置错误早失败 | 已配置模块 + 业务代码：缺 `DB_DATABASE`、非法 `APP_DEBUG` 等在启动时一次报错并退出非零；示例手动接入 auth 时 `JWT_SECRET` 过短也由 routes 返回错误；错误不含密码/DSN/token；已打开资源在失败路径关闭 | `go test ./app -run TestConfigErrors` |
+| CORS 前置校验 | `CORS_*` 语义错误（负 `MaxAge`、`*`+credentials、非法来源）由 `CORSConfigFromEnv` 记入 `env.Err` 并带键名；`app.New` 在 `Options.Packages.Configure`/`Init` 与内置模块装配之前失败，错误含键名、不调用 Configure/Init、不创建模块资源（SQLite 文件未生成） | `go test -count=1 -v ./app -run '^TestAppCORSValidationBeforeModules$'`；`go test -count=1 -v ./web -run '^TestCORSConfigFromEnvValidation$'` |
 | HTTP 链路 | 种子用户登录 `POST /api/v1/auth/login` 返回 access+refresh token（refresh 存 `refresh_tokens`）；带 access token 请求 `GET /api/v1/me` 返回当前用户；`POST /api/v1/users` 校验、入库、派发欢迎邮件；`GET /api/v1/users/:id`（id 必须为数字，否则 40400）走 cache；缺 DB/Queue 配置时 routes 返回启动错误而非请求期 panic | `go test ./examples/app -run TestHTTPFlow`（临时 SQLite + memory cache + database queue，无 Redis，断言 token/JSON/状态码） |
 | 默认 HTTP 防护 | 默认根链挂 `web.BodyLimit`（1 MiB，`0` 禁用，负值/非法值启动失败）；`HTTP_READ_TIMEOUT` 默认 30s 写入 `http.Server.ReadTimeout`；四个超时键 `0`/负值启动失败并报键名；超限请求体返回 41300 且不进入 handler | `go test ./app -run TestDefaultHTTPProtection`、`go test ./web -run '^(TestServerReadTimeout|TestServerTimeoutSemantics|TestBodyLimitConfig)$'` |
 | 优雅停机 | `SIGINT/SIGTERM` 后不再接新请求、等待在途请求（≤ `HTTP_SHUTDOWN_TIMEOUT`）、返回后先关闭 WebSocket Hub（等待在途 handler），再关闭 DB/Redis/文件系统/日志 | `go test ./web -run TestServer`、`go test ./examples/app -run TestShutdown`、`go test ./app -run TestCloseWebSocketBeforePackages` |
@@ -568,7 +569,7 @@ examples/app/
 | 模块顺序 | 已启用模块固定顺序 Database → Redis → Cache → Queue → Filesystem → WebSocket；依赖不隐式启用（Cache/Queue 选 `redis` 要求 `Modules.Redis`，选 `database` 要求 `Modules.Database`）；`Options.Packages` 自定义包按列表顺序 `Configure`（先于 `env.Err()`）与 `Init`（内置模块之后），`New` 校验 nil/无名/重名 |
 | 与 laravel-go 对齐 | 采用 `Options + Run` 和内置命令切换角色；不搬其容器/scope/包注册表 |
 | 新增模块的扩展点 | 业务注册项加到 Options 对应字段；自定义扩展实现 `Package`/`CommandPackage` 放进 `Options.Packages`；服务保存在 Package 实例并经闭包注入 Routes/Commands（不往 App 加字段、不提供服务定位器/DI）；不把装配散落到多个 main |
-| 配置读取 | `New` 只为 `Options.Modules` 启用的模块读取配置并统一检查 `env.Err()`；未启用模块不读取也不校验（残留键被忽略）；已启用模块缺失键取默认值、非法值/缺失必填项启动失败；不再保留 `cmd/server` 独立入口和精简装配 |
+| 配置读取 | `New` 只为 `Options.Modules` 启用的模块读取配置并统一检查 `env.Err()`；未启用模块不读取也不校验（残留键被忽略）；已启用模块缺失键取默认值、非法值/缺失必填项启动失败；`CORS_*` 语义错误在 `Options.Packages.Configure`/`Init` 与模块装配之前失败；不再保留 `cmd/server` 独立入口和精简装配 |
 | 调试开关 | 只有全局 `APP_DEBUG`：web（gin 模式/错误回显）、database（SQL 逐条+参数值）、redis（逐条命令 debug）由它派生；`LOG_LEVEL` 独立控制日志最低级别（默认 `info`）；无 `HTTP_MODE`/`DB_LOG_SQL_VALUES` |
 | 命令注册 | `New` 固定注册 `serve`/`route:list`/`schedule:run`/`schedule:work`；`db:*` 仅在 `Modules.Database` 启用时注册，`queue:work` 仅在 `Modules.Queue` 启用时注册，`docs:generate` 仅在 `Modules.APIDoc` 非 nil 时注册；再注册自定义 `CommandPackage` 命令与 `Options.Commands(a)` 业务命令 |
 | 生命周期 | `main` 只 `os.Exit(app.Run(...))`；`Run` 内 `defer app.Close()` 先关闭 WebSocket Hub 再逆序关闭资源；`New` 失败路径同序关闭已打开资源 |

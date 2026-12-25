@@ -1703,6 +1703,76 @@ func TestLazyConnections(t *testing.T) {
 	}
 }
 
+func TestAppCORSValidationBeforeModules(t *testing.T) {
+	ctx := context.Background()
+
+	cases := []struct {
+		name   string
+		values map[string]string
+		key    string
+	}{
+		{
+			name: "wildcard with credentials",
+			values: map[string]string{
+				"CORS_ALLOWED_ORIGINS":   "*",
+				"CORS_ALLOW_CREDENTIALS": "true",
+			},
+			key: "CORS_ALLOWED_ORIGINS",
+		},
+		{
+			name:   "negative max age",
+			values: map[string]string{"CORS_MAX_AGE": "-1m"},
+			key:    "CORS_MAX_AGE",
+		},
+		{
+			name:   "invalid origin",
+			values: map[string]string{"CORS_ALLOWED_ORIGINS": "app.example.com"},
+			key:    "CORS_ALLOWED_ORIGINS",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "cors.sqlite")
+			values := map[string]string{
+				"DB_DRIVER":   "sqlite",
+				"DB_DATABASE": dbPath,
+			}
+			for key, value := range tc.values {
+				values[key] = value
+			}
+			var configured, initialized bool
+			pkg := &fakePackage{
+				name:        "cors-check",
+				onConfigure: func(*config.Env) { configured = true },
+				onInit: func(context.Context, *App) error {
+					initialized = true
+					return nil
+				},
+			}
+			_, err := New(ctx, Options{
+				Env:      newAppTestEnv(t, values),
+				Modules:  Modules{Database: true},
+				Packages: []Package{pkg},
+			})
+			if err == nil {
+				t.Fatal("expected CORS configuration error")
+			}
+			if !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("error = %v, want key %s", err, tc.key)
+			}
+			if configured {
+				t.Fatal("Package.Configure ran despite invalid CORS")
+			}
+			if initialized {
+				t.Fatal("Package.Init ran despite invalid CORS")
+			}
+			if _, statErr := os.Stat(dbPath); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("SQLite file exists after invalid CORS: stat err = %v", statErr)
+			}
+		})
+	}
+}
+
 func TestConfigErrors(t *testing.T) {
 	ctx := context.Background()
 

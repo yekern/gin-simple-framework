@@ -162,7 +162,7 @@ type CORSConfig struct {
     AllowOriginFunc  func(origin string) bool // 代码自定义来源校验（env 无法配置）；非 nil 时优先于 AllowedOrigins
 }
 
-func CORSConfigFromEnv(env *config.Env) CORSConfig // 读 CORS_* 组，缺省填默认值，解析错误进 env.Err()
+func CORSConfigFromEnv(env *config.Env) CORSConfig // 读 CORS_* 组，缺省填默认值；解析错误与语义错误（负 MaxAge、*+credentials、开启 CORS_ALLOW_WILDCARD 时多通配、非法来源）记入 env.Err()（键名可定位），非法值保留供 Validate/CORS 拒绝
 func (c CORSConfig) Validate() error             // 校验冲突/非法值
 func CORS(cfg CORSConfig) (gin.HandlerFunc, error) // 校验并映射到 cors.New(cors.Config{...})
 ```
@@ -198,7 +198,7 @@ r.Use(web.RequestID(), web.AccessLog(logger), corsMW, web.Locale(tr))
 - `AllowCredentials=true` 时必须列明确来源（不能用 `"*"`）；`AllowOriginFunc` 非 nil 时优先于 `AllowedOrigins`，可自行做白名单判断；
 - `AllowWildcard=true` 才启用子域通配（如 `https://*.example.com`），默认 false 避免误放开；对 `https` 等显式协议/端口逐项比较；
 - `CORS_ALLOWED_METHODS`/`CORS_ALLOWED_HEADERS`/`CORS_EXPOSED_HEADERS` 逗号分隔、去空白、丢空项；方法统一转大写；`CORS_MAX_AGE` 用 `time.ParseDuration`，负数 `Validate` 报错，0 表示不缓存预检；
-- `CORS` 校验失败返回 error，不 panic；启动装配阶段失败直接退出；
+- `CORSConfigFromEnv` 把解析错误与语义错误（负 `MaxAge`、`*`+credentials、开启 `CORS_ALLOW_WILDCARD` 时的多个通配、非法来源）记入 `env.Err()`（键名 `CORS_MAX_AGE`/`CORS_ALLOWED_ORIGINS`），同时保留非法值供 `Validate`/`CORS` 拒绝；`Validate`/`CORS` 对直接构造配置的校验不变；`CORS` 校验失败返回 error，不 panic；启动装配阶段失败直接退出（`app.New` 在 `Options.Packages.Configure` 与内置模块装配前失败）；
 - 中间件处理失败（来源不允许）时不要套业务封套；它是协议层响应，与静态/流式响应同类例外；
 - 建议全局挂载且放在 `RequestID`/`AccessLog` 之后、路由业务处理之前；如需只对部分路由开放，可用 `api := r.Group("/api/v1").UseNamed("cors", corsMW)` 在需要的组上挂载（可被单条路由 `Without("cors")` 排除）；
 - 依赖固定在 `go.mod`；不自己实现 origin 解析、预检、`Vary` 等逻辑。
@@ -330,7 +330,8 @@ web/
 | Recovery/RequestID/AccessLog | Recovery 捕获 panic 写 error 日志（panic/stack）并返回 50000，已写响应不改写；RequestID 复用合法请求头/非法或缺失生成、回写响应头、context 带 request_id；AccessLog 输出字段与 4xx/5xx 级别正确 | `go test ./web -run TestMiddleware` |
 | BodyLimit/Timeout | `BodyLimit(n)` 对 Content-Length 超限立即 41300、未知长度读取超限经 MaxBytesError 映射 41300；`Timeout(d)` 的 ctx 截止且未写响应→50400、已写不改写、handler 返回 DeadlineExceeded→50400；`d<=0` no-op | `go test ./web -run TestLimitTimeout` |
 | BodyLimit 配置 | `HTTP_BODY_LIMIT` 默认 1048576；`0` 禁用；正数生效；负值/非法值记入 `env.Err()` 并回退默认 | `go test ./web -run TestBodyLimitConfig` |
-| CORS | `CORSConfigFromEnv` 读取 CORS_* 与默认值，非法 bool/duration 进 `env.Err()`；`CORS` 校验 `*`+credentials、负 MaxAge 返回 error；允许来源预检 204 带 CORS 头、不允许预检 403；普通请求带 `Vary: Origin`；`*` 允许所有来源（credentials 时拒绝）；`AllowOriginFunc` 优先；`AllowWildcard` 模式生效；AllowedOrigins 空返回 no-op（无 CORS 头）；CORS 挂在全局时不拦截普通请求，错误响应不被改写 | `go test ./web -run TestCORS` |
+| CORS | `CORSConfigFromEnv` 读取 CORS_* 与默认值，非法 bool/duration 与语义错误（负 MaxAge、`*`+credentials、开启 `CORS_ALLOW_WILDCARD` 时多通配、非法来源）进 `env.Err()`（键名可定位），非法值保留供 `Validate`/`CORS` 拒绝；`CORS` 校验 `*`+credentials、负 MaxAge 返回 error；允许来源预检 204 带 CORS 头、不允许预检 403；普通请求带 `Vary: Origin`；`*` 允许所有来源（credentials 时拒绝）；`AllowOriginFunc` 优先；`AllowWildcard` 模式生效；AllowedOrigins 空返回 no-op（无 CORS 头）；CORS 挂在全局时不拦截普通请求，错误响应不被改写 | `go test ./web -run '^(TestCORS\|TestCORSConfigFromEnvValidation)$'` |
+| CORS 配置校验 | 负 `MaxAge` 记 `CORS_MAX_AGE`；`*`+credentials、开启 `CORS_ALLOW_WILDCARD` 时的多通配、非法来源记 `CORS_ALLOWED_ORIGINS`；非法值保留导致 `Validate`/`CORS` 仍失败；关闭/合法配置（显式来源+credentials、`*` 无 credentials、通配模式）不记错 | `go test -count=1 -v ./web -run '^TestCORSConfigFromEnvValidation$'` |
 | Server 与停机 | `Run` 端口占用返回错误；`Serve(ctx, ln)` 使用 `127.0.0.1:0` 可测取消后等待在途请求、超时返回错误；handler 实现 `Build() error` 且失败时不监听；`httptest` 直接测 Engine | `go test ./web -run TestServer` |
 | Server 读超时 | `ReadTimeout` 写入 `http.Server`，只发请求头的慢速请求体在超时后读取失败并返回，不再无限等待 | `go test ./web -run TestServerReadTimeout` |
 | 超时配置语义 | 四个 `HTTP_*_TIMEOUT` 缺省用默认值；`0`/负值/非法值记 `env.Err()` 并回退默认（`0`/负值错误含 `must be positive`）；`NewServer` 原样写入显式超时（含 `0`）不静默替换 | `go test ./web -run TestServerTimeoutSemantics` |
@@ -346,4 +347,4 @@ web/
 | 默认开关 | 只有 `APP_DEBUG`：默认 false → gin ReleaseMode；本地开发设 `APP_DEBUG=true` → gin DebugMode；不再有 `HTTP_MODE`/test 模式 |
 | 可信代理 | `HTTP_TRUSTED_PROXIES` 默认空（不信任代理），与 gin `SetTrustedProxies` 对应 |
 | HTTP 配置键 | `HTTP_HOST`、`HTTP_PORT`、`HTTP_READ_HEADER_TIMEOUT`（10s）、`HTTP_READ_TIMEOUT`（30s）、`HTTP_IDLE_TIMEOUT`（2m）、`HTTP_SHUTDOWN_TIMEOUT`（10s）、`HTTP_BODY_LIMIT`（1048576 字节，`0` 禁用）、`HTTP_TRUSTED_PROXIES`（监听地址由 `HTTP_HOST` + `HTTP_PORT` 拼接，不再使用 `HTTP_ADDR`；调试读全局 `APP_DEBUG`，无 `HTTP_MODE`；四个超时键 `0`/负值记错回退默认） |
-| CORS | 第三方 `github.com/gin-contrib/cors` 实现，`web.CORS(CORSConfig)` 薄封装并返回 `(gin.HandlerFunc, error)`；配置键 `CORS_ALLOWED_ORIGINS`（默认空=关闭）、`CORS_ALLOWED_METHODS`、`CORS_ALLOWED_HEADERS`、`CORS_EXPOSED_HEADERS`、`CORS_ALLOW_CREDENTIALS`、`CORS_MAX_AGE`、`CORS_ALLOW_WILDCARD`；`Validate`/`CORS` 校验冲突；不自定义实现 CORS 协议 |
+| CORS | 第三方 `github.com/gin-contrib/cors` 实现，`web.CORS(CORSConfig)` 薄封装并返回 `(gin.HandlerFunc, error)`；配置键 `CORS_ALLOWED_ORIGINS`（默认空=关闭）、`CORS_ALLOWED_METHODS`、`CORS_ALLOWED_HEADERS`、`CORS_EXPOSED_HEADERS`、`CORS_ALLOW_CREDENTIALS`、`CORS_MAX_AGE`、`CORS_ALLOW_WILDCARD`；`CORSConfigFromEnv` 将解析错误与语义错误记入 `env.Err()`（键名可定位），`Validate`/`CORS` 校验冲突；不自定义实现 CORS 协议 |

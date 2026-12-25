@@ -156,6 +156,16 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		docsOpts = *mods.APIDoc
 	}
 
+	// CORS semantic errors were recorded into env.Err() by CORSConfigFromEnv;
+	// fail before Packages.Configure and built-in module assembly so invalid
+	// CORS never invokes user setup or opens module resources.
+	if err := corsCfg.Validate(); err != nil {
+		if envErr := env.Err(); envErr != nil {
+			return nil, fmt.Errorf("配置错误: %w", envErr)
+		}
+		return nil, fmt.Errorf("CORS 配置错误: %w", err)
+	}
+
 	seen := make(map[string]bool, len(opts.Packages))
 	for _, m := range opts.Packages {
 		if m == nil {

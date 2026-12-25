@@ -182,7 +182,7 @@ func ConfigFromEnv(env *config.Env) Config
 - `QUEUE_DRIVER=database` 需要 `Dependencies.DB`（`database.Manager`），按 `QUEUE_DB_CONNECTION` 取 `*gorm.DB`（未设置或空串时取管理器默认连接）；缺失/连接不存在返回错误；`Dependencies.Redis` 可为 nil；队列表需提前用 `queue.CreateTable` 迁移。
 - `Open` 不做驱动类型判断，按 `QUEUE_DRIVER` 查注册表调用工厂；main 不需要写 `if Driver == ...`；每个部署只打开它实际用到的那个连接管理器。
 - 和 Redis/DB 一样：`REDIS_QUEUE_DB=2` 必须配合 `REDIS_CONNECTIONS` 包含 `queue` 才会被读取；`DB_READ_*` 同理需要 `DB_CONNECTIONS` 列出。
-- `ConfigFromEnv` 只负责读取；语义校验在 `Open`：空/未知驱动名、`MaxAttempts < 1`、`Timeout <= 0`、`Backoff < 0`、`PollInterval <= 0`、非法 `DBTable` 名称、`DLQ` 与 `Queue` 同名、已注册作业 `JobOptions().Queue` 等于 `DLQ`、`Queue` 为空规范为 `default`；错误带配置键，不含敏感值。`Dispatch`/`OnQueue` 时若生效队列等于 `DLQ`（且 DLQ 非空）返回错误（不写死信队列）。
+- 两阶段校验：`ConfigFromEnv` 只负责读取（bool/int/duration 类型解析失败记入 `env.Err()` 并回退默认值）；语义校验在 `Open` 返回 error：空/未知驱动名、`MaxAttempts < 1`、`Timeout <= 0`、`Backoff < 0`、`PollInterval <= 0`、非法 `DBTable` 名称、`DLQ` 与 `Queue` 同名、已注册作业 `JobOptions().Queue` 等于 `DLQ`、`Queue` 为空规范为 `default`；错误带配置键，不含敏感值。`Dispatch`/`OnQueue` 时若生效队列等于 `DLQ`（且 DLQ 非空）返回错误（不写死信队列）。
 - 死信队列不能放进 `Worker` 的监听队列列表（如 `q.Worker("high", "default")` 不要包含 `failed`）。**强制规则**：worker 在 `Reserve` 返回后若发现 `Reserved.Queue() == q.DLQ()`（且 DLQ 非空），不解析 payload、不执行任何作业、不触发回调，直接 `Delete`（若 `Reserved` 实现 `Failer` 则先 `Fail`）并记 error 日志（`reason=dlq_in_worker`）；避免死信 payload 被误当普通 envelope 执行。
 
 ## 类型与 API
@@ -597,8 +597,8 @@ examples/queue/
 
 | 场景 | 预期 | 测试 |
 |---|---|---|
-| 配置读取 | `ConfigFromEnv` 读取 10 个键与默认值（driver=redis、queue=default、db table=queue_jobs、max attempts=3、timeout=60s、backoff=10s、dlq=failed、poll=1s；redis/db connection 未设置或空串时使用管理器默认连接）；非法/缺失值进入 `env.Err()` | `go test ./queue -run '^(TestConfig\|TestMultiConnectionDefaults)$'` |
-| Open 校验 | 未注册驱动、非法驱动名、MaxAttempts<1、Timeout<=0、Backoff<0、PollInterval<=0、非法 DBTable 名称、DLQ 与 Queue 同名返回错误；`QUEUE_NAME` 为空规范为 default；redis 缺 manager/未知连接报错；database 缺 manager/未知连接报错 | `go test ./queue -run TestOpen` |
+| 配置读取 | `ConfigFromEnv` 读取 10 个键与默认值（driver=redis、queue=default、db table=queue_jobs、max attempts=3、timeout=60s、backoff=10s、dlq=failed、poll=1s；redis/db connection 未设置或空串时使用管理器默认连接）；bool/int/duration 类型解析失败进入 `env.Err()` 并回退默认值 | `go test ./queue -run '^(TestConfig\|TestMultiConnectionDefaults)$'` |
+| Open 校验 | 未注册驱动、非法驱动名、MaxAttempts<1、Timeout<=0、Backoff<0、PollInterval<=0、非法 DBTable 名称、DLQ 与 Queue 同名等语义错误在 `Open` 返回 error（带配置键，启动失败）；`QUEUE_NAME` 为空规范为 default；redis 缺 manager/未知连接报错；database 缺 manager/未知连接报错 | `go test ./queue -run TestOpen` |
 | 驱动注册表 | 内置 redis/database 可 `Open`；自定义驱动 `RegisterDriver` 后 `QUEUE_DRIVER=自定义名` 可选中并调用工厂；工厂收到 DriverContext（Env/Redis/DB/Logger/Config）；空名/非法字符/重复注册/覆盖内置名返回错误；并发注册安全 | `go test ./queue -run TestDriverRegistry` |
 | 作业登记 | 作业零值（值和指针）按类型登记；默认名=类型名；`JobName()` 覆盖；重复名/空名/未实现 Handle/非 struct 返回错误；`Open` 一次汇总多个错误 | `go test ./queue -run TestJobs` |
 | Dispatch | 序列化 envelope（id/job/data/dispatched_at）；返回非空 job ID；未登记作业/不可序列化/Push 失败返回错误；队列优先级 OnQueue > JobOptions.Queue > Config.Queue；OnQueue/Delay 返回副本不改原 q；delay 传给 Driver.Push | `go test ./queue -run TestDispatch` |

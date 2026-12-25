@@ -94,6 +94,104 @@ func assertNoCORSHeaders(t *testing.T, h http.Header) {
 	}
 }
 
+func TestCORSConfigFromEnvValidation(t *testing.T) {
+	invalid := []struct {
+		name string
+		vals map[string]string
+		key  string
+	}{
+		{
+			name: "negative max age",
+			vals: map[string]string{
+				"CORS_ALLOWED_ORIGINS": "https://app.example.com",
+				"CORS_MAX_AGE":         "-1s",
+			},
+			key: "CORS_MAX_AGE",
+		},
+		{
+			name: "wildcard with credentials",
+			vals: map[string]string{
+				"CORS_ALLOWED_ORIGINS":   "*",
+				"CORS_ALLOW_CREDENTIALS": "true",
+			},
+			key: "CORS_ALLOWED_ORIGINS",
+		},
+		{
+			name: "explicit wildcard among origins with credentials",
+			vals: map[string]string{
+				"CORS_ALLOWED_ORIGINS":   "https://app.example.com,*",
+				"CORS_ALLOW_CREDENTIALS": "true",
+			},
+			key: "CORS_ALLOWED_ORIGINS",
+		},
+		{
+			name: "multiple wildcards",
+			vals: map[string]string{
+				"CORS_ALLOWED_ORIGINS": "https://*.*.example.com",
+				"CORS_ALLOW_WILDCARD":  "true",
+			},
+			key: "CORS_ALLOWED_ORIGINS",
+		},
+		{
+			name: "invalid origin scheme",
+			vals: map[string]string{
+				"CORS_ALLOWED_ORIGINS": "app.example.com",
+			},
+			key: "CORS_ALLOWED_ORIGINS",
+		},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			env := corsTestEnv(t, tc.vals)
+			cfg := CORSConfigFromEnv(env)
+			err := env.Err()
+			if err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("env.Err = %v, want key %s", err, tc.key)
+			}
+			if cfg.Validate() == nil {
+				t.Fatal("Validate should still reject the config")
+			}
+			if _, err := CORS(cfg); err == nil {
+				t.Fatal("CORS should still reject the config")
+			}
+		})
+	}
+
+	valid := []struct {
+		name string
+		vals map[string]string
+	}{
+		{name: "disabled", vals: nil},
+		{name: "explicit origin with credentials", vals: map[string]string{
+			"CORS_ALLOWED_ORIGINS":   "https://app.example.com",
+			"CORS_ALLOW_CREDENTIALS": "true",
+			"CORS_MAX_AGE":           "0",
+		}},
+		{name: "wildcard without credentials", vals: map[string]string{
+			"CORS_ALLOWED_ORIGINS": "*",
+		}},
+		{name: "wildcard pattern enabled", vals: map[string]string{
+			"CORS_ALLOWED_ORIGINS": "https://*.example.com",
+			"CORS_ALLOW_WILDCARD":  "true",
+		}},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			env := corsTestEnv(t, tc.vals)
+			cfg := CORSConfigFromEnv(env)
+			if err := env.Err(); err != nil {
+				t.Fatalf("env.Err = %v", err)
+			}
+			if err := cfg.Validate(); err != nil {
+				t.Fatalf("Validate = %v", err)
+			}
+			if _, err := CORS(cfg); err != nil {
+				t.Fatalf("CORS = %v", err)
+			}
+		})
+	}
+}
+
 func TestCORS(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -177,14 +275,15 @@ func TestCORS(t *testing.T) {
 		}
 	})
 
-	t.Run("CORSConfigFromEnv preserves negative MaxAge for Validate", func(t *testing.T) {
+	t.Run("CORSConfigFromEnv records negative MaxAge and keeps Validate rejection", func(t *testing.T) {
 		env := corsTestEnv(t, map[string]string{
 			"CORS_ALLOWED_ORIGINS": "https://app.example.com",
 			"CORS_MAX_AGE":         "-1m",
 		})
 		cfg := CORSConfigFromEnv(env)
-		if err := env.Err(); err != nil {
-			t.Fatalf("env.Err = %v", err)
+		err := env.Err()
+		if err == nil || !strings.Contains(err.Error(), "CORS_MAX_AGE") {
+			t.Fatalf("env.Err = %v, want CORS_MAX_AGE", err)
 		}
 		if cfg.MaxAge != -time.Minute {
 			t.Fatalf("MaxAge = %s, want -1m", cfg.MaxAge)

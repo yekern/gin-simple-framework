@@ -9,7 +9,8 @@
 
 - 配置来自真实环境变量与 `.env` 文件：**真实环境变量优先于 `.env`**；`NewEnv` 传入多个文件时后传覆盖先传；文件不存在忽略。
 - 显式空串算「已设置」：字符串键得到 `""`；类型化键（bool/int/duration）解析失败会记入 `env.Err()` 并回退默认值。
-- 所有配置错误在启动时一次检查 `env.Err()`；错误消息只含键名，不含敏感值。
+- 校验分两阶段：**读取/解析与 `ConfigFromEnv` 语义错误**（类型解析失败、`HTTP_*_TIMEOUT` 非正、`HTTP_BODY_LIMIT` 负值、`CORS_*` 负 `MaxAge`/`*`+credentials/非法来源、开启 `CORS_ALLOW_WILDCARD` 时的多通配、`WEBSOCKET_*` 非法来源/非正时长、`API_DOCS_*` 非法路径或 UI、缺失必填键等）记入 `env.Err()`（回退默认值或保留值供校验拒绝）；**其余 `Open`/`New`/`Validate` 语义错误**（未知驱动、连接缺失、跨字段冲突、表名/队列名约束等）由组件返回 error，在装配阶段让启动失败或首次使用时返回。
+- 所有阶段一错误在启动时通过 `env.Err()` 统一检查（`app.New` 检查；其中 `CORS_*` 语义错误在 `Options.Packages.Configure` 与内置模块装配之前即失败）；阶段二错误由对应组件返回 error。错误消息只含键名，不含敏感值。
 - 类型格式：
   - `bool`：`true`/`false`（也接受 `1/0`、`t/f` 等 Go `strconv.ParseBool` 形式）
   - `int`：十进制整数
@@ -250,13 +251,15 @@ FILESYSTEM_PATH_STYLE=false
 
 | 配置键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `CORS_ALLOWED_ORIGINS` | list | 空（关闭 CORS） | 允许的来源；`*` 表示所有来源（不能与 `CORS_ALLOW_CREDENTIALS=true` 同用） |
+| `CORS_ALLOWED_ORIGINS` | list | 空（关闭 CORS） | 允许的来源；`*` 表示所有来源（不能与 `CORS_ALLOW_CREDENTIALS=true` 同用）；非法来源、`*`+credentials 或开启 `CORS_ALLOW_WILDCARD` 时的多个通配记入 `env.Err()`（键名 `CORS_ALLOWED_ORIGINS`） |
 | `CORS_ALLOWED_METHODS` | list | `GET,POST,PUT,PATCH,DELETE,OPTIONS,HEAD` | 允许的方法，自动转大写 |
 | `CORS_ALLOWED_HEADERS` | list | `Origin,Content-Type,Accept,Authorization,X-Request-ID` | 允许的请求头 |
 | `CORS_EXPOSED_HEADERS` | list | 空 | 暴露给浏览器的响应头 |
 | `CORS_ALLOW_CREDENTIALS` | bool | `false` | 是否允许携带凭据 |
-| `CORS_MAX_AGE` | duration | `12h` | 预检结果缓存时间；`0` 不缓存；负数校验失败 |
+| `CORS_MAX_AGE` | duration | `12h` | 预检结果缓存时间；`0` 不缓存；负数记入 `env.Err()`（键名 `CORS_MAX_AGE`）并保留该值供 `Validate`/`CORS` 拒绝 |
 | `CORS_ALLOW_WILDCARD` | bool | `false` | 允许 `https://*.example.com` 这类子域通配 |
+
+> `CORSConfigFromEnv` 把上述语义错误写入 `env.Err()`（错误文本带 `CORS_*` 键名）并保留非法配置供 `CORSConfig.Validate`/`web.CORS` 继续拒绝；`Validate`/`web.CORS` 对直接构造配置的校验行为不变。`app.New` 在调用 `Options.Packages.Configure`/`Init` 与装配内置模块之前因这些 `env.Err` 错误返回，不会创建模块资源。
 
 ### 3.4 日志 `LOG_*`
 

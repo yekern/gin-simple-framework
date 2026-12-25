@@ -45,7 +45,11 @@ type CORSConfig struct {
 
 // CORSConfigFromEnv reads the CORS_* variables and fills documented defaults.
 // List values are comma-separated, trimmed and cleared of empty items; methods
-// are uppercased. Invalid bool/duration values are recorded in env.Err().
+// are uppercased. Invalid bool/duration values and semantic errors (negative
+// MaxAge, wildcard origin with credentials, multiple wildcards when
+// AllowWildcard is enabled, invalid origins) are recorded in env.Err() under
+// the responsible CORS_* key while the invalid values stay in the returned
+// config for Validate/CORS to reject.
 func CORSConfigFromEnv(env *config.Env) CORSConfig {
 	cfg := CORSConfig{
 		AllowedOrigins:   env.List("CORS_ALLOWED_ORIGINS"),
@@ -56,7 +60,46 @@ func CORSConfigFromEnv(env *config.Env) CORSConfig {
 		MaxAge:           env.Duration("CORS_MAX_AGE", 12*time.Hour),
 		AllowWildcard:    env.Bool("CORS_ALLOW_WILDCARD", false),
 	}
-	return cfg.normalized()
+	cfg = cfg.normalized()
+	recordCORSConfigErrors(env, cfg)
+	return cfg
+}
+
+// recordCORSConfigErrors attaches every semantic failure to the CORS_* key a
+// user has to fix, mirroring buildLibraryConfig's validation order.
+func recordCORSConfigErrors(env *config.Env, cfg CORSConfig) {
+	if env == nil {
+		return
+	}
+	recorded := false
+	if cfg.MaxAge < 0 {
+		env.AddError("CORS_MAX_AGE", "must not be negative")
+		recorded = true
+	}
+	if cfg.AllowCredentials {
+		for _, origin := range cfg.AllowedOrigins {
+			if origin == "*" {
+				env.AddError("CORS_ALLOWED_ORIGINS", `wildcard "*" cannot be used with CORS_ALLOW_CREDENTIALS`)
+				recorded = true
+				break
+			}
+		}
+	}
+	if cfg.AllowWildcard {
+		for _, origin := range cfg.AllowedOrigins {
+			if strings.Count(origin, "*") > 1 {
+				env.AddError("CORS_ALLOWED_ORIGINS", fmt.Sprintf("origin %q contains more than one wildcard", origin))
+				recorded = true
+				break
+			}
+		}
+	}
+	if recorded {
+		return
+	}
+	if _, _, err := cfg.buildLibraryConfig(); err != nil {
+		env.AddError("CORS_ALLOWED_ORIGINS", err.Error())
+	}
 }
 
 func cleanStrings(values []string) []string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os/exec"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 const (
 	maxExecOutput = 4 * 1024
+	execWaitDelay = 2 * time.Second
 
 	logTaskStarted   = "schedule task started"
 	logTaskSucceeded = "schedule task succeeded"
@@ -219,33 +221,115 @@ func (s *Schedule) runTaskBody(ctx context.Context, task *Task) error {
 func (s *Schedule) runExec(ctx context.Context, task *Task) error {
 	cmd := exec.CommandContext(ctx, task.program, task.args...)
 	cmd.Dir = s.cfg.WorkDir
-	output, err := cmd.CombinedOutput()
+	cmd.WaitDelay = execWaitDelay
+	configureExecProcess(cmd)
+
+	var (
+		tail   *tailWriter
+		writer *lockedWriter
+		out    io.Writer
+	)
+	if s.cfg.Output != nil {
+		writer = &lockedWriter{mu: &s.outputMu, out: s.cfg.Output}
+		out = writer
+	} else {
+		tail = &tailWriter{limit: maxExecOutput}
+		out = tail
+	}
+	cmd.Stdout = out
+	cmd.Stderr = out
+
+	err := cmd.Run()
+	if writer != nil {
+		if writeErr := writer.Err(); writeErr != nil && !errors.Is(err, writeErr) {
+			// os/exec only surfaces a copy-goroutine write error when the
+			// process itself exited successfully; keep it on the failure path.
+			if err == nil {
+				err = writeErr
+			} else {
+				err = errors.Join(err, writeErr)
+			}
+		}
+	}
 	if err != nil {
 		cause := err
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			cause = errors.Join(ctxErr, err)
 		}
-		return execFailure(task.program, cause, output)
-	}
-
-	if s.cfg.Output != nil {
-		s.outputMu.Lock()
-		_, writeErr := s.cfg.Output.Write(output)
-		s.outputMu.Unlock()
-		if writeErr != nil {
-			return fmt.Errorf("schedule: exec %q write output: %w", task.program, writeErr)
+		if tail != nil {
+			output, truncated := tail.snapshot()
+			return execFailure(task.program, cause, output, truncated)
 		}
+		return execFailure(task.program, cause, nil, false)
 	}
 	return nil
 }
 
-func execFailure(program string, cause error, output []byte) error {
+// lockedWriter serializes Exec output writes to Config.Output across tasks and
+// remembers the first write error so it is reported even when the command fails.
+type lockedWriter struct {
+	mu       *sync.Mutex
+	out      io.Writer
+	errMu    sync.Mutex
+	firstErr error
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	n, err := w.out.Write(p)
+	w.mu.Unlock()
+	if err != nil {
+		w.errMu.Lock()
+		if w.firstErr == nil {
+			w.firstErr = err
+		}
+		w.errMu.Unlock()
+	}
+	return n, err
+}
+
+func (w *lockedWriter) Err() error {
+	w.errMu.Lock()
+	defer w.errMu.Unlock()
+	return w.firstErr
+}
+
+// tailWriter keeps at most limit trailing bytes in bounded memory.
+type tailWriter struct {
+	mu    sync.Mutex
+	buf   []byte
+	limit int
+	total int
+}
+
+func (w *tailWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.total += len(p)
+	if len(p) >= w.limit {
+		w.buf = append(w.buf[:0], p[len(p)-w.limit:]...)
+		return len(p), nil
+	}
+	if overflow := len(w.buf) + len(p) - w.limit; overflow > 0 {
+		copy(w.buf, w.buf[overflow:])
+		w.buf = w.buf[:len(w.buf)-overflow]
+	}
+	w.buf = append(w.buf, p...)
+	return len(p), nil
+}
+
+func (w *tailWriter) snapshot() ([]byte, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]byte(nil), w.buf...), w.total > w.limit
+}
+
+func execFailure(program string, cause error, output []byte, truncated bool) error {
 	if len(output) == 0 {
 		return fmt.Errorf("schedule: exec %q failed: %w", program, cause)
 	}
 	prefix := ""
-	if len(output) > maxExecOutput {
-		output = output[len(output)-maxExecOutput:]
+	if truncated {
 		prefix = "...[truncated]\n"
 	}
 	return fmt.Errorf("schedule: exec %q failed: %w\n%s%s", program, cause, prefix, output)

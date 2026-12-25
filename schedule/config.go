@@ -31,7 +31,7 @@ type Config struct {
 	Queue       *queue.Queue     // optional: required when scheduling Job tasks
 	Locker      Locker           // optional: shared lock backend for multi-instance runs
 	Logger      *slog.Logger     // defaults to slog.Default()
-	Output      io.Writer        // Exec success output; nil discards output
+	Output      io.Writer        // Exec output stream (stdout+stderr); nil discards success output and keeps the last 4 KiB for failure errors
 	Now         func() time.Time // test clock; nil uses time.Now
 }
 

@@ -36,7 +36,7 @@ s, err := schedule.New(schedule.Config{
     Logger:      logger,               // 复用统一日志
     // Queue: q,                       // 只有使用 Job 任务时需要注入 *queue.Queue
     // Locker: schedule.NewRedisLocker(rdb), // 多实例部署必填：按任务+分钟抢锁 + WithoutOverlapping
-    // Output: io.Writer,              // Exec 成功输出写入这里；nil 丢弃
+    // Output: io.Writer,              // Exec stdout/stderr 实时写入这里；nil 时成功输出丢弃、失败输出截断保留最后 4 KiB 进 error
     // Now: func() time.Time,          // 测试时钟；nil 用 time.Now
 })
 if err != nil {
@@ -86,7 +86,7 @@ type Config struct {
     Queue       *queue.Queue  // 可选：Job 任务派发用；nil 时存在 Job 任务会在 Check/Run 报错
     Locker      Locker        // 可选：多实例抢锁后端；nil 时不抢锁（仅单实例部署安全）
     Logger      *slog.Logger  // 默认 slog.Default()
-    Output      io.Writer     // Exec 成功输出；nil 丢弃（失败输出会进 error）
+    Output      io.Writer     // Exec 输出实时写入（stdout/stderr 合并，经 outputMu 串行）；nil 时成功输出丢弃、失败输出保留最后 4 KiB 进 error
     Now         func() time.Time // 可选：测试时钟；nil 用 time.Now
 }
 
@@ -235,7 +235,7 @@ func (r Result) Succeeded() bool { return r.Err == nil }
 - **Call**：`name` 必填且为有效任务名；`fn` 为 nil `Check` 报错；执行时 `Before` 后调用 `fn(ctx)`，`ctx` 带任务超时、取消信号和 `task` logger。
 - **运行模式**：默认异步（`.Async()`），到点后并发执行；`.Sync()` 让该任务在 `Run` 主协程内同步执行并等待完成，完成后才继续启动后续注册的任务（屏障）。两种模式下 `Run` 都等待所有到期任务和钩子结束后才返回，`schedule:run` 进程不会提前退出；真正的后台/跨进程异步请用 `Job` 派发到队列（worker 执行、支持重试/死信）。
 - **Job**：`job` 必须是已登记到队列的作业类型；执行时用 `Config.Queue`（未注入在 `Check` 报错）调 `Dispatch`；`.OnQueue` 覆盖目标队列（空字符串表示用作业/默认队列，且只对 Job 任务有效，用在其它任务 `Check` 报错）。
-- **Exec**：`program` 必填；用 `exec.CommandContext` 直接执行（不经过 shell，防注入）；工作目录 `Config.WorkDir`（空 `"."`，目录不存在时该次执行作为任务失败返回 error，不影响 `Check` 的其他静态校验）；继承当前环境变量；成功输出写入 `Config.Output`（nil 丢弃）；失败时把 combined output 截断到**最后 4 KiB**（前缀 `...[truncated]\n`）放进 error 作为任务失败返回（不是 `Check` 返回错误）。带空格/管道需求请自行写包装脚本或后续加 Shell 任务。
+- **Exec**：`program` 必填；用 `exec.CommandContext` 直接执行（不经过 shell，防注入）；工作目录 `Config.WorkDir`（空 `"."`，目录不存在时该次执行作为任务失败返回 error，不影响 `Check` 的其他静态校验）；继承当前环境变量；stdout/stderr 合并**流式**写出，不再 `CombinedOutput` 全量入内存：`Config.Output` 非 nil 时直接实时写入（经 `outputMu` 串行，多个任务不竞态/不交错写坏 writer），失败时 error 含退出原因（`Config.Output` 写入失败也会并入 error）；`Config.Output` 为 nil 时成功输出丢弃，失败仅保留**最后 4 KiB**（超出时前缀 `...[truncated]\n`）放进 error 作为任务失败返回（不是 `Check` 返回错误）。带空格/管道需求请自行写包装脚本或后续加 Shell 任务。
 
 ## 行为规则
 
@@ -285,7 +285,9 @@ func (r Result) Succeeded() bool { return r.Err == nil }
 
 ### 执行、超时与钩子
 
-- 超时：生效 `timeout` = `Task.Timeout`（>0）否则 `Config.Timeout`（0 不限制）；>0 时给任务 `context.WithTimeout(ctx, timeout)`；Call/Job/Exec 必须尊重 ctx；超时以 `context.DeadlineExceeded`（包装）作为任务失败；与 queue 一样不能强杀 goroutine（Exec 由 `exec.CommandContext` 会杀子进程）。
+- 超时：生效 `timeout` = `Task.Timeout`（>0）否则 `Config.Timeout`（0 不限制）；>0 时给任务 `context.WithTimeout(ctx, timeout)`；Call/Job/Exec 必须尊重 ctx；超时以 `context.DeadlineExceeded`（包装）作为任务失败；与 queue 一样不能强杀 goroutine。
+- Exec 取消/超时：`exec.CommandContext` 在 Unix 用独立进程组（`Setpgid`）并 kill 整个进程组，孙进程（如 `sh -c 'sleep 2; ...'` 里的 `sleep`）不会持有管道拖住 `Wait`；所有平台设置 `WaitDelay=2s` 兜底，取消/超时后 `RunAt` 在任务超时阈值附近返回。非 Unix 平台回退为默认取消（杀直接子进程）+ `WaitDelay`。
+- Exec 输出：stdout/stderr 写入同一 writer，`Config.Output` 非 nil 时实时写入（`outputMu` 串行）；`Config.Output` 为 nil 时仅保留末尾 4 KiB 供失败 error，内存有界。
 - panic：`Call`/`Job` 任务的 panic 被 recover 转成 error（含 panic 值）并按失败处理；`Exec` 不会 panic。
 - 钩子：均在任务执行 goroutine 内**同步按注册顺序**执行，`ctx` 为去掉任务超时取消的 `context.WithoutCancel(taskCtx)` + 带 `task` logger（避免钩子里 DB 写被超时 ctx 取消；需要超时自己加）；单个钩子 panic 被 recover 记 error（`phase=hook`）并继续后面的钩子/其它任务。
   - `Before`：body 前执行；任一返回 error → body 不执行，任务失败（之后仍执行 `After`/`OnFailure`）。
@@ -319,7 +321,9 @@ schedule/
 ├── schedule.go // Schedule、New、Call/Job/Exec、Check、Tasks
 ├── task.go     // Task、频率/约束/钩子方法、TaskInfo、Result、校验
 ├── cron.go     // 5 段 cron 解析与匹配
-├── run.go      // Run/RunAt、并发执行、超时/约束/钩子/日志
+├── run.go      // Run/RunAt、并发执行、超时/约束/钩子/日志、Exec 输出写入器
+├── exec_unix.go    // Unix：Exec 独立进程组 + 整组 kill
+├── exec_other.go   // 非 Unix：Exec 默认取消 + WaitDelay 兜底
 ├── lock.go     // Locker/Lock 接口、NewRedisLocker、分钟抢占/防重叠锁与续租
 └── *_test.go
 ```
@@ -353,10 +357,12 @@ examples/schedule/
 | 约束 | Environments 不匹配/ Between、UnlessBetween（含跨午夜）/ Skip=true 跳过且不算失败（无钩子）；When 全部 true 才运行；When/Skip 返回 error 记失败并返回错误；条件失败时不执行 body 但执行 After/OnFailure | `go test ./schedule -run TestConstraints` |
 | Check | 空 Call name/fn、Exec 空 program、非法 cron/时间/时区、负 Timeout、Job 但 Queue=nil、OnQueue 用于非 Job、MonthlyOn 非法 day、HourlyAt 越界、最终任务名为空/非法字符/重复(含 Exec 程序路径需显式 Name)都在 Check 汇总报错；Run 在 Check 失败时不执行任何任务 | `go test ./schedule -run TestCheck` |
 | Run 执行 | `RunAt` 按分钟到期执行 Call/Exec/Job；到期任务并发执行、全部结束后返回；一个失败不阻止其他任务；Run 返回 errors.Join 汇总；无到期任务返回 nil；错过分钟不补跑；同一分钟可重复调用 | `go test ./schedule -run TestRun` |
-| 超时/panic | Task.Timeout 优先于 Config.Timeout；超时产生 DeadlineExceeded 并被记失败；Call panic 被 recover 成 error；Exec 超时由 CommandContext 终止；0 超时不主动取消 | `go test ./schedule -run TestTimeoutPanic` |
+| 超时/panic | Task.Timeout 优先于 Config.Timeout；超时产生 DeadlineExceeded 并被记失败；Call panic 被 recover 成 error；Exec 超时由 CommandContext 终止（Unix 杀进程组）；0 超时不主动取消 | `go test ./schedule -run TestTimeoutPanic` |
 | 钩子 | Before 报错阻止 body 并触发 After/OnFailure；After 无论成败都执行；OnSuccess/OnFailure 按结果执行；多个钩子按注册顺序且一个报错继续；钩子 panic recover；钩子 error 计入 Run 返回但不变 Result.Err；ctx 去除任务超时且带 task logger | `go test ./schedule -run TestHooks` |
 | Job 任务 | 注入 queue 后 Job 任务派发到 `OnQueue` 指定队列（需先 queue.Open 注册作业）；未注入 Queue 时 Check 报错；Dispatch 失败使任务失败；不等待 worker 执行 | `go test ./schedule -run TestJobTask` |
-| Exec | 执行外部程序（参数原样传递、不经 shell）、WorkDir 为空用 `.`、不存在目录导致该次执行失败而非 Check 失败、成功输出写 Output、非 0 退出返回 error 并含最后 4 KiB 输出片段（超长截断带标记）、ctx 取消/超时终止进程 | `go test ./schedule -run TestExec` |
+| Exec | 执行外部程序（参数原样传递、不经 shell）、WorkDir 为空用 `.`、不存在目录导致该次执行失败而非 Check 失败、输出写入 Config.Output（失败也流式写入且不重复进 error）、非 0 退出返回 error、ctx 取消/超时终止进程 | `go test ./schedule -run TestExec` |
+| Exec 进程树 | `sh -c 'sleep 2; echo done'` 超时 200ms 时在 <1s 返回且 `sleep` 孙进程被一起终止；取消同样杀进程组；Windows skip | `go test ./schedule -run TestExecProcessTree` |
+| Exec 输出上限 | Output 为 nil 时失败 error 仅保留最后 4 KiB（超长带 `...[truncated]`、不保留开头；恰好 4 KiB 不标截断）；Output 非 nil 时命令运行期间即流式写入（不是结束后再写），写入失败即使命令也失败仍并入 error；并发任务写同一 writer 由 `outputMu` 串行 | `go test ./schedule -run TestExecOutputBounded` |
 | 时区 | 全局 `Asia/Shanghai` 下 `DailyAt("03:00")` 仅在对应 UTC 时间匹配；任务 `Timezone("UTC")` 覆盖全局；`PRC` 等价 `Asia/Shanghai`；`Result.Task.Timezone/Expression` 正确 | `go test ./schedule -run TestTimezone` |
 | 日志与并发 | 日志带 `component=schedule`、`task`；开始/成功/失败/跳过字段正确；并发 `Run`/任务隔离在 `go test -race ./schedule` 下通过 | `go test -race ./schedule` |
 | 运行模式 | 默认 `.Async()`：多个到期任务并发执行（可用阻塞/通道验证重叠）；`.Sync()`：同步任务完成前不启动后续注册任务，多个 sync 按注册顺序串行；sync 之前的 async 任务可继续运行；sync 失败/超时/panic 不阻止后续任务启动；两种模式 Run 都等待全部任务和钩子完成才返回；TaskInfo.Mode 正确 | `go test ./schedule -run TestRunMode` |
@@ -376,7 +382,7 @@ examples/schedule/
 | 约束 | `Between/UnlessBetween`（含跨午夜）、`Environments`、`When`、`Skip`；跳过不失败，条件 error 失败 |
 | 时区 | 全局 `APP_TIMEZONE` 默认 `Asia/Shanghai`（PRC 别名）；`Task.Timezone` 可覆盖；cron/At/Between 按任务时区 |
 | 运行 | `Schedule.Run(ctx)`/`RunAt(ctx, now)` 执行当前分钟到期任务；默认到期任务并发、`.Sync()` 顺序屏障、全部完成后返回、失败 errors.Join；不做补跑/去重；服务器仅一条每分钟 cron 触发 `schedule:run`（后续 console 实现）；调度器独立于 HTTP/worker |
-| 超时/panic | `Task.Timeout` > `Config.Timeout`（默认 0 不限）；任务 panic recover 为 error；超时不强杀 goroutine（Exec 由 CommandContext 终止） |
+| 超时/panic | `Task.Timeout` > `Config.Timeout`（默认 0 不限）；任务 panic recover 为 error；超时不强杀 goroutine（Exec 由 CommandContext 取消：Unix 杀进程组，全部平台 `WaitDelay=2s` 兜底）；Exec 输出流式，Output=nil 时失败 error 仅留最后 4 KiB |
 | 运行模式 | 默认 Async（到期任务并发，Run 等待全部完成）；`Task.Sync()` 作为屏障在主协程同步执行，完成后才启动后续任务；不提供 fire-and-forget；后台异步用 `Job` 队列任务 |
 | 钩子 | `Before/After/OnSuccess/OnFailure` 同步按注册顺序；钩子 panic recover；钩子 error 记日志并进 Run 返回错误；任务级回调，不接全局事件总线 |
 | 不做 | 不做全局 leader 选举、秒级 cron、Command/Shell、补跑、执行历史/失败重试、事件总线、schedule:clear-cache、数据库 Locker 内置；防重用 Locker + 分钟抢占 + WithoutOverlapping；长任务优先用 `Job` |

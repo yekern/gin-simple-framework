@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -718,25 +719,19 @@ func TestExec(t *testing.T) {
 		}
 	})
 
-	t.Run("failure includes output and truncates to last 4 KiB", func(t *testing.T) {
+	t.Run("failure writes output to configured writer", func(t *testing.T) {
 		var out bytes.Buffer
 		cfg := runConfig(nil)
 		cfg.Output = &out
 		s := mustSchedule(t, cfg)
 		s.Exec(sh, "-c", "printf boom; exit 3").Name("short-fail").EveryMinute()
 		err := s.RunAt(context.Background(), runFixedNow)
-		assertErrorContains(t, err, "boom", "exit status 3")
-		if out.Len() != 0 {
-			t.Fatalf("failure wrote success output: %q", out.String())
+		assertErrorContains(t, err, "exit status 3")
+		if out.String() != "boom" {
+			t.Fatalf("failure output = %q, want boom", out.String())
 		}
-
-		script := `printf START; i=0; while [ $i -lt 5000 ]; do printf x; i=$((i+1)); done; printf END; exit 1`
-		s = mustSchedule(t, runConfig(nil))
-		s.Exec(sh, "-c", script).Name("long-fail").EveryMinute()
-		err = s.RunAt(context.Background(), runFixedNow)
-		assertErrorContains(t, err, "...[truncated]\n", "END")
-		if strings.Contains(err.Error(), "START") {
-			t.Fatalf("truncated error kept beginning of output: %q", err)
+		if strings.Contains(err.Error(), "boom") {
+			t.Fatalf("configured output duplicated in error: %v", err)
 		}
 	})
 
@@ -777,6 +772,159 @@ func TestExec(t *testing.T) {
 		}
 	})
 }
+
+func TestExecProcessTree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("process group termination is not available on windows")
+	}
+	sh := requireShell(t)
+
+	t.Run("timeout kills grandchildren holding pipes", func(t *testing.T) {
+		s := mustSchedule(t, runConfig(nil))
+		s.Exec(sh, "-c", "sleep 2; echo done").Name("tree-timeout").Timeout(200 * time.Millisecond)
+		start := time.Now()
+		err := s.RunAt(context.Background(), runFixedNow)
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("RunAt error = %v, want DeadlineExceeded", err)
+		}
+		if elapsed >= time.Second {
+			t.Fatalf("RunAt took %s, want < 1s", elapsed)
+		}
+		if strings.Contains(err.Error(), "done") {
+			t.Fatalf("grandchild output unexpectedly present: %v", err)
+		}
+	})
+
+	t.Run("cancellation kills grandchildren holding pipes", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		s := mustSchedule(t, runConfig(nil))
+		s.Exec(sh, "-c", "sleep 2; echo done").Name("tree-cancel").EveryMinute()
+
+		done := make(chan error, 1)
+		go func() { done <- s.RunAt(ctx, runFixedNow) }()
+		time.Sleep(50 * time.Millisecond)
+		start := time.Now()
+		cancel()
+		err := waitRunErr(t, done)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("RunAt error = %v, want context.Canceled", err)
+		}
+		if elapsed := time.Since(start); elapsed >= time.Second {
+			t.Fatalf("RunAt took %s after cancel, want < 1s", elapsed)
+		}
+	})
+}
+
+type streamProbe struct {
+	mu    sync.Mutex
+	buf   strings.Builder
+	once  sync.Once
+	first chan struct{}
+}
+
+func (w *streamProbe) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	n, err := w.buf.Write(p)
+	w.mu.Unlock()
+	w.once.Do(func() { close(w.first) })
+	return n, err
+}
+
+func (w *streamProbe) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+func TestExecOutputBounded(t *testing.T) {
+	sh := requireShell(t)
+
+	t.Run("nil output keeps only trailing 4 KiB for errors", func(t *testing.T) {
+		script := `printf START; i=0; while [ $i -lt 5000 ]; do printf x; i=$((i+1)); done; printf END; exit 1`
+		s := mustSchedule(t, runConfig(nil))
+		s.Exec(sh, "-c", script).Name("bounded-tail").EveryMinute()
+		err := s.RunAt(context.Background(), runFixedNow)
+		assertErrorContains(t, err, "...[truncated]\n", "END")
+		if strings.Contains(err.Error(), "START") {
+			t.Fatalf("truncated error kept beginning of output: %q", err)
+		}
+	})
+
+	t.Run("exact 4 KiB output is not marked truncated", func(t *testing.T) {
+		script := `i=0; while [ $i -lt 4096 ]; do printf x; i=$((i+1)); done; exit 1`
+		s := mustSchedule(t, runConfig(nil))
+		s.Exec(sh, "-c", script).Name("exact-tail").EveryMinute()
+		err := s.RunAt(context.Background(), runFixedNow)
+		assertErrorContains(t, err, strings.Repeat("x", 4096))
+		if strings.Contains(err.Error(), "...[truncated]") {
+			t.Fatalf("exact 4 KiB output marked truncated: %v", err)
+		}
+	})
+
+	t.Run("configured writer receives output while command runs", func(t *testing.T) {
+		dir := t.TempDir()
+		gate := filepath.Join(dir, "release")
+		probe := &streamProbe{first: make(chan struct{})}
+		cfg := runConfig(nil)
+		cfg.WorkDir = dir
+		cfg.Output = probe
+		s := mustSchedule(t, cfg)
+		s.Exec(sh, "-c", `printf first; while [ ! -f "$1" ]; do sleep 0.01; done; printf second`, "sh", gate).
+			Name("streamed").EveryMinute().Timeout(3 * time.Second)
+
+		done := make(chan error, 1)
+		go func() { done <- s.RunAt(context.Background(), runFixedNow) }()
+		select {
+		case <-probe.first:
+		case <-time.After(2 * time.Second):
+			_ = os.WriteFile(gate, nil, 0o600)
+			t.Fatal("output was not streamed before command exit")
+		}
+		if err := os.WriteFile(gate, nil, 0o600); err != nil {
+			t.Fatalf("release gate: %v", err)
+		}
+		if err := waitRunErr(t, done); err != nil {
+			t.Fatalf("RunAt = %v", err)
+		}
+		if got := probe.String(); got != "firstsecond" {
+			t.Fatalf("streamed output = %q, want firstsecond", got)
+		}
+	})
+
+	t.Run("configured writer error is reported even when command fails", func(t *testing.T) {
+		writeErr := errors.New("sink broken")
+		cfg := runConfig(nil)
+		cfg.Output = failingWriter{err: writeErr}
+		s := mustSchedule(t, cfg)
+		s.Exec(sh, "-c", "printf boom; exit 3").Name("writer-error").EveryMinute()
+		err := s.RunAt(context.Background(), runFixedNow)
+		if !errors.Is(err, writeErr) {
+			t.Fatalf("RunAt error = %v, want write error %v", err, writeErr)
+		}
+		assertErrorContains(t, err, "exit status 3")
+	})
+
+	t.Run("concurrent tasks serialize configured writer", func(t *testing.T) {
+		var out bytes.Buffer
+		cfg := runConfig(nil)
+		cfg.Output = &out
+		s := mustSchedule(t, cfg)
+		s.Exec(sh, "-c", "printf A; printf B; printf C").Name("concurrent-a").EveryMinute()
+		s.Exec(sh, "-c", "printf X; printf Y; printf Z").Name("concurrent-b").EveryMinute()
+		if err := s.RunAt(context.Background(), runFixedNow); err != nil {
+			t.Fatalf("RunAt = %v", err)
+		}
+		if out.Len() != 6 {
+			t.Fatalf("output = %q, want 6 bytes", out.String())
+		}
+	})
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func TestHooks(t *testing.T) {
 	t.Run("success runs hooks in registration order", func(t *testing.T) {

@@ -130,7 +130,7 @@ notice, _ := session.Value[string](s, "notice")
 |---|---|---|
 | Memory | `SESSION_DRIVER=memory` | 进程内 map + 锁，惰性过期；重启丢失；示例默认 |
 | Database | `SESSION_DRIVER=database`（设计默认） | 复用 `database.Manager`；表默认 `sessions`，需先迁移 `session.CreateTable(ctx, schema, "sessions")`；过期行用 `PurgeExpired` 清理；`SESSION_DB_CONNECTION`/`SESSION_DB_TABLE` 可覆盖 |
-| Redis | `SESSION_DRIVER=redis` | 复用 `redis.Manager`；key 为 `<Redis 前缀>session:<id>`，TTL 交给 Redis；`SESSION_REDIS_CONNECTION` 可覆盖；需要可访问 Redis |
+| Redis | `SESSION_DRIVER=redis` | 复用 `redis.Manager`；key 为 `<Redis 前缀>session:<SHA-256(id) hex>`（不暴露原始 Session ID，Cookie 仍保存原始 ID），TTL 交给 Redis；旧版本 `session:<id>` 键不兼容读取、随 TTL 自然过期；`SESSION_REDIS_CONNECTION` 可覆盖；需要可访问 Redis |
 | 自定义 | `session.New(store, jar, cfg, logger)` | 实现 `Store` 接口（`Load`/`Save`/`Delete`）显式注入 |
 
 Database 驱动迁移辅助示例（设计文档形式）：

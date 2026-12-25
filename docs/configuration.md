@@ -403,7 +403,7 @@ FILESYSTEM_PATH_STYLE=false
 | `SESSION_DB_TABLE` | string | `sessions` | 仅 `driver=database`：会话表名；只允许字母/数字/下划线且以字母或下划线开头；非法值记入 `env.Err()` 并回退 `sessions` |
 | `SESSION_REDIS_CONNECTION` | string | 空（取 `redis.Manager` 默认连接） | 仅 `driver=redis`：使用的 Redis 命名连接 |
 
-> `database` 驱动需先调用 `session.CreateTable`（挂到迁移）；Redis 键为 `<Redis 连接前缀>session:<id>`，TTL 由 Redis 自动过期；手动构造 `Config` 时 `Lifetime <= 0`、非法 Cookie/表名或未知驱动由 `session.New`/`Open` 返回错误。
+> `database` 驱动需先调用 `session.CreateTable`（挂到迁移）；Redis 键为 `<Redis 连接前缀>session:<SHA-256(id) hex>`（不暴露原始 Session ID，旧 `session:<id>` 键不兼容读取、随 TTL 自然过期），TTL 由 Redis 自动过期；手动构造 `Config` 时 `Lifetime <= 0`、非法 Cookie/表名或未知驱动由 `session.New`/`Open` 返回错误。
 
 ### 3.13 视图 `VIEW_PATH`（可选）
 

@@ -105,7 +105,7 @@ func Logout(c *web.Context) (any, error) {
 
 - `ConfigFromEnv` 遇到非法 `SESSION_DRIVER`、非法时长/非正值、非法 Cookie 名、非法表名时记录 `env.Err()`；非法驱动回退 `database`，非正时长回退默认 `2h`；驱动值归一为小写。
 - `Open` 校验：`Config.Lifetime > 0`（手动构造 `Config` 时 `<=0` 由 `New`/`Open` 报错）、Cookie 名合法、`Dependencies.Cookie` 非 nil；`database` 需要 `DB` 且连接存在；`redis` 需要 `Redis` 且连接存在；未知驱动返回错误。
-- Session 包不负责迁移；`database` 驱动需先调用 `session.CreateTable`（见下方 Store）。`redis` 键为 `<Redis 连接前缀>session:<id>`，TTL 由 Redis 自动过期；修改 `SESSION_COOKIE` 等配置后旧 Cookie 自然失效。
+- Session 包不负责迁移；`database` 驱动需先调用 `session.CreateTable`（见下方 Store）。`redis` 键为 `<Redis 连接前缀>session:<SHA-256(id) hex>`（不暴露原始 Session ID，Cookie 仍保存原始 ID），TTL 由 Redis 自动过期；升级提示：旧版本 `session:<id>` 键不再被读取，随 TTL 自然过期（不兼容读取）；修改 `SESSION_COOKIE` 等配置后旧 Cookie 自然失效。
 
 ## 类型与 API
 
@@ -179,7 +179,7 @@ type DatabaseStore struct{ /* 复用 *gorm.DB；方言 SQL；SQLite/MySQL/Postgr
 func NewDatabaseStore(db *gorm.DB, table string) *DatabaseStore // table 为空用 sessions
 func (s *DatabaseStore) PurgeExpired(ctx context.Context) error
 
-type RedisStore struct{ /* 复用 *redis.Client；key = session:<id>，TTL 交给 Redis */ }
+type RedisStore struct{ /* 复用 *redis.Client；key = session:<SHA-256(id) hex>，TTL 交给 Redis */ }
 func NewRedisStore(client *redis.Client) *RedisStore
 
 func CreateTable(ctx context.Context, s *database.Schema, table string) error // table 为空用 sessions
@@ -247,6 +247,7 @@ session/
 | MemoryStore | Load/Save/Delete 正常；TTL 惰性过期；数据隔离；并发读写 `-race` | `go test -count=1 -v ./session -run '^TestStoreMemory$'`；`go test -race -count=1 ./session -run '^TestStoreMemory$'` |
 | DatabaseStore | SQLite 临时库 + `CreateTable`：CRUD、过期行 Load 返回 false、Save 覆盖并刷新 expires_at、`PurgeExpired` 只删过期行、`DropTable`；表名校验/非法方言报错；MySQL/PostgreSQL 集成测试按环境变量跳过 | `go test -count=1 -v ./session -run '^TestStoreDatabase$'`；`go test -count=1 -v ./session -run '^TestDatabaseIntegration$'`（未设环境变量时 skip） |
 | RedisStore | miniredis：Load/Save/Delete、TTL 设置与过期、`redis.ErrNotFound` 视为 found=false、连接前缀叠加；集群集成按环境变量跳过 | `go test -count=1 -v ./session -run '^TestStoreRedis$'`；`go test -count=1 -v ./session -run '^TestRedisCluster$'`（未设环境变量时 skip） |
+| RedisStore Key 脱敏 | 存储 key 为 `session:<SHA-256(id) hex>`（叠加连接前缀），Redis 中 key 不含原始 Session ID；Save/Load/Delete 正常；旧 key `session:<id>` 不被 Load 读取且 Save/Delete 不触碰旧 key | `go test -count=1 -v ./session -run '^TestStoreRedisHidesSessionID$'` |
 | 示例构建 | `examples/session/main.go` 可编译 | `go build -o /dev/null ./examples/session` |
 
 ## 默认决策（已确认）

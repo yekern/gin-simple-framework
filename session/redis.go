@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -33,8 +35,12 @@ func (s *RedisStore) check() (*redis.Client, error) {
 	return s.client, nil
 }
 
+// redisSessionKey returns the Redis key for id. The session ID is hashed with
+// SHA-256 so the stored key never exposes the raw cookie value; the cookie
+// itself keeps the original ID.
 func redisSessionKey(id string) string {
-	return "session:" + id
+	sum := sha256.Sum256([]byte(id))
+	return "session:" + hex.EncodeToString(sum[:])
 }
 
 // Load returns the stored payload for id. A missing or expired key returns

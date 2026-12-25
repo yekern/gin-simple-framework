@@ -140,7 +140,7 @@ QUEUE_POLL_INTERVAL=1s
   - `app queue:work --queue=high,default`（单进程按顺序消费）
 - 本地开发/示例为了演示方便，可以在同一个 `main` 里用参数切换（`examples/queue -worker`），但生产不要把 worker 和 HTTP server 绑在同一个生命周期里：HTTP 重启/滚动发布会误杀正在执行的任务，且横向扩容 web 副本会重复启动 worker。
 - 多个 worker 进程共享同一队列是设计前提（`Reserve` 租约 + 至少一次语义）；不要用单进程内的全局状态假设互斥。
-- 停止：worker 收到取消信号后不再 `Reserve` 新任务，当前任务 settle 完后退出；settle 使用 `context.WithoutCancel(worker ctx)` + 30s 超时，不会因 worker ctx 被取消而丢弃 Delete/Release/Push；被强杀的任务靠租约过期回到队列重试（至少一次，作业需幂等）。
+- 停止：worker 收到取消信号后不再 `Reserve` 新任务；在途 job 使用与 worker 取消解耦的上下文（`context.WithoutCancel(worker ctx)` + 任务 logger，并套用自身 timeout），不会被 worker 取消中止，按自身 timeout 完成后 settle 再退出；settle 使用 `context.WithoutCancel(worker ctx)` + 30s 超时，不会因 worker ctx 被取消而丢弃 Delete/Release/Push；被强杀的任务靠租约过期回到队列重试（至少一次，作业需幂等）。
 
 ## 配置
 
@@ -348,8 +348,9 @@ type Result struct {
 
 - `WithOptions` 返回新的 `*Worker` 副本（原 worker 不变）；字段规则：`0` = 继承下一层（作业 Options/Config），`< 0` 返回 error；`MaxAttempts` 覆盖值必须为正整数，`Timeout/Backoff/PollInterval` 覆盖值必须 > 0；不支持用 0 禁用超时/退避（不允许覆盖为无限）。
 - 配置优先级（仅对该 worker 生效，不影响其他 worker/进程）：**WorkerOptions > 作业 `JobOptions()` > `Config` 全局默认**。例如两个 worker 同时消费同名队列，可以分别设置 `MaxAttempts: 3, Timeout: 30s` 和 `MaxAttempts: 5, Timeout: 2m`；CLI 的 `--tries`/`--timeout`/`--backoff`/`--sleep` 后续直接映射到 `WorkerOptions`。
-- `Run` 循环：`Reserve(ctx, queues)` → 没任务则按生效的 `PollInterval` sleep（响应 ctx 取消）→ 有任务则执行一次处理并 settle → 继续。`ctx` 取消后当前任务处理完即返回 nil；`Reserve` 返回错误时记 warn 日志并 sleep `PollInterval` 后重试。
+- `Run` 循环：`Reserve(ctx, queues)` → 没任务则按生效的 `PollInterval` sleep（响应 ctx 取消）→ 有任务则执行一次处理并 settle → 继续。`ctx` 取消后不再领取新任务，等待在途 job 按自身 timeout 完成并 settle 后返回 nil；`Reserve` 返回错误时记 warn 日志并 sleep `PollInterval` 后重试。
 - `Work` 只取一个任务；取不到返回 `Result{Processed:false}, nil`；settle 阶段与驱动交互失败返回 error（任务的业务错误放在 `Result.Err`，不作为 `Work` 的 error）。
+- **job ctx**：每次尝试的 `Handle` ctx 由 `context.WithoutCancel(workerCtx)`（保留 value/logger）+ 任务 logger 派生，再套 `context.WithTimeout(..., timeout)`；worker 取消不会中止在途 handler，任务自身 timeout 仍会取消。
 - **settle ctx**：settle 阶段的 `Reserved.Delete/Release/Fail`、死信 `Driver.Push` 使用 `context.WithTimeout(context.WithoutCancel(workerCtx), 30*time.Second)`，保证取消信号不会跳过结算；回调使用 `context.WithoutCancel(workerCtx)`。
 - 队列顺序：`Reserve` 传入的 `queues` 按顺序，驱动从第一个有任务的队列取（`high` 优先于 `default`）。
 - 不做 worker 并发池；需要并发就启动多个 worker 进程/goroutine（各自 `q.Worker(...).Run(ctx)`）。
@@ -412,7 +413,7 @@ func RegisterDriver(name string, factory DriverFactory) error
 
 ### 作业执行与重试
 
-- **超时**：每次尝试用 `context.WithTimeout(ctx, timeout)` 运行 `Handle`；`Handle` 必须尊重 `ctx`。超时返回 `context.DeadlineExceeded`（包装后）并按失败处理；超时后 worker 仍会 settle 任务，但原 goroutine 若忽略 ctx 可能在后台继续运行（无法强杀）。
+- **超时**：每次尝试用 `context.WithTimeout(context.WithoutCancel(workerCtx) + task logger, timeout)` 运行 `Handle`；worker 取消不会中止在途 handler，任务自身 timeout 仍会取消。`Handle` 必须尊重 `ctx`。超时返回 `context.DeadlineExceeded`（包装后）并按失败处理；超时后 worker 仍会 settle 任务，但原 goroutine 若忽略 ctx 可能在后台继续运行（无法强杀）。
 - **panic**：`Handle` 内 panic 被 recover 转成 error（含 panic 值），按普通失败重试/最终失败处理；记录错误日志。
 - **心跳**：任务执行期间每 `Heartbeat` 调 `Reserved.Renew(ctx)`；若返回 `false` 记 warn（租约丢失，可能被其他 worker 重复执行），后续 `Delete/Release` 按驱动返回结果处理，不重试第二次。
 - **成功**：`Reserved.Delete(ctx)` 返回 `true` → `Outcome=OutcomeSucceeded`，触发 `OnSuccess`；日志 debug（`job`/`id`/`queue`/`attempts`/`duration`）。`Delete` 返回 `false, nil`（租约已丢）→ `Outcome=OutcomeLeaseLost`、`Result.Err=ErrLeaseLost`，不触发 `OnSuccess`/`OnFailure`/`OnRetry`/`OnDeadLetter`，日志 warn（`phase=settle`、`reason=lease_lost`）；`Work` 返回的 error 仍为 nil（协调警告，不重试）。
@@ -605,7 +606,8 @@ examples/queue/
 | 死信与重放 | 永久失败时 Push `DeadLetter` JSON（id/job/queue/payload/attempts/error/failed_at）到 `QUEUE_DLQ` 再 Delete 原任务，日志带 dlq；死信队列与普通队列隔离；`QUEUE_DLQ=` 为空时退回 Failer/Delete 不写死信；DLQ Push 失败不删原任务且 Work 返回 settle error；误把 DLQ 加入 worker 时无论 payload 可读与否都直接删除、不执行任何 job、不触发回调；`RetryDeadLetters` 生成新 envelope ID 并 Push 回原队列、成功删死信，limit 生效，空 DLQ/原队列等于 DLQ 报错，解出失败/Push 失败/Delete error 或 false 的行为；Redis 与 database 驱动都覆盖 | `go test ./queue -run TestDeadLetter` |
 | 心跳与租约 | 运行中每 Heartbeat 调 Renew；Renew 返回 false 记 warn 且不重复续租；成功路径 Delete=false → `OutcomeLeaseLost`、ErrLeaseLost、不触发 OnSuccess/OnFailure、Work 返回 nil；失败路径 Release=false → `OutcomeLeaseLost`/不触发 OnRetry；settle 使用 WithoutCancel ctx：ctx 取消后 Delete/Release/DLQ Push 仍执行；settle error由 Work 返回并被 Run 记日志 | `go test ./queue -run TestHeartbeat`、`TestWorkerCancellation` |
 | 测试 seam | worker 逻辑用 fake Driver/Reserved 测；租约过期不真实 sleep：Redis 测试直接改 zset score、database 测试改 `reserved_until` 为过去时间；如需缩短运行中租约/心跳，用包内测试变量覆盖 `Lease/Heartbeat`（不导出），默认保持 60s/15s | `go test ./queue -run TestDriverLease` |
-| Worker.Run | 无任务按 PollInterval 等待；ctx 取消后退出返回 nil；Reserve 错误记 warn 并继续重试；队列按顺序优先取高优先级；Run 处理多个任务 | `go test ./queue -run TestWorkerRun` |
+| Worker.Run | 无任务按 PollInterval 等待；ctx 取消后不再领取新任务，等待在途 job 完成并 settle 后返回 nil；Reserve 错误记 warn 并继续重试；队列按顺序优先取高优先级；Run 处理多个任务 | `go test ./queue -run TestWorkerRun` |
+| 优雅停机与取消 | worker 取消不中止在途 handler（保留 value/logger，按自身 timeout 完成并 settle）；取消后无新 Reserve；job timeout 仍取消 handler 并按失败重试；settle 不受取消影响 | `go test ./queue -run '^(TestWorkerCancellation\|TestWorkerGracefulShutdown)$'` |
 | WorkerOptions | `WithOptions` 返回副本不改原 worker；优先级 WorkerOptions > JobOptions > Config 对 MaxAttempts/Timeout/Backoff 均生效；PollInterval 覆盖只影响该 worker；负值返回错误；两个 worker 不同 MaxAttempts/Timeout 互不影响 | `go test ./queue -run TestWorkerOptions` |
 | Redis 驱动 | 用 miniredis + `redis.Manager` 命名连接（`queue` DB 隔离）可测；Push/Reserve 取回 payload；delay 到期后才能领取；租约过期后可被重新领取且 attempts 递增；Renew/Delete/Release 过期后返回 false；多 worker 并发 Reserve 同一任务只被一个领取；Clear 清理队列、不影响其他队列；Sizes 正确；Bulk 每批 1000；Lua 无 KEYS 全量扫描；Redis 连接 prefix 场景 | `go test ./queue -run TestRedisDriver` |
 | Database 驱动 | sqlite 临时库 + `database.Manager` 可测：CreateTable/DropTable（三种方言 SQL 生成）；Push/Reserve/Attempts/Payload 正确；delay 到期后才能领取；租约过期后可重新领取且 attempts 递增；Renew/Delete/Release 过期后返回 false；多 goroutine/多 Worker 并发 Reserve 同一任务只被一个领取；Clear 不影响其他队列；Sizes 正确；Bulk 事务分批；表名非法被拒绝；MySQL/Postgres 通过 schema 生成的 SQL 做方言断言 | `go test ./queue -run TestDatabaseDriver` |
@@ -625,7 +627,7 @@ examples/queue/
 | Envelope | `{id,job,data,dispatched_at}` JSON；ID 为 32 位 hex；`data` 为作业值 JSON；`dispatched_at` Unix 毫秒；死信 Payload 是该 envelope 原始字节，重放时换新 ID |
 | 作业定义 | 每作业一文件：struct + `Handle(ctx) error`，可选 `JobName()`/`JobOptions()`；`jobs.All()` 列表传给 `Open`；默认名=类型名 |
 | 派发 | `Queue.Dispatch` 返回 job ID；`OnQueue`/`Delay` 返回副本链式；队列优先级 `OnQueue` > `JobOptions.Queue` > `QUEUE_NAME`；payload 为 JSON envelope |
-| 重试/超时 | 优先级 WorkerOptions > `JobOptions()` > Config；尝试次数默认 3、单次 timeout 默认 60s、backoff 默认 10s；`Handle` 的 panic recover 为 error；至少一次投递，作业需幂等 |
+| 重试/超时 | 优先级 WorkerOptions > `JobOptions()` > Config；尝试次数默认 3、单次 timeout 默认 60s、backoff 默认 10s；`Handle` 的 panic recover 为 error；worker 取消不中止在途 job（按自身 timeout 完成并 settle），取消后不再 Reserve；至少一次投递，作业需幂等 |
 | Worker 独立配置 | `q.Worker("high").WithOptions(queue.WorkerOptions{MaxAttempts: 5, Timeout: 2*time.Minute})` 只影响该 worker；CLI 后续用 `--tries/--timeout/--backoff/--sleep` 映射 |
 | 失败处理 | 最终失败写入死信队列 `QUEUE_DLQ`（默认 `failed`，同一驱动上的普通队列，payload 为 `DeadLetter` JSON）+ 删除原任务 + error 日志；`QUEUE_DLQ` 为空时退回 `Failer`/Delete；提供 `RetryDeadLetters(ctx, limit)` 手动重放；v1 不做 failed_jobs 表/独立重试命令、不自动消费死信 |
 | 事件回调 | `OnSuccess` / `OnFailure` / `OnRetry` / `OnDeadLetter`，返回新 Queue 副本；同步执行、按注册顺序；每个失败尝试必触发 OnFailure；回调 panic recover；ctx 无任务取消并带 job logger；事件不持久化不重试（at-most-once），不改变重试/结算决策 |

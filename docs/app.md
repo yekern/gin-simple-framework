@@ -457,7 +457,7 @@ JWT_SECRET=change-me-to-a-long-random-secret-at-least-32-bytes
 2. `Run` 调 `New`：配置错误、包顺序/重复/缺依赖、迁移外的初始化错误都返回并退出 1；mysql/postgres 与 Redis 连接失败不算启动错误，在首次实际使用时返回（SQLite 驱动初始化例外见 [database.md](database.md)）；错误不含密码/DSN/token；
 3. `New` 内打开的每个资源都登记 `closer`，失败路径按逆序关闭；成功后由 `Run` 的 `defer app.Close()` 关闭；
 4. `serve`：`consolecommands.HTTPServe` 调 `web.Server.Run(ctx)`，收到信号/ctx 取消后停止接收新请求、等待在途请求（≤ `HTTP_SHUTDOWN_TIMEOUT`），返回后 `Run` 关闭已启用的 DB/Redis/文件系统与日志；
-5. `queue:work`：`QueueWork` 调 `Worker.Run(ctx)`，ctx 取消后处理完当前任务退出；
+5. `queue:work`：`QueueWork` 调 `Worker.Run(ctx)`，ctx 取消后不再领取新任务；在途 job 使用与 worker 取消解耦的上下文（保留自身 timeout）完成并 settle 后退出，settle 不受取消影响；
 6. `schedule:run` / `schedule:work`：`ScheduleRun`/`ScheduleWork` 执行当前分钟到期任务，ctx 取消退出；
 7. 命令退出码统一由 `console.Run` 映射；库和业务代码不 `os.Exit`，只有 `main` 退出；
 8. 日志 `component`：`http`、`gorm`、`redis`、`cache`、`queue`、`schedule`、`filesystem`、`console`；全部写同一个 logger 输出（`auth` 不内置日志；console 只把 logger 放入 context，不记录错误/不 recover panic）。
@@ -535,7 +535,7 @@ examples/app/
 | 默认 HTTP 防护 | 默认根链挂 `web.BodyLimit`（1 MiB，`0` 禁用，负值/非法值启动失败）；`HTTP_READ_TIMEOUT` 默认 30s 写入 `http.Server.ReadTimeout`；四个超时键 `0`/负值启动失败并报键名；超限请求体返回 41300 且不进入 handler | `go test ./app -run TestDefaultHTTPProtection`、`go test ./web -run '^(TestServerReadTimeout|TestServerTimeoutSemantics|TestBodyLimitConfig)$'` |
 | 优雅停机 | `SIGINT/SIGTERM` 后不再接新请求、等待在途请求（≤ `HTTP_SHUTDOWN_TIMEOUT`）、返回后关闭 DB/Redis/日志 | `go test ./web -run TestServer`、`go test ./examples/app -run TestShutdown` |
 | 数据库迁移/填充 | `./app db:migrate` 建表并记录 `schema_migrations`；重复执行无副作用；`./app db:seed` 全部执行；`./app db:seed users` 只跑一个；`./app db:migrate:status` 输出状态表 | `go test ./database -run TestSchemaMigration`、`go test ./examples/app -run TestDBCommands`（sqlite 临时库） |
-| 队列 worker | `./app queue:work --once` 消费一个任务并打印结果；`./app queue:work --queue=high,default` 阻塞消费；`SendWelcomeEmail.Handle` 被调用；`QueueEvents` 注册的回调触发；传了 `Jobs`/`QueueEvents` 但未启用 `Modules.Queue`、传了 `Seeders` 但未启用 `Modules.Database` 时 `New` 报错 | `go test ./queue -run TestWorker`、`go test ./app -run '^(TestModulesAssembly|TestPackages)$'` |
+| 队列 worker | `./app queue:work --once` 消费一个任务并打印结果；`./app queue:work --queue=high,default` 阻塞消费；`SendWelcomeEmail.Handle` 被调用；`QueueEvents` 注册的回调触发；ctx 取消后不再领取新任务，在途 job 按自身 timeout 完成并 settle 后退出；传了 `Jobs`/`QueueEvents` 但未启用 `Modules.Queue`、传了 `Seeders` 但未启用 `Modules.Database` 时 `New` 报错 | `go test ./queue -run '^(TestWorker\|TestWorkerGracefulShutdown)$'`、`go test ./app -run '^(TestModulesAssembly\|TestPackages)$'` |
 | 定时任务 | `./app schedule:run` 执行到期任务；`./app schedule:work` 按分钟循环且取消后退出；多实例共享同一 Redis Locker 时同一任务同一分钟只执行一次 | `go test ./schedule -run TestMinuteClaim`、`go test ./examples/app -run TestScheduleCommands` |
 | 资源关闭 | 命令返回/停机后 DB、Redis、文件系统、日志文件均关闭；`New` 失败路径无泄漏；`os.Exit` 不跳过 `Run` 内的关闭 | `go test ./app -run TestClose` |
 | 最小化配置 | `examples/app/.env.example` 只包含 `APP_NAME`/`APP_ENV`/`APP_DEBUG`/`DB_DRIVER`/`QUEUE_DRIVER`/`CACHE_DRIVER`/`JWT_SECRET` 等最小项，其余配置默认值生效；文档索引可查全部可选键；示例在最小 `.env`（SQLite，无 Redis）下可启动 | `go test ./examples/app -run TestMinimalConfig` |

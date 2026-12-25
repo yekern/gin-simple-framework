@@ -130,8 +130,9 @@ func (w *Worker) taskLogger(jobName, id, queueName string, attempt int) *slog.Lo
 	return w.q.logger.With("job", jobName, "id", id, "queue", queueName, "attempt", attempt)
 }
 
-// Run reserves and processes jobs until ctx is canceled. It returns nil after
-// the current job settles.
+// Run reserves and processes jobs until ctx is canceled. Cancellation stops
+// new reservations; an in-flight job is allowed to finish under its own
+// timeout and settle before Run returns nil.
 func (w *Worker) Run(ctx context.Context) error {
 	poll := w.pollInterval()
 	for {
@@ -493,7 +494,9 @@ func deadLetterPayload(payload []byte) json.RawMessage {
 }
 
 func (w *Worker) runAttempt(ctx context.Context, reserved Reserved, taskLog *slog.Logger, handler Handler, timeout time.Duration) error {
-	runCtx, cancel := context.WithTimeout(logging.Into(ctx, taskLog), timeout)
+	// Detach from worker shutdown so cancellation stops new reservations and
+	// lets the in-flight job finish; the job timeout still bounds the attempt.
+	runCtx, cancel := context.WithTimeout(logging.Into(context.WithoutCancel(ctx), taskLog), timeout)
 	defer cancel()
 
 	hbDone := make(chan struct{})

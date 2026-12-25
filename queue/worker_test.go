@@ -1163,19 +1163,31 @@ func TestWorkerRun(t *testing.T) {
 		defer cancel()
 
 		started := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseJob := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(releaseJob)
 		key := registerWorkerHook(t, func(ctx context.Context) error {
 			close(started)
-			<-ctx.Done()
-			return ctx.Err()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-release:
+				return nil
+			}
 		})
 		reserved := &workerFakeReserved{
-			queue:         "default",
-			payload:       workerTestPayload(t, "id-cancel", "coreHookJob", coreHookJob{Key: key}),
-			attempts:      1,
-			deleteResult:  true,
-			releaseResult: true,
+			queue:        "default",
+			payload:      workerTestPayload(t, "id-cancel", "coreHookJob", coreHookJob{Key: key}),
+			attempts:     1,
+			deleteResult: true,
 		}
+		var reserveCalls atomic.Int32
 		drv := &workerFakeDriver{reserveFn: func(context.Context, []string) (Reserved, error) {
+			if reserveCalls.Add(1) > 1 {
+				t.Error("worker reserved a new job after cancellation")
+				return nil, nil
+			}
 			return reserved, nil
 		}}
 		cfg := coreBaseConfig("core_wrun_cancel_job")
@@ -1190,26 +1202,44 @@ func TestWorkerRun(t *testing.T) {
 		cancel()
 		select {
 		case err := <-done:
+			t.Fatalf("Run exited before in-flight job completed: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		releaseJob()
+		select {
+		case err := <-done:
 			if err != nil {
 				t.Fatalf("Run: %v", err)
 			}
 		case <-time.After(time.Second):
-			t.Fatal("Run did not exit after cancel")
+			t.Fatal("Run did not exit after cancel and job completion")
 		}
-		releaseCalls, _, ctxErrs, _ := reserved.releaseState()
-		if releaseCalls != 1 || len(ctxErrs) != 1 || ctxErrs[0] != nil {
-			t.Fatalf("release calls=%d ctxErrs=%v", releaseCalls, ctxErrs)
+		deleteCalls, deleteErrs, _ := reserved.deleteState()
+		if deleteCalls != 1 || len(deleteErrs) != 1 || deleteErrs[0] != nil {
+			t.Fatalf("delete calls=%d ctxErrs=%v", deleteCalls, deleteErrs)
+		}
+		if calls := reserveCalls.Load(); calls != 1 {
+			t.Fatalf("reserve calls = %d, want 1", calls)
 		}
 	})
 }
 
 func TestWorkerCancellation(t *testing.T) {
-	t.Run("Release settle context ignores worker cancellation and keeps values", func(t *testing.T) {
+	t.Run("job context ignores worker cancellation and Release settle keeps values", func(t *testing.T) {
 		started := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseJob := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(releaseJob)
+		jobErr := errors.New("job failed after worker cancel")
+		var handlerCtxErr error
+		var handlerValue any
 		key := registerWorkerHook(t, func(ctx context.Context) error {
 			close(started)
-			<-ctx.Done()
-			return ctx.Err()
+			<-release
+			handlerCtxErr = ctx.Err()
+			handlerValue = ctx.Value(workerTestCtxKey{})
+			return jobErr
 		})
 
 		var observedValue any
@@ -1244,12 +1274,21 @@ func TestWorkerCancellation(t *testing.T) {
 		}()
 		<-started
 		cancel()
+		select {
+		case out := <-done:
+			t.Fatalf("Work returned before handler completed: %+v", out)
+		case <-time.After(50 * time.Millisecond):
+		}
+		releaseJob()
 		out := <-done
 		if out.err != nil {
 			t.Fatalf("Work: %v", out.err)
 		}
-		if out.res.Outcome != OutcomeRetrying || !errors.Is(out.res.Err, context.Canceled) {
+		if out.res.Outcome != OutcomeRetrying || !errors.Is(out.res.Err, jobErr) {
 			t.Fatalf("res = %+v", out.res)
+		}
+		if handlerCtxErr != nil || handlerValue != "keep" {
+			t.Fatalf("handler ctx err=%v value=%v, want nil/keep", handlerCtxErr, handlerValue)
 		}
 		releaseCalls, delays, ctxErrs, values := reserved.releaseState()
 		if releaseCalls != 1 || len(delays) != 1 || delays[0] != 2*time.Second {
@@ -1378,6 +1417,139 @@ func TestWorkerCancellation(t *testing.T) {
 		}
 		if errString, _ := rec["err"].(string); !strings.Contains(errString, "delete settle boom") {
 			t.Fatalf("settle log err = %v", rec["err"])
+		}
+	})
+}
+
+func TestWorkerGracefulShutdown(t *testing.T) {
+	t.Run("cancel waits for in-flight job and stops reserving", func(t *testing.T) {
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseJob := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(releaseJob)
+		handlerDone := make(chan struct{})
+		handlerCtxErr := make(chan error, 1)
+		key := registerWorkerHook(t, func(ctx context.Context) error {
+			close(started)
+			defer close(handlerDone)
+			select {
+			case <-ctx.Done():
+				handlerCtxErr <- ctx.Err()
+				return ctx.Err()
+			case <-release:
+			}
+			handlerCtxErr <- ctx.Err()
+			return nil
+		})
+		reserved := &workerFakeReserved{
+			queue:        "default",
+			payload:      workerTestPayload(t, "id-graceful", "coreHookJob", coreHookJob{Key: key}),
+			attempts:     1,
+			deleteResult: true,
+		}
+		var reserveCalls atomic.Int32
+		drv := &workerFakeDriver{}
+		drv.reserveFn = func(context.Context, []string) (Reserved, error) {
+			if reserveCalls.Add(1) == 1 {
+				return reserved, nil
+			}
+			return nil, nil
+		}
+		cfg := coreBaseConfig("core_graceful_shutdown")
+		cfg.Timeout = 5 * time.Second
+		cfg.PollInterval = 5 * time.Millisecond
+		q := newWorkerQueue(t, drv, cfg, nil, coreHookJob{})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- q.Worker().Run(ctx) }()
+
+		<-started
+		cancel()
+		select {
+		case <-handlerDone:
+			t.Fatal("worker cancellation canceled the in-flight job")
+		case <-time.After(50 * time.Millisecond):
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("Run returned before in-flight job settled: %v", err)
+		default:
+		}
+
+		releaseJob()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("Run did not exit after in-flight job completed")
+		}
+		if err := <-handlerCtxErr; err != nil {
+			t.Fatalf("in-flight job ctx = %v, want nil", err)
+		}
+		if calls := reserveCalls.Load(); calls != 1 {
+			t.Fatalf("reserve calls = %d, want 1 (no new reserve after cancel)", calls)
+		}
+		deleteCalls, deleteErrs, _ := reserved.deleteState()
+		if deleteCalls != 1 || len(deleteErrs) != 1 || deleteErrs[0] != nil {
+			t.Fatalf("delete calls=%d ctxErrs=%v", deleteCalls, deleteErrs)
+		}
+	})
+
+	t.Run("job timeout still cancels handler and retries", func(t *testing.T) {
+		started := make(chan struct{})
+		key := registerWorkerHook(t, func(ctx context.Context) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		reserved := &workerFakeReserved{
+			queue:         "default",
+			payload:       workerTestPayload(t, "id-timeout", "coreHookJob", coreHookJob{Key: key}),
+			attempts:      1,
+			deleteResult:  true,
+			releaseResult: true,
+		}
+		cfg := coreBaseConfig("core_graceful_timeout")
+		cfg.MaxAttempts = 3
+		cfg.Backoff = time.Second
+		cfg.Timeout = 50 * time.Millisecond
+		q := newWorkerQueueWithReserved(t, cfg.Driver, cfg, nil, reserved, coreHookJob{})
+		w := q.Worker()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan struct {
+			res Result
+			err error
+		}, 1)
+		go func() {
+			res, err := w.Work(ctx)
+			done <- struct {
+				res Result
+				err error
+			}{res: res, err: err}
+		}()
+		<-started
+		cancel()
+		select {
+		case out := <-done:
+			if out.err != nil {
+				t.Fatalf("Work: %v", out.err)
+			}
+			if out.res.Outcome != OutcomeRetrying || !errors.Is(out.res.Err, context.DeadlineExceeded) {
+				t.Fatalf("res = %+v", out.res)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("job timeout did not cancel handler")
+		}
+		releaseCalls, _, ctxErrs, _ := reserved.releaseState()
+		if releaseCalls != 1 || len(ctxErrs) != 1 || ctxErrs[0] != nil {
+			t.Fatalf("release calls=%d ctxErrs=%v", releaseCalls, ctxErrs)
 		}
 	})
 }

@@ -249,6 +249,48 @@ func TestBefore(t *testing.T) {
 			t.Fatalf("call order = %v, want %v", calls, want)
 		}
 	})
+
+	t.Run("nil user passed through to hook and policy", func(t *testing.T) {
+		g := New[testUser]()
+		var (
+			hookCalled   bool
+			hookUser     *testUser
+			policyCalled bool
+			policyUser   *testUser
+		)
+		if err := Register(g, postPolicyFunc(func(_ context.Context, user *testUser, _ string, _ *testPost) bool {
+			policyCalled = true
+			policyUser = user
+			return true
+		})); err != nil {
+			t.Fatalf("Register = %v", err)
+		}
+		if err := Before(g, func(_ context.Context, user *testUser) (bool, bool) {
+			hookCalled = true
+			hookUser = user
+			return false, false
+		}); err != nil {
+			t.Fatalf("Before = %v", err)
+		}
+		ctx := context.Background()
+		post := &testPost{ID: 1}
+		if !g.Allow(ctx, nil, "view", post) {
+			t.Fatal("Allow(nil user) = false, want true")
+		}
+		if !hookCalled || hookUser != nil {
+			t.Fatalf("hook saw user = %v (called=%v), want nil", hookUser, hookCalled)
+		}
+		if !policyCalled || policyUser != nil {
+			t.Fatalf("policy saw user = %v (called=%v), want nil", policyUser, policyCalled)
+		}
+		hookCalled, policyCalled = false, false
+		if err := g.Authorize(ctx, nil, "view", post); err != nil {
+			t.Fatalf("Authorize(nil user) = %v, want nil", err)
+		}
+		if !hookCalled || hookUser != nil || !policyCalled || policyUser != nil {
+			t.Fatalf("Authorize saw hookUser=%v policyUser=%v (called=%v/%v), want both nil and called", hookUser, policyUser, hookCalled, policyCalled)
+		}
+	})
 }
 
 func TestGate(t *testing.T) {

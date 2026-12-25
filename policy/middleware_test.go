@@ -195,6 +195,41 @@ func TestMiddleware(t *testing.T) {
 		}
 	})
 
+	t.Run("nil gate fails closed with 40300", func(t *testing.T) {
+		var nilGate *Gate[testUser]
+		loaderCalled := false
+		load := func(*web.Context) (any, error) {
+			loaderCalled = true
+			return &testPost{ID: 1}, nil
+		}
+		for _, tc := range []struct {
+			name string
+			mw   web.MiddlewareFunc
+		}{
+			{"Require", Require(nilGate, "view", load)},
+			{"RequireType", RequireType[*testPost](nilGate, "create")},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				handlerCalled := false
+				handler := func(*web.Context) (any, error) {
+					handlerCalled = true
+					return "ok", nil
+				}
+				r := newMiddlewareEngine(t, guard, tc.mw, handler)
+				env := sendMiddlewareRequest(t, r, token)
+				if env.Code != CodeForbidden || env.Msg != "无权限执行此操作" {
+					t.Fatalf("code=%d msg=%q, want %d %q", env.Code, env.Msg, CodeForbidden, "无权限执行此操作")
+				}
+				if handlerCalled {
+					t.Fatal("handler ran with nil gate")
+				}
+			})
+		}
+		if !loaderCalled {
+			t.Fatal("Require did not load resource before nil-gate Authorize")
+		}
+	})
+
 	t.Run("policy deny returns 40300", func(t *testing.T) {
 		g := New[testUser]()
 		if err := Register(g, postPolicyFunc(func(context.Context, *testUser, string, *testPost) bool {

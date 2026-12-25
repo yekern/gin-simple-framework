@@ -67,7 +67,7 @@ docs/manual/
 └── app.md                 # examples/app 单二进制骨架与显式模块装配
 ```
 
-分组：基础（config/logging/i18n/validation）／HTTP（http/routing/apidoc/httpclient）／数据（database/redis/cache/queue/schedule/filesystem）／安全（auth/cookie/session/csrf/captcha）／扩展（websocket/event/notification/view）／工具与骨架（console/make/utils/app）。
+分组：基础（config/logging/i18n/validation）／HTTP（http/routing/apidoc/httpclient）／数据（database/redis/cache/queue/schedule/filesystem）／安全（auth/policy/cookie/session/csrf/captcha）／扩展（websocket/event/notification/view）／工具与骨架（console/make/utils/app）。
 
 页面粒度：每模块一页、页内按功能分节，含运行步骤 + 关键代码 + 预期输出（Q3 已确认）。`getting-started.md` 也使用 §7 同一模板（能做什么 = 安装 gsf/新建项目/构建/运行示例/单二进制角色）。
 
@@ -130,12 +130,21 @@ docs/manual/
 | 编号 | 场景 | 预期 | 证据 |
 |---|---|---|---|
 | AC-01 | 手册入口可达 | `docs/README.md` 与根 `README.md` 均链接 `docs/manual/README.md` | `rg -n 'manual/README\.md' docs/README.md README.md` |
-| AC-02 | 模块覆盖完整 | 覆盖矩阵列出全部 28 个 `examples/*` 目录与 32 份模块设计文档，无遗漏 | `coverage_check`（定义在 `docs/archive/tasks-completed.md` 阶段 33 通用检查）通过 |
+| AC-02 | 模块覆盖完整 | 覆盖矩阵列出全部 28 个 `examples/*` 目录与 32 份模块设计文档，无遗漏 | 当前覆盖检查（§10 末尾定义）通过；阶段 33 `coverage_check`（固定 27 示例/31 文档）保留用于历史核对 |
 | AC-03 | 页面结构齐全 | 每个手册页含 FR-03 的固定章节并引用可访问的 `examples/` 路径 | `page_check`（定义在 `docs/archive/tasks-completed.md` 阶段 33 通用检查，含示例路径存在性检查）通过 |
 | AC-04 | 链接与文档头 | 相对链接全部可达；手册页状态为 `已实现` | `link_check` + `page_check` 的状态检查 |
 | AC-05 | 示例可编译 | 全部示例构建通过；补改示例后 `go vet` 通过；`examples/app`、`examples/view` 测试通过 | `go build ./examples/...`；`go vet ./examples/...`；`go test -count=1 -v ./examples/app/... -run '^Test'`；`go test -count=1 -v ./examples/view -run '^TestTemplatesRender$'` |
 | AC-06 | 手册命令可运行 | 每个任务覆盖页面中的运行命令按 §7 运行约定实际执行，断言预期输出且无 `level=ERROR`；需外部服务的命令标注 SKIP 原因 | 任务报告贴出实际命令与输出 |
 | AC-07 | 最终门禁 | 与改动面相称的检查通过，无残留草稿，阶段任务迁入归档 | T165：`go build ./examples/...`、`go vet ./examples/...`、`go test -count=1 -v ./examples/app/... -run '^Test'`、`coverage_check`、全页 `page_check`、`link_check`、`test -z "$(gofmt -l .)"`、`! grep -l '^> 状态：草稿' docs/*.md`；`scaffold` 模板测试仅在改动 `examples/app` 时执行 |
+
+阶段 35 新增 `policy.md` 与 `examples/policy/`，归档中的阶段 33 `coverage_check` 设计文档静态清单固定为 31 份；当前完整覆盖检查（28 个示例 + 32 份设计文档）使用：
+
+```bash
+for d in examples/*/; do n=$(basename "$d"); rg -q "examples/$n/" docs/manual/README.md || { echo "missing example $n"; exit 1; }; done
+for f in docs/*.md; do m=$(basename "$f"); case "$m" in README.md|configuration.md|manual.md|tasks.md) continue;; esac; rg -q "$m" docs/manual/README.md || { echo "missing doc $m"; exit 1; }; done
+```
+
+该检查已在阶段 35 收尾执行通过（28 个示例目录、32 份设计文档）。
 
 ## 11. 开发任务
 

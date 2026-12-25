@@ -109,6 +109,18 @@ func TestGeneratedProject(t *testing.T) {
 		if code != 0 || !strings.Contains(stdout, "seed: ok (1)") {
 			t.Fatalf("db:seed code=%d stdout=%q stderr=%q", code, stdout, stderr)
 		}
+		stdout, stderr, code = runBinary(t, bin, dir, env, "user:count")
+		if code != 0 || !strings.Contains(stdout, "users: 11") {
+			t.Fatalf("user:count after first seed code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+		stdout, stderr, code = runBinary(t, bin, dir, env, "db:seed")
+		if code != 0 || !strings.Contains(stdout, "seed: ok (1)") {
+			t.Fatalf("second db:seed code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+		stdout, stderr, code = runBinary(t, bin, dir, env, "user:count")
+		if code != 0 || !strings.Contains(stdout, "users: 11") {
+			t.Fatalf("user:count after second seed code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
 
 		addr := freeAddr(t)
 		host, port, err := net.SplitHostPort(addr)

@@ -436,6 +436,42 @@ func TestDBCommands(t *testing.T) {
 	})
 }
 
+func TestSeedIdempotent(t *testing.T) {
+	app := newDBOnlyApp(t)
+	mustRunCommand(t, app, "db:migrate")
+
+	if out := mustRunCommand(t, app, "db:seed", "users"); !strings.Contains(out, "seed: ok (1)") {
+		t.Fatalf("first db:seed users output = %q", out)
+	}
+	var first []model.User
+	if err := app.DB.Default().Order("id").Find(&first).Error; err != nil {
+		t.Fatalf("load users: %v", err)
+	}
+	if len(first) != 11 {
+		t.Fatalf("users after first seed = %d, want 11", len(first))
+	}
+
+	if out := mustRunCommand(t, app, "db:seed", "users"); !strings.Contains(out, "seed: ok (1)") {
+		t.Fatalf("second db:seed users output = %q", out)
+	}
+	var second []model.User
+	if err := app.DB.Default().Order("id").Find(&second).Error; err != nil {
+		t.Fatalf("load users after second seed: %v", err)
+	}
+	if len(second) != len(first) {
+		t.Fatalf("users after second seed = %d, want %d", len(second), len(first))
+	}
+	for i := range first {
+		if second[i].ID != first[i].ID || second[i].Email != first[i].Email ||
+			second[i].Name != first[i].Name || second[i].Mobile != first[i].Mobile {
+			t.Fatalf("user %d changed after second seed: %+v -> %+v", i, first[i], second[i])
+		}
+	}
+	if n := countRows(t, app, "SELECT COUNT(*) FROM users WHERE email = ?", "demo@example.com"); n != 1 {
+		t.Fatalf("demo user rows = %d, want 1", n)
+	}
+}
+
 func TestSimpleAPIHelp(t *testing.T) {
 	ctx := context.Background()
 	env := newTestEnv(t, map[string]string{

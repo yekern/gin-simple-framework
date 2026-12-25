@@ -469,16 +469,16 @@ FILESYSTEM_PATH_STYLE=false
 
 ### 3.17 API 文档 `API_DOCS_*`（可选）
 
-权威细节见 [apidoc.md](apidoc.md)。使用框架 `app` 时**显式装配**：`app.Options.Modules.APIDoc` 非 nil（`&apidoc.Options{...}`）时，`app.New` 调用 `apidoc.ConfigFromEnv`（缺失键取默认值）、在 `opts.Routes` 之后调用 `apidoc.Mount` 挂载运行时端点并注册 `docs:generate`，`App.APIDoc` 非 nil；`Modules.APIDoc == nil` 时不读取、不校验、不挂载、不注册命令（仅配置 `API_DOCS_*` 不会启用）。文档信息（Title/Version/Description/BaseURL）与安全方案经 `Modules.APIDoc` 传入；`Config.Logger` 仅代码字段，不读环境变量（`app` 装配使用应用 logger）。非 `app` 项目或需自定义挂载位置时，在业务代码手动调用 `apidoc.ConfigFromEnv`、在 `Build` 前调用 `apidoc.Mount` 并在 `console` 或 `app.Options.Commands` 注册 `apidoc.Command`（未启用 `Modules.APIDoc`，不要重复注册）。
+权威细节见 [apidoc.md](apidoc.md)。使用框架 `app` 时**显式装配**：`app.Options.Modules.APIDoc` 非 nil（`&apidoc.Options{...}`）时，`app.New` 调用 `apidoc.ConfigFromEnv`（缺失键取默认值）、在 `opts.Routes` 之后调用 `apidoc.Mount` 挂载运行时端点并注册 `docs:generate`，`App.APIDoc` 非 nil；`Modules.APIDoc == nil` 时不读取、不校验、不挂载、不注册命令（仅配置 `API_DOCS_*` 不会启用）。文档信息/安全方案与多文档列表（`Options.Docs`）经 `Modules.APIDoc` 传入；`Config.Logger` 仅代码字段，不读环境变量（`app` 装配使用应用 logger）。非 `app` 项目或需自定义挂载位置时，在业务代码手动调用 `apidoc.ConfigFromEnv`、在 `Build` 前调用 `apidoc.Mount` 并在 `console` 或 `app.Options.Commands` 注册 `apidoc.Command`（未启用 `Modules.APIDoc`，不要重复注册）。
 
 | 配置键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `API_DOCS_PATH` | string | `/docs` | Scalar UI 路径；必须以 `/` 开头、不含空白、且不等于 `API_DOCS_SPEC_PATH`；`UI=none` 时仍校验 |
-| `API_DOCS_SPEC_PATH` | string | `/openapi.json` | OpenAPI JSON 路径；必须以 `/` 开头、不含空白、且不等于 `API_DOCS_PATH` |
+| `API_DOCS_SPEC_PATH` | string | `/openapi.json` | OpenAPI JSON 路径；单文档模式为精确路径，多文档模式（`Options.Docs` 非空）作为推导基路径（去尾 `/`、去 `.json` 后追加 `/<slug>.json`）；必须以 `/` 开头、不含空白、且不等于 `API_DOCS_PATH` |
 | `API_DOCS_UI` | string | `scalar` | `scalar` \| `none`；`none` 只注册 JSON 端点，不注册 UI 路由 |
 | `API_DOCS_SCALAR_JS_URL` | string | `https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.2/dist/browser/standalone.js` | Scalar standalone 脚本地址；站内路径（以 `/` 开头、非 `//`、不含 `\` 与空白）或绝对 `http(s)://` URL（host 非空）；`UI=none` 时仍校验 |
 
-> 空串按默认值（不记错）；非空非法值记入 `env.Err()` 并回退默认值；四个键无论 `UI` 取值都校验。`apidoc.Mount` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，非法值返回含 `Config.<字段>` 名的错误）。`app` 装配清单：设置 `app.Options.Modules.APIDoc`（可为 `&apidoc.Options{}` 使用默认配置），`app.New` 自动读取 `API_DOCS_*`、挂载 `GET <API_DOCS_SPEC_PATH>` 与（`UI=scalar` 时）`GET <API_DOCS_PATH>`（隐藏原始路由，首次请求懒生成并缓存；生成失败记 error 日志返回 HTTP 500）并自动注册 `docs:generate`（`--out` 自动创建父目录写文件、`--format=json`）。手动接入清单（非 `app` 或自定义挂载）：在 `app.Options.Commands` 或 `main` 中注册 `apidoc.Command(engine, opts)`，并在 `Build` 前调用 `apidoc.Mount(r, cfg, opts)`。
+> 空串按默认值（不记错）；非空非法值记入 `env.Err()` 并回退默认值；四个键无论 `UI` 取值都校验。`apidoc.Mount` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，非法值返回含 `Config.<字段>` 名的错误）。`app` 装配清单：设置 `app.Options.Modules.APIDoc`（可为 `&apidoc.Options{}` 使用默认配置），`app.New` 自动读取 `API_DOCS_*`、挂载 spec 端点（单文档为 `GET <API_DOCS_SPEC_PATH>`；多文档为每份推导出的 `GET <基路径>/<slug>.json`）与（`UI=scalar` 时）`GET <API_DOCS_PATH>`（隐藏原始路由，首次请求懒生成并缓存；生成失败记 error 日志返回 HTTP 500）并自动注册 `docs:generate`（单文档/多文档 `--doc` 时 `--out` 写文件并自动创建父目录；多文档无 `--doc` 时 `--out` 为目录并写 `<slug>.json`；`--format=json`）。多文档模式（`Options.Docs` 非空）下 `API_DOCS_SPEC_PATH` 作为 spec 路径推导基路径（去尾 `/`、去 `.json` 后追加 `/<slug>.json`），`API_DOCS_PATH` 与任一推导路径冲突在 `Mount` 报错。手动接入清单（非 `app` 或自定义挂载）：在 `app.Options.Commands` 或 `main` 中注册 `apidoc.Command(engine, opts)`，并在 `Build` 前调用 `apidoc.Mount(r, cfg, opts)`。
 
 ### 3.18 文件系统 `FILESYSTEM_*`
 

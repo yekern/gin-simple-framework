@@ -2,6 +2,27 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.34.0 - 2026-12-25
+
+### 新增
+
+- **apidoc 多文档（阶段 41，T206–T209）**：`apidoc.Options` 新增 `Docs []Doc`（`Doc` 含 `Slug`/`Title`/`Version`/`Description`/`BaseURL`/`IncludePrefixes`/`ExcludePrefixes`/`SecuritySchemes`）；`len(Docs)==0` 保持单文档现状，非空即多文档（单文档顶层字段与 `Docs` 混用报错；`Generate` 对多文档 Options 报错）；`Slug` 必填唯一且以小写字母开头（`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`），`Title` 空默认 `Slug`、`Version` 空默认 `dev`，每份文档独立 info/过滤/安全方案/operationId，允许空文档与文档间路由重叠（T206）。
+- **运行时挂载与 Scalar 切换（T207）**：多文档模式 `Mount` 按 `API_DOCS_SPEC_PATH` 推导每份 spec 路径（`API_DOCS_SPEC_PATH` 默认 `/openapi.json`，去尾 `/`、去 `.json` 后追加 `/<slug>.json`；如 slug `admin`/`app` 推导为 `/openapi/admin.json`、`/openapi/app.json`），每份隐藏原始路由独立懒生成缓存与失败隔离（日志带 `doc=<slug>`，单份失败返回 500 不影响其他），`Config.Path` 冲突在 `Mount` 报错；`UI=scalar` 同一 `/docs` 页用 `data-configuration` 的 `sources` 切换（顺序同 `Docs`，第一份默认）；`UI=none` 只注册 spec；新增 `ScalarSource` 与 `ScalarSourcesHTML`，`ScalarHTML` 与单文档 `data-url` 页面不变。
+- **CLI（T208）**：`docs:generate` 新增 `--doc <slug>`（多文档生成单份到 stdout 或 `--out <file>`）；多文档不带 `--doc` 时 `--out` 为目录，先全部生成再写 `<slug>.json`（生成失败不产生部分文件）；单文档传 `--doc`、未知 slug、多文档缺 `--out` 报错；`--format` 仍仅 `json`；`app.Options.Modules.APIDoc` 多文档选项无需 app 生产代码改动。
+- `examples/apidoc` 演示管理后台与 C 端两份文档（各自标题/安全方案，`/docs` 左上角切换），`.env.example` 注释补充多文档基路径；`docs/apidoc.md`、`docs/manual/apidoc.md`、`docs/manual/README.md`、`docs/configuration.md`、`docs/README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`、`AGENTS.md`、`README.md` 同步。
+
+### 变更与升级须知
+
+- `apidoc.Options` 由 `openapi.Options` 类型别名改为 `apidoc` 包自有 struct 并新增 `Docs` 字段；`apidoc.Options{Title: ...}` 等键名字面量不变，非键名位置字面量需补全字段。
+- 多文档模式共享 `API_DOCS_*` 四键：`API_DOCS_SPEC_PATH` 作为推导基路径（单文档仍为精确路径），不新增环境变量；`API_DOCS_PATH` 与任一推导 spec 路径冲突启动报错。
+- 单文档模式默认页面仍使用 `data-url`；多文档页面使用 `data-configuration` 的 `sources`，不升级 Scalar 1.88.2，不写自定义 JS。
+- 每份 `Doc` 独立声明 `SecuritySchemes`；引用未在所属文档定义的方案会报错。
+
+### 验证
+
+- `go test -count=1 -v ./apidoc -run '^(TestMultiDocOptions|TestMultiDocGenerate|TestScalarSourcesHTML|TestMultiDocMount|TestDocsGenerate)$'`、`go test -count=1 -v ./app -run '^TestAPIDocAssembly$'` 全部通过；回归 `go test -count=1 -v ./apidoc -run '^(TestGenerate|TestGenerateRouteFilters|TestOperationID|TestConfig|TestScalarHTML|TestMount)$'`、`go test -count=1 ./apidoc` 通过。
+- `go build -o /dev/null ./examples/apidoc`、`go vet ./apidoc ./app ./examples/apidoc`、`gofmt -l apidoc app examples/apidoc` 通过；文档链接检查 `[]`、无草稿检查通过；阶段 41 任务表迁入 `docs/archive/tasks-completed.md`。
+
 ## 1.33.0 - 2026-12-25
 
 ### 新增

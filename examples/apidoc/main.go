@@ -1,4 +1,5 @@
-// apidoc 包用法示例：在路由链上声明文档元数据，挂载 /openapi.json 与 Scalar /docs。
+// apidoc 包用法示例：在路由链上声明文档元数据，演示管理后台与 C 端两份文档：
+// GET /openapi/admin.json、GET /openapi/app.json 与可左上角切换的 Scalar /docs。
 package main
 
 import (
@@ -123,6 +124,7 @@ func main() {
 		Tags("users").
 		Query(listUsersQuery{}).
 		Response("用户列表", listUsersResponse{}).
+		Security("bearerAuth").
 		Error(42200, "参数校验失败")
 
 	api.POST("/users", createUser).
@@ -155,12 +157,13 @@ func main() {
 		Summary("健康检查").
 		Tags("system")
 
-	// 前缀排除：ExcludePrefixes 跳过 /api/v1/admin 子树；路由仍正常服务
+	// 前缀排除：C 端文档 ExcludePrefixes 跳过 /api/v1/admin 子树（管理后台文档仍包含）；路由仍正常服务
 	admin := api.Group("/admin")
 	admin.GET("/stats", adminStats).
 		Name("admin.stats").
 		Summary("管理统计").
-		Tags("admin")
+		Tags("admin").
+		Security("bearerAuth")
 
 	// 分组排除：组级 Hidden() 作用于整组及子组（包括 .Doc 整体替换之后），
 	// 路由仍正常服务，只是不进入文档
@@ -170,15 +173,36 @@ func main() {
 		Summary("内部任务").
 		Tags("internal")
 
+	// 多文档：管理后台与 C 端各自一份 OpenAPI，/docs 页面左上角切换；
+	// 每份文档独立声明标题、安全方案与路由过滤。
 	docsOpts := apidoc.Options{
-		Title:           "示例 API",
-		Version:         "1.0.0",
-		Description:     "gin-simple-framework apidoc 用法示例",
-		IncludePrefixes: []string{"/api/v1"},
-		ExcludePrefixes: []string{"/api/v1/admin"},
+		Docs: []apidoc.Doc{
+			{
+				Slug:            "admin",
+				Title:           "管理后台 API",
+				Version:         "1.0.0",
+				Description:     "管理后台接口文档",
+				IncludePrefixes: []string{"/api/v1/admin"},
+				SecuritySchemes: map[string]apidoc.SecurityScheme{
+					"bearerAuth": {Type: "http", Scheme: "bearer", BearerFormat: "JWT"},
+				},
+			},
+			{
+				Slug:            "app",
+				Title:           "C 端 API",
+				Version:         "1.0.0",
+				Description:     "C 端接口文档",
+				IncludePrefixes: []string{"/api/v1"},
+				ExcludePrefixes: []string{"/api/v1/admin"},
+				SecuritySchemes: map[string]apidoc.SecurityScheme{
+					"bearerAuth": {Type: "http", Scheme: "bearer", BearerFormat: "JWT"},
+				},
+			},
+		},
 	}
 
-	// CLI 导出：go run . docs:generate [--out docs/openapi.json]
+	// CLI 导出：go run . docs:generate --doc admin
+	//           go run . docs:generate --out /tmp/openapi   （目录，写 admin.json 与 app.json）
 	// app 装配中 Options.Modules.APIDoc 非 nil 时会自动注册同一个命令。
 	if len(os.Args) > 1 && os.Args[1] == "docs:generate" {
 		cli := console.New("apidoc-demo", "1.0.0", logger)
@@ -192,8 +216,8 @@ func main() {
 		os.Exit(code)
 	}
 
-	// 挂载 GET /openapi.json 与 Scalar 页面 GET /docs（隐藏原始路由，不进入自身文档；
-	// 仍按路由链执行全局/组/路由中间件）
+	// 挂载 GET /openapi/admin.json、GET /openapi/app.json 与 Scalar 页面 GET /docs
+	// （隐藏原始路由，不进入自身文档；仍按路由链执行全局/组/路由中间件）
 	if err := apidoc.Mount(r, docsCfg, docsOpts); err != nil {
 		appLog.Error("API 文档初始化失败", "err", err)
 		os.Exit(1)

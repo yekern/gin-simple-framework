@@ -22,7 +22,7 @@
 
 - [http](http.md)：统一封套、校验、中间件、CORS、资源路由、Without/Fallback、HTTP Server。
 - [routing](routing.md)：路由组、约束、命名路由/URL、资源路由、Timeout、Match、原始路由、Build。
-- [apidoc](apidoc.md)：路由文档元数据、OpenAPI 3.0.3、Scalar UI、`docs:generate`。
+- [apidoc](apidoc.md)：路由文档元数据、OpenAPI 3.0.3、Scalar UI、多文档切换（`Options.Docs`）、`docs:generate`。
 - [httpclient](httpclient.md)：出站 HTTP 客户端构造选项、JSON 便捷方法、Request 构建器、幂等重试、非 2xx 错误。
 
 ### 数据

@@ -360,6 +360,69 @@ func TestNamedRoutes(t *testing.T) {
 	}
 }
 
+func TestRouteCode(t *testing.T) {
+	savedMode := gin.Mode()
+	t.Cleanup(func() { gin.SetMode(savedMode) })
+
+	noop := func(c *gin.Context) { c.Next() }
+	logger, _ := newRoutingLogger()
+	r, err := New(web.Config{Logger: logger})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	r.UseNamed("root", noop)
+	api := r.Group("/api/v1").Name("api.")
+	handler := func(c *web.Context) (any, error) { return c.Param("id"), nil }
+	show := api.GET("/users/:id", handler).Name("users.show").Code("users.view")
+	if show == nil || show.code != "users.view" {
+		t.Fatalf("route code = %v", show)
+	}
+	api.POST("/users", func(c *web.Context) (any, error) { return nil, nil }).Code("users.create")
+	// Permission codes may be shared across routes; no uniqueness requirement.
+	api.DELETE("/users/:id", handler).Code("users.view")
+	api.GET("/health", func(c *web.Context) (any, error) { return "ok", nil })
+	// An empty code clears a previously set code.
+	cleared := api.GET("/clear", handler).Code("temp").Code("")
+	if cleared == nil || cleared.code != "" {
+		t.Fatalf("cleared route code = %v", cleared)
+	}
+
+	before := r.Routes()
+	if len(before) != 5 {
+		t.Fatalf("Routes before Build len = %d: %+v", len(before), before)
+	}
+	if err := r.Build(); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	after := r.Routes()
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("Routes changed across Build:\nbefore=%+v\nafter=%+v", before, after)
+	}
+
+	byPathMethod := make(map[string]RouteInfo, len(after))
+	for _, info := range after {
+		for _, method := range info.Methods {
+			byPathMethod[method+" "+info.Path] = info
+		}
+	}
+	// Code is returned as-is: the group Name prefix does not apply to it.
+	if got := byPathMethod["GET /api/v1/users/:id"].Code; got != "users.view" {
+		t.Fatalf("GET /users/:id code = %q", got)
+	}
+	if got := byPathMethod["POST /api/v1/users"].Code; got != "users.create" {
+		t.Fatalf("POST /users code = %q", got)
+	}
+	if got := byPathMethod["DELETE /api/v1/users/:id"].Code; got != "users.view" {
+		t.Fatalf("DELETE /users/:id code = %q", got)
+	}
+	if got := byPathMethod["GET /api/v1/health"].Code; got != "" {
+		t.Fatalf("GET /health code = %q, want empty", got)
+	}
+	if got := byPathMethod["GET /api/v1/clear"].Code; got != "" {
+		t.Fatalf("GET /clear code = %q, want empty", got)
+	}
+}
+
 func TestBuildRejectsNilHandler(t *testing.T) {
 	savedMode := gin.Mode()
 	t.Cleanup(func() { gin.SetMode(savedMode) })

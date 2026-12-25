@@ -1,6 +1,6 @@
 # routing 使用手册
 
-> 状态：已实现｜日期：2026-12-24
+> 状态：已实现｜日期：2026-12-25
 > 示例：`examples/routing/`
 > 设计文档：[docs/routing.md](../routing.md)｜Web 封装：[docs/web.md](../web.md)｜配置参考：[configuration.md](../configuration.md)
 
@@ -9,6 +9,7 @@
 - 用 `routing.New(web.Config)` 创建路由引擎，按组组织前缀、名称前缀、中间件、约束与超时；
 - 注册普通路由、资源路由（5 个 CRUD 动作）、`Match` 多方法路由与 `Handle` 原始 `http.Handler` 路由；
 - 定义 `:param`/`*param` 参数约束、命名路由并用 `URL(name, params)` 生成地址；
+- 给路由设置权限码（`.Code("users.view")`），由 `Routes()` 的 `RouteInfo.Code` 读取后交给业务权限中间件判定；
 - 用 `UseNamed` + `Without` 排除个别路由的命名中间件；
 - 统一处理 `40400`/`40500` 封套与全局/前缀 `Fallback`；
 - 用 `Build()` 在启动前校验并注册到 gin，用 `Routes()` 输出路由元数据，或通过 `route:list` 命令查看。
@@ -51,8 +52,8 @@ rm -f .env /tmp/gsf-routing-demo
 
 ```go
 api := r.Group("/api/v1").Name("api.")
-api.POST("/users", CreateUser).Name("users.store").Timeout(2 * time.Second)
-api.GET("/users/:id", GetUser).Where("id", routing.Number).Name("users.show")
+api.POST("/users", CreateUser).Name("users.store").Code("users.create").Timeout(2 * time.Second)
+api.GET("/users/:id", GetUser).Where("id", routing.Number).Name("users.show").Code("users.view")
 
 url, err := r.URL("api.users.show", map[string]string{"id": "42"})
 // "/api/v1/users/42"
@@ -61,10 +62,12 @@ logger.Info("生成 URL", "name", "api.users.show", "url", url)
 
 `URL` 对 `:param` 单段转义、`*param` 按 `/` 分段保留分隔符；未知名称或缺少必需参数返回 error，多余参数忽略。`URL` 可在 `Build` 前调用，Build 后结果一致。重复路由名会让 `Build` 返回错误。
 
+权限码只设置与读取，不实现授权；业务中间件通过 `Routes()` 返回的 `RouteInfo.Code` 读取当前路由权限码并自行判定，完整语义见 [docs/routing.md](../routing.md)「路由权限码」。
+
 示例启动日志会列出已注册路由：
 
 ```text
-level=INFO msg=路由 methods=[GET] path=/api/v1/users/:id name=api.users.show middleware=[]
+level=INFO msg=路由 methods=[GET] path=/api/v1/users/:id name=api.users.show code=users.view middleware=[]
 level=INFO msg=生成 URL name=api.users.show url=/api/v1/users/42
 ```
 
@@ -165,7 +168,7 @@ if err := r.Build(); err != nil {
 	return
 }
 for _, ri := range r.Routes() {
-	logger.Info("路由", "methods", ri.Methods, "path", ri.Path, "name", ri.Name, "middleware", ri.Middleware)
+	logger.Info("路由", "methods", ri.Methods, "path", ri.Path, "name", ri.Name, "code", ri.Code, "middleware", ri.Middleware)
 }
 ```
 

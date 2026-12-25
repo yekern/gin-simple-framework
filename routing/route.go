@@ -16,6 +16,7 @@ type Route struct {
 	methods    []string
 	path       string
 	name       string
+	code       string
 	middleware []gin.HandlerFunc
 	wheres     map[string]Constraint
 	timeout    time.Duration
@@ -40,6 +41,17 @@ func (r *Route) Name(name string) *Route {
 	} else {
 		r.name = name
 	}
+	return r
+}
+
+// Code sets the route's permission code. The package only stores the value:
+// authorization is left to business middleware, which reads it from
+// RouteInfo.Code. An empty code clears the route's permission code.
+func (r *Route) Code(code string) *Route {
+	if r == nil {
+		return r
+	}
+	r.code = code
 	return r
 }
 

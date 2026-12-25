@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T186）
+# 已完成任务归档（T01–T186、T202）
 
 > 状态：已废弃｜日期：2026-12-25
-> 说明：阶段 0–36（T01–T186）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–37（T01–T186、T202）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–36，T01–T186）
+（原 `docs/tasks.md` §3；阶段 0–37，T01–T186、T202）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -54,9 +54,10 @@ API 文档装配：T157 apidoc 接入 app 装配（API_DOCS_* 配置即启用）
 轻量 HTTP 客户端：T166 核心/JSON 便捷方法 → T167 Request 构建器 → T168 超时/重试/并发 → T169 示例/文档/CHANGELOG 1.26.0（阶段 34）
 资源级授权：T170 核心 Gate/策略判定 → T171 HTTP 中间件 → T172 示例/手册/文档收尾（阶段 35）
 生产就绪整改：T173 HTTP 默认防护 → T174 schedule Exec → T175 worker 停机 → T176 WebSocket 停机 → T177–T178 routing 入口/中间件 → T179 auth → T180 httpclient → T181 session → T182 queue → T183 CORS → T184 seeder → T185 规则/门禁 → T186 收尾（阶段 36）
+路由权限码：T202 Route.Code/RouteInfo.Code 设置与读取（阶段 37）
 ```
 
-## 历史任务清单（阶段 0–36）
+## 历史任务清单（阶段 0–37）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -553,8 +554,19 @@ link_check() {
 | T185 | 【P2】规则与门禁同步：① 重写 `AGENTS.md` 的装配/模块/任务/版本/包列表/配置前缀/最终门禁内容：删除已被拒绝的配置前缀自动装配，明确 `Options.Modules`，更新 32 份模块设计文档 + `manual.md`（共 33 份设计文档）、T01–T172 + 阶段 36、版本以 `CHANGELOG.md` 为准；② 更新 `docs/tasks.md` §6 最终验收 `-race` 列表（加入 `policy`、`websocket`、`notification`、`view`、`session`、`event`、`captcha`、`httpclient`、`validation`、`database`、`scaffold`、`app` 等有 `-race` 承诺的包）与 CGO 列表（加入 `cache`、`session`、`console/commands`、`scaffold` 等纯 Go 数据库测试包）；③ `README.md` 验证段补齐 `test -s CHANGELOG.md`、草稿检查、文档链接检查或直接引用 §6；④ 文档链接检查通过。 | `AGENTS.md`、`docs/tasks.md`、`README.md` | 无 | `test -z "$(rg -n 'Activation by config prefix' AGENTS.md)"`；`rg -n 'Options\.Modules' AGENTS.md` 命中；`for p in policy websocket notification view session event captcha httpclient validation database scaffold app; do rg -q "\\./$p" docs/tasks.md README.md AGENTS.md \|\| exit 1; done`；`test -s CHANGELOG.md`；执行 §6 文档链接检查（输出 `[]` 且退出 0） | 已完成 |
 | T186 | 【P3/收尾】文档一致性修正与阶段收尾：① 修正已确认的文档项：`docs/configuration.md` WebSocket 装配注释与 list 规则冲突、`docs/queue.md`/`docs/configuration.md` 表名规则、`docs/make.md` 的 `gsf new --mini` 与 next 提示、`docs/console.md` Table 宽度与 130 退出码说明、`docs/manual.md` 过期的 `examples/database` 失败说明、`docs/README.md` cache 描述补 database 驱动、`README.md` 示例计数、`docs/tasks.md` 旧阶段说明（标注已被 T158 取代）、`docs/config.md` 验收证据、`docs/scaffold.md` 上线前 `APP_DEBUG=false` 提醒；② `CHANGELOG.md` 新增 1.29.0（列 T173–T185 的行为/配置/升级须知：HTTP 新键与 0 语义、worker 停机语义、WebSocket ShutdownTimeout、session Redis key 变化、routing 中间件顺序等）；③ 同步 `docs/README.md`、`AGENTS.md` 版本/任务计数；阶段 36 完成后将本阶段标题、说明与任务表整段迁入 `docs/archive/tasks-completed.md`，更新 `docs/tasks.md` §3/§7；④ 执行更新后的 §6 全量最终验收。 | `docs/configuration.md`、`docs/web.md`、`docs/queue.md`、`docs/make.md`、`docs/console.md`、`docs/manual.md`、`docs/README.md`、`README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`、`docs/config.md`、`docs/scaffold.md`、`AGENTS.md`、`CHANGELOG.md` | T173–T185 | `go test -count=1 ./...`；`go test -race -count=1 ./logging ./i18n ./redis ./cache ./queue ./schedule ./auth ./validation ./database ./scaffold ./app ./session ./view ./notification ./event ./websocket ./captcha ./httpclient ./policy`；`CGO_ENABLED=0 go test -count=1 ./database ./queue ./auth ./cache ./session`；`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...`；`go vet ./...`；`test -z "$(gofmt -l .)"`；`test -s CHANGELOG.md`；`! grep -l '^> 状态：草稿' docs/*.md`；§6 文档链接检查（输出 `[]` 且退出 0）；`go build ./examples/...`；`go test -count=1 ./examples/...`；`rg` 确认 `docs/tasks.md`、`docs/configuration.md`、`docs/manual.md`、`docs/console.md`、`docs/README.md`、`README.md` 中上述旧描述已清除或标注取代 | 已完成 |
 
+### 阶段 37：routing 路由权限码（T202，已完成）
+
+> 设计依据：[`docs/routing.md`](../routing.md)「路由权限码」
+> 范围原则：只给路由增加权限码的设置与读取（`Route.Code` / `RouteInfo.Code`），不实现权限校验/授权；业务中间件读取 `RouteInfo.Code` 后自行判定。
+> 状态：T202 已完成并归档（2026-12-25），本阶段无后续任务。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T202 | routing 路由权限码：① `Route.Code(code string) *Route` 链式设置权限码，空串清除；② `RouteInfo.Code` 由 `Routes()` 暴露（Build 前后一致）；③ Code 原样保存（不拼组 `Name` 前缀）、不校验格式/不要求唯一、Build 不因 Code 报错；④ `examples/routing` 设置并输出 Code；⑤ `docs/routing.md` 与使用手册同步 | `routing/route.go`、`routing/engine.go`、`routing/route_test.go`、`examples/routing/main.go`、`docs/routing.md`、`docs/manual/routing.md` | 无 | `go test -count=1 -v ./routing -run '^TestRouteCode$'` 出现 `=== RUN` + `PASS`；`go build -o /dev/null ./examples/routing` 通过 | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- 路由权限码（阶段 37，T202 已完成并归档）：routing 新增 `Route.Code(code string) *Route` 与 `RouteInfo.Code`（`Routes()` 暴露，Build 前后一致）；空串清除、不拼组 `Name` 前缀、不校验格式/不要求唯一、不实现授权；`examples/routing` 设置并输出 Code；`docs/routing.md`、`docs/manual/routing.md` 同步；CHANGELOG 1.30.0。
 - 生产就绪整改（阶段 36，T173–T186 已完成并归档）：HTTP 默认防护（`HTTP_READ_TIMEOUT` 30s、`HTTP_BODY_LIMIT` 1 MiB 默认挂载、四个超时键 0/负值启动失败）；schedule Exec 进程组取消 + WaitDelay + 流式/4 KiB 输出上限；queue worker 取消不中止在途 job、取消后不再 Reserve、job timeout 仍取消；WebSocket `WEBSOCKET_SHUTDOWN_TIMEOUT` + `Hub.Close` 等待 handler + App 先关 Hub；routing 监听入口先 Build、中间件 Build 时按最终作用域解析；auth 预期 40100 vs 内部 50000；httpclient 非法 URL 脱敏；session Redis key SHA-256；queue Redis 过期租约每轮最多回收 100；CORS 语义错误进 `env.Err` 并前置失败；示例/模板 seeder 幂等；`AGENTS.md`/§6 门禁同步；T186 文档一致性、`CHANGELOG.md` 1.29.0 与全量最终验收；阶段表整段迁入本归档。
 - 资源级授权：`docs/policy.md` 已实现（阶段 35，T170–T172 已完成并归档）。新增可选独立 `policy` 包（`Policy`/`Gate`/`Before`/`Allow`/`Authorize`/`DeniedError`；`Require`/`RequireType` 中间件；精确类型注册与 RWMutex 并发安全）；不进入 `app` 装配、无配置键；`examples/policy` 可编译并冒烟通过；`docs/manual/policy.md` 新增、覆盖矩阵更新为 28 个示例/32 份设计文档；`CHANGELOG.md` 1.28.0。
 - 用户开发者使用手册：`docs/manual.md` 已实现（阶段 33，T159–T165 已完成并归档）。新增 `docs/manual/` 全部模块教程页与覆盖矩阵（27 个示例、31 份设计文档）；手册入口挂入 `docs/README.md` 与根 `README.md`；补齐示例缺口与修复（logging/config/http/apidoc/cache/schedule/database/filesystem/redis/cookie）；`CHANGELOG.md` 1.27.0。

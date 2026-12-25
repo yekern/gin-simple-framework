@@ -2,6 +2,22 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.30.0 - 2026-12-25
+
+### 新增
+
+- **routing 路由权限码（阶段 37，T202）**：新增 `Route.Code(code string) *Route` 链式设置路由权限码（空串清除）；`RouteInfo` 新增 `Code string` 字段，由 `Routes()` 暴露（Build 前后一致）。权限码原样保存（不拼组 `Name` 前缀）、不校验格式、不要求唯一，`Build` 不因 `Code` 报错；`routing` 只保存并暴露权限码，不实现权限判定/授权，由业务中间件读取 `RouteInfo.Code` 后自行判定。`examples/routing` 设置并输出权限码；`docs/routing.md` 新增「路由权限码」章节，`docs/manual/routing.md` 同步用法说明。
+
+### 变更与升级须知
+
+- `RouteInfo` 增加 `Code` 字段（未设置时为空串），现有字段与行为不变；`Route.Code` 仅记录元数据，不影响路由注册、中间件链与 `Build` 校验。
+
+### 验证
+
+- `go test -count=1 -v ./routing -run '^TestRouteCode$'` 出现 `=== RUN` + `PASS`；`go test -count=1 ./routing` 通过。
+- `go build -o /dev/null ./examples/routing`、`go vet ./routing ./examples/routing` 通过；`gofmt -l routing examples/routing` 无输出。
+- 文档链接检查输出 `[]`；无草稿检查通过；阶段 37 任务表迁入 `docs/archive/tasks-completed.md`。
+
 ## 1.29.0 - 2026-12-25
 
 ### 新增

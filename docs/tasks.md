@@ -1,14 +1,14 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-25
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–36 模块均为 `已实现`，含 `manual.md`）
-> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T186，阶段 0–36，只读）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–37 模块均为 `已实现`，含 `manual.md`）
+> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T186、T202，阶段 0–37，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
 > websocket 规划审查：[`reviews/2026-12-24-websocket-plan/review.md`](reviews/2026-12-24-websocket-plan/review.md)
 > captcha/apidoc 规划审查：[`reviews/2026-12-24-captcha-apidoc-plan/review.md`](reviews/2026-12-24-captcha-apidoc-plan/review.md)
 > policy 规划审查：[`reviews/2026-12-25-policy-plan/review.md`](reviews/2026-12-25-policy-plan/review.md)
 > 生产就绪复核：[`reviews/2026-12-25-production-readiness-recheck/review.md`](reviews/2026-12-25-production-readiness-recheck/review.md)
-> 当前阶段：无进行中/待开始阶段；阶段 0–36（T01–T186）已全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：无进行中/待开始阶段；阶段 0–37（T01–T186、T202）已全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > websocket 审查整改：T136–T146 已完成并迁入归档；P1-1、P2-1～P2-3 已修复
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
@@ -48,7 +48,9 @@
 
 ## 3. 阶段总览
 
-已完成阶段：阶段 0–36（T01–T186），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+已完成阶段：阶段 0–37（T01–T186、T202），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+
+已完成阶段记录：阶段 0–36（T01–T186）生产就绪整改等全部历史阶段；阶段 37 routing 路由权限码（T202，2026-12-25）。
 
 当前无进行中/待开始阶段；后续新需求先确认设计文档，再追加到 §4（完成后整段迁入归档）。
 
@@ -146,6 +148,7 @@ go test -count=1 ./examples/...
 
 ## 7. 当前进度
 
+- 阶段 37 routing 路由权限码（T202）已完成并归档（2026-12-25）：`Route.Code(code string) *Route` 设置权限码、`RouteInfo.Code` 由 `Routes()` 暴露（`routing/route.go`、`routing/engine.go`）；原样保存、空串清除、不拼组 `Name` 前缀、不校验格式/唯一性、不实现授权；`examples/routing/main.go` 设置并输出 Code；`docs/routing.md`、`docs/manual/routing.md` 同步；验收 `TestRouteCode` 与 `examples/routing` 构建通过；任务表迁入 `docs/archive/tasks-completed.md`，`CHANGELOG.md` 1.30.0。
 - 阶段 36 生产就绪整改（T173–T186）已完成并归档：发布阻塞项 T173–T176（HTTP 默认防护、schedule Exec、queue worker 停机、WebSocket 停机）与 T177–T185（routing 入口/中间件顺序、auth 中间件分类、httpclient 非法 URL 脱敏、session Redis key 哈希、queue Redis 过期租约分批、CORS 前置校验、seeder 幂等、规则与门禁同步）均完成；T186 收尾完成文档一致性修正、`CHANGELOG.md` 1.29.0、`AGENTS.md`/`docs/README.md`/`README.md` 同步、阶段表迁入归档与 §6 全量最终验收。全部阶段（0–36，T01–T186）已完成，当前无进行中/待开始任务。
 - 阶段 35 policy（T170–T172）已完成并归档：独立可选 `policy` 包（`Policy`/`Gate`/`Before`/`Allow`/`Authorize`、`Require`/`RequireType` 中间件）；`examples/policy` 可编译并冒烟通过；`docs/policy.md` 状态 `已实现`、手册 `docs/manual/policy.md`、覆盖矩阵更新为 28 个示例/32 份设计文档；版本与落地记录见 [`CHANGELOG.md`](../CHANGELOG.md)（1.28.0）；任务表见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 - 阶段 0–35（T01–T172）全部完成并归档，任务表与历史进度记录在 [`archive/tasks-completed.md`](archive/tasks-completed.md)。

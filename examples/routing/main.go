@@ -116,9 +116,10 @@ func main() {
 	// 组作用域：Name 前缀、组中间件
 	api := r.Group("/api/v1").Name("api.")
 
-	// 链式配置：Name / Where / Timeout
-	api.POST("/users", CreateUser).Name("users.store").Timeout(2 * time.Second)
-	api.GET("/users/:id", GetUser).Where("id", routing.Number).Name("users.show")
+	// 链式配置：Name / Code / Where / Timeout
+	// Code 是权限码：routing 只保存与暴露（Routes()[].Code），授权由业务自己的中间件实现
+	api.POST("/users", CreateUser).Name("users.store").Code("users.create").Timeout(2 * time.Second)
+	api.GET("/users/:id", GetUser).Where("id", routing.Number).Name("users.show").Code("users.view")
 
 	// 资源路由：自动生成 5 个 CRUD 路由，名称带组前缀 api.articles.*
 	api.Resource("articles", routing.Resource{
@@ -132,7 +133,7 @@ func main() {
 
 	// 鉴权组：UseNamed 给中间件起名，组内 login 用 Without("auth") 跳过认证
 	auth := api.Group("/user").UseNamed("auth", web.WrapMiddleware(AuthMiddleware))
-	auth.GET("/profile", GetProfile).Name("user.profile")
+	auth.GET("/profile", GetProfile).Name("user.profile").Code("profile.view")
 	auth.POST("/login", Login).Without("auth").Name("user.login")
 
 	// Match：一次注册多个方法；Handle：接入标准库 http.Handler（不套封套）
@@ -158,7 +159,7 @@ func main() {
 		return
 	}
 	for _, ri := range r.Routes() {
-		logger.Info("路由", "methods", ri.Methods, "path", ri.Path, "name", ri.Name, "middleware", ri.Middleware)
+		logger.Info("路由", "methods", ri.Methods, "path", ri.Path, "name", ri.Name, "code", ri.Code, "middleware", ri.Middleware)
 	}
 
 	srv := web.NewServer(r, cfg.Server)

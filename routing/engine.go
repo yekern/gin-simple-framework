@@ -230,6 +230,7 @@ type RouteInfo struct {
 	Methods    []string
 	Path       string
 	Name       string
+	Code       string
 	Middleware []string
 	Raw        bool
 	Docs       RouteDocs
@@ -450,6 +451,7 @@ func (e *Engine) Routes() []RouteInfo {
 			Methods:    sortedRouteMethods(route.methods),
 			Path:       route.path,
 			Name:       route.name,
+			Code:       route.code,
 			Middleware: route.effectiveNamedMiddleware(),
 			Raw:        route.rawHandler != nil,
 			Docs:       cloneRouteDocs(route.docs),

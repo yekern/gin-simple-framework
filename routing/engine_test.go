@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -319,6 +320,11 @@ func TestEngineMethods(t *testing.T) {
 			_ func(web.DataHandlerFunc)                          = r.Fallback
 			_ func() error                                       = r.Build
 			_ func(...string) error                              = r.Run
+			_ func(string, string, string) error                 = r.RunTLS
+			_ func(string) error                                 = r.RunUnix
+			_ func(int) error                                    = r.RunFd
+			_ func(net.Listener) error                           = r.RunListener
+			_ func(string, string, string) error                 = r.RunQUIC
 			_ func(string, string) gin.IRoutes                   = r.Static
 			_                                                    = r.Engine.Handle
 			_                                                    = r.Engine.Run
@@ -528,6 +534,109 @@ func TestEngineMethods(t *testing.T) {
 		env = decodeRoutingEnvelope(t, w.Body.Bytes())
 		if env.Code != 0 || string(env.Data) != `"updated:7"` {
 			t.Fatalf("update = %+v data=%s", env, env.Data)
+		}
+	})
+}
+
+func TestEngineRunBuildsRoutes(t *testing.T) {
+	savedMode := gin.Mode()
+	t.Cleanup(func() { gin.SetMode(savedMode) })
+
+	handler := func(c *web.Context) (any, error) { return "ok", nil }
+
+	t.Run("Run builds and registers routes before listening", func(t *testing.T) {
+		logger, _ := newRoutingLogger()
+		r, err := New(web.Config{Logger: logger})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		r.GET("/ready", handler)
+
+		err = r.Run("bad-address")
+		if err == nil {
+			t.Fatal("Run with invalid address should return an error")
+		}
+		if strings.Contains(err.Error(), "after Build") || strings.Contains(err.Error(), "/ready") {
+			t.Fatalf("Run returned a build error for valid routes: %v", err)
+		}
+		if !r.built {
+			t.Fatal("Run returned without calling Build")
+		}
+		w := httptest.NewRecorder()
+		r.Engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ready", nil))
+		env := decodeRoutingEnvelope(t, w.Body.Bytes())
+		if env.Code != 0 || string(env.Data) != `"ok"` {
+			t.Fatalf("route registered by Run = %+v data=%s", env, env.Data)
+		}
+	})
+
+	t.Run("Run returns Build error without listening", func(t *testing.T) {
+		logger, _ := newRoutingLogger()
+		r, err := New(web.Config{Logger: logger})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		r.GET("/dup", handler)
+		r.GET("/dup", handler)
+
+		err = r.Run("bad-address")
+		if err == nil || !strings.Contains(err.Error(), "/dup") {
+			t.Fatalf("Run error = %v, want duplicate route Build error", err)
+		}
+		if !r.built {
+			t.Fatal("Run returned without building")
+		}
+	})
+
+	t.Run("Run surfaces late registration errors", func(t *testing.T) {
+		logger, _ := newRoutingLogger()
+		r, err := New(web.Config{Logger: logger})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		r.GET("/ok", handler)
+		if err := r.Build(); err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		r.GET("/late", handler)
+
+		err = r.Run("bad-address")
+		if err == nil || !strings.Contains(err.Error(), "/late") || !strings.Contains(err.Error(), "after Build") {
+			t.Fatalf("Run error = %v, want late registration error", err)
+		}
+	})
+
+	t.Run("all listen entry points build before delegating", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		_ = ln.Close()
+		cases := map[string]func(*Engine) error{
+			"Run":         func(r *Engine) error { return r.Run("bad-address") },
+			"RunTLS":      func(r *Engine) error { return r.RunTLS("bad-address", "cert.pem", "key.pem") },
+			"RunUnix":     func(r *Engine) error { return r.RunUnix(filepath.Join(t.TempDir(), "missing", "routing.sock")) },
+			"RunFd":       func(r *Engine) error { return r.RunFd(-1) },
+			"RunListener": func(r *Engine) error { return r.RunListener(ln) },
+			"RunQUIC":     func(r *Engine) error { return r.RunQUIC("bad-address", "cert.pem", "key.pem") },
+		}
+		for name, call := range cases {
+			t.Run(name, func(t *testing.T) {
+				logger, _ := newRoutingLogger()
+				r, err := New(web.Config{Logger: logger})
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				r.GET("/dup", handler)
+				r.GET("/dup", handler)
+				err = call(r)
+				if err == nil || !strings.Contains(err.Error(), "/dup") {
+					t.Fatalf("%s error = %v, want duplicate route Build error", name, err)
+				}
+				if !r.built {
+					t.Fatalf("%s returned without building", name)
+				}
+			})
 		}
 	})
 }

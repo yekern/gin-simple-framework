@@ -15,14 +15,16 @@
 
 ```go
 type Engine struct {
-    *gin.Engine // 原生 gin 逃生口：r.Engine.Run / r.Engine.Static / r.Engine.Handle ...
+    *gin.Engine // 原生 gin 逃生口：r.Static / r.Engine.Static / r.Engine.Handle ...
     root RouterGroup // 不嵌入，避免与 gin.Engine 的同名方法选择器冲突
 }
 
 func New(cfg web.Config) (*Engine, error)
 ```
 
-`Engine` **显式声明并转发** `RouterGroup` 的路由方法，使 `r.Group/GET/POST/.../Use/UseNamed/Match/Handle/Resource/Fallback/Where/Timeout/Without/Name` 不产生歧义；`r.Run`、`r.Static` 等只存在于 `*gin.Engine` 的方法照常提升。`Handle` 被本包的 raw `http.Handler` 版本占用，原生 gin 的 `Handle(method, path, ...HandlerFunc)` 用 `r.Engine.Handle(...)`。
+`Engine` **显式声明并转发** `RouterGroup` 的路由方法，使 `r.Group/GET/POST/.../Use/UseNamed/Match/Handle/Resource/Fallback/Where/Timeout/Without/Name` 不产生歧义；同时显式覆写全部 gin 监听入口 `Run`/`RunTLS`/`RunUnix`/`RunFd`/`RunListener`/`RunQUIC`：先调用 `Build()`，失败直接返回错误且不监听，成功再委托 `gin.Engine`。`r.Static` 等其余只存在于 `*gin.Engine` 的方法照常提升。`Handle` 被本包的 raw `http.Handler` 版本占用，原生 gin 的 `Handle(method, path, ...HandlerFunc)` 用 `r.Engine.Handle(...)`。
+
+原生 gin 方法（`r.Static`、`r.Engine.Static`/`r.Engine.Handle`/`r.Engine.GET` 等）注册的路由**不执行 routing 根/组中间件**（`r.Use`/`r.UseNamed`/`r.Group(..., mw)`/`Timeout`），只经过 gin 引擎级中间件（`New` 内置的 `web.Recovery` 与手动 `r.Engine.Use` 挂载的中间件）；需要认证/日志时请自行挂到 `r.Engine.Use`，或改用 routing 方法注册路由。
 
 `routing.New(cfg web.Config)` 完成：
 
@@ -154,7 +156,7 @@ type RouteErrorDoc struct {
 - `GET/POST/...` 先把 `*Route` 记录到 Engine 的路由表，**不立即写入 gin**；`Engine.Build()` 冻结路由表、校验、把每条路由的完整 handler 链（中间件 + 路由 Timeout + `web.WrapWith(h, ...)`）注册到 gin。
 - **Build 一次性语义**：第一次 `Build()` 执行校验和注册并缓存结果；之后的无参 `Build()` 返回同一个缓存结果（幂等）。`Build()` 之后 `Routes()` 不包含新路由；若在 Build 后继续注册路由，该次注册被忽略并记入 `lateErr`，**后续再调用 `Build()` 返回 `errors.Join(缓存错误, lateErr...)`**（不会重新注册）；`ServeHTTP` 惰性 Build 失败时返回 `50000`。
 - `web.Server.Run` 在 `net.Listen` 之前自动调用 `Build`，错误直接返回、不开始监听；`web.Server.Serve` 同样先 Build（见 web.md）；测试建议显式 `if err := r.Build(); err != nil { t.Fatal(err) }`。
-- 兼容：`*Engine` 嵌入 `*gin.Engine`，`r.Run`、`r.Static` 等仍可用；原生 gin 方法通过 `r.Engine.*`（如 `r.Engine.Static`、`r.Engine.Handle`）调用；直接走原生 gin 注册的路由不进入名称/约束/`route:list`/`Without` 体系。`Group(path, mw...)`、`Use(...)` 的现有写法不变。
+- 兼容：`*Engine` 嵌入 `*gin.Engine`；`r.Run`/`r.RunTLS`/`r.RunUnix`/`r.RunFd`/`r.RunListener`/`r.RunQUIC` 显式覆写，监听前自动 `Build()`（失败或存在 `lateErr` 时直接返回错误、不监听）；`r.Static`、`r.Engine.*`（如 `r.Engine.Static`、`r.Engine.Handle`、`r.Engine.GET`）等原生 gin 方法仍可用；直接走原生 gin 注册的路由不进入名称/约束/`route:list`/`Without`/文档体系，且**不执行 routing 根/组中间件**（`r.Use`/`r.UseNamed`/`r.Group(..., mw)`/`Timeout` 只对 routing 注册的路由生效；原生路由只经过 gin 引擎级中间件，需要认证/日志时自行挂 `r.Engine.Use` 或改用 routing 方法）。`Group(path, mw...)`、`Use(...)` 的现有写法不变。
 - `Group(path, mw...)` 与 `Use` 仍把中间件加到当前组（`Use` 原地生效）；`Name`/`Where`/`Timeout`/`Without` 返回派生组，不影响原组。
 - 中间件执行顺序：根 `Use`/`UseNamed`（注册顺序）→ 各级组 `Group`/`Use`/`UseNamed` → 路由 `.Middleware` → **有效 Timeout 中间件** → 参数约束检查 → 业务 handler；`Without` 先过滤掉继承的命名中间件，其余顺序不变。`Timeout` 取覆盖规则：路由 `.Timeout(d)`（d>0）> 最近的已设置超时的祖先组 `.Timeout(d)`；`d==0` 清除该路由的继承超时；`d<0` 在 `Build` 报错。
 - 路由注册不立即写 gin 的一个直接结果：通配符冲突等由 `Build` 统一报 error（内部 recover gin 的 panic 并带路由信息），不在运行期 panic。校验项：
@@ -281,8 +283,8 @@ routing/
 ## 边界与不做
 
 - 路由仍由 gin 路由树匹配、参数提取；不重写匹配算法；路径参数语法保持 gin 的 `:id` / `*path`。
-- `Build` 之前可注册路由；Build 后注册被忽略并记入 `lateErr`（下一次 Build 返回 error），成功结果缓存，重复 Build 返回同一结果。`web.Server.Run`/`Serve` 在监听前自动调用 `Build`，`Engine.ServeHTTP` 首次请求时惰性 Build（失败记日志并返回 50000 封套）；测试建议显式 `r.Build()`。
-- 原生 gin 方法仍可通过 `r.Engine.*` 调用（`Static`/`Run`/`Handle` 等），但不进入名称/约束/`route:list`/`Without` 体系（逃生口）。
+- `Build` 之前可注册路由；Build 后注册被忽略并记入 `lateErr`（下一次 Build 返回 error），成功结果缓存，重复 Build 返回同一结果。`web.Server.Run`/`Serve` 与 `Engine.Run`/`RunTLS`/`RunUnix`/`RunFd`/`RunListener`/`RunQUIC` 在监听前自动调用 `Build`（失败或 `lateErr` 直接返回错误、不监听），`Engine.ServeHTTP` 首次请求时惰性 Build（失败记日志并返回 50000 封套）；测试建议显式 `r.Build()`。
+- 原生 gin 方法仍可通过 `r.Engine.*` 调用（`Static`/`Handle`/`GET` 等），`r.Static` 提升自 `*gin.Engine`；这些原生路由不进入名称/约束/`route:list`/`Without` 体系，且不执行 routing 根/组中间件（逃生口；需认证/日志请自行 `r.Engine.Use` 或改用 routing 方法）。
 - 不做：`Domain` 多域名、可选路径参数（`{page?}`）、`Singleton`、`Create`/`Edit` 表单路由、`Redirect` 快捷方法、路由缓存、OpenAPI 生成；权限码/授权由业务中间件实现，认证由 `auth` 包提供。
 
 ## 验收
@@ -290,7 +292,8 @@ routing/
 | 场景 | 预期 | 测试 |
 |---|---|---|
 | 正常路由与 Wrap | `GET/POST` 等经 `routing.Engine` 注册；handler 返回 `(data,nil)` 自动成功、error 自动失败、已写响应不重复写；`Match` 多方法/空方法=全部；`Handle(http.Handler)` 不套封套 | `go test ./routing -run TestRouteWrap` |
-| Engine 转发与原生入口 | `r.GET/Group/Use/UseNamed/...` 可用且无歧义；`r.Engine.Static/Run/Handle` 原生 gin 可用；`Handle` 是 raw http.Handler 版本，不套封套 | `go test ./routing -run TestEngineMethods` |
+| Engine 转发与原生入口 | `r.GET/Group/Use/UseNamed/...` 可用且无歧义；`r.Static`、`r.Engine.Static/Run/Handle` 原生 gin 可用；`Handle` 是 raw http.Handler 版本，不套封套；`r.Run/RunTLS/RunUnix/RunFd/RunListener/RunQUIC` 为显式方法 | `go test ./routing -run TestEngineMethods` |
+| 监听入口 | `r.Run/RunTLS/RunUnix/RunFd/RunListener/RunQUIC` 先 `Build()` 再委托 gin：成功时路由已注册进 gin 并尝试监听（无效地址返回监听错误）；Build 失败或存在 `lateErr` 时直接返回该错误、不监听 | `go test ./routing -run TestEngineRunBuildsRoutes` |
 | Route 链式配置 | `r.GET(...).Name(...).Middleware(...).Where(...).Timeout(...).Without(...)` 可链式；旧写法（不接收返回值）兼容；`Route.Middleware` 追加在组中间件之后；Build 后注册被忽略且下一次 Build 返回 error；`Timeout(0)` 清除继承超时、负数 Build 报错 | `go test ./routing -run TestRouteChain` |
 | 命名路由与 URL | 组 `Name("api.")` + 路由 `.Name("users.show")` → `api.users.show`；Build 前/后 `URL` 行为一致；替换 `:id`/`*path` 并正确转义；未知名称、缺参、重名返回 error；`Routes()` 返回 Methods(升序去重；ANY=`["*"]`)/Path/Name/有效 Middleware | `go test ./routing -run TestNamedRoutes` |
 | 参数约束 | 组约束作用于含该参数的子路由（不含该参数的路由忽略）；路由覆盖同参数；Number/Alpha/AlphaNumeric/UUID/ULID/In/Matches 生效；不匹配返回 40400、不进 handler、不触发 Fallback；路由 Where 未声明参数/非法 `Matches` 在 Build 报错 | `go test ./routing -run TestConstraints` |
@@ -298,7 +301,7 @@ routing/
 | 404/405/Fallback | 无匹配返回 `40400` 封套；方法不允许返回 `40500` 封套并带正确 `Allow`；全局/前缀 fallback 生效；前缀 fallback 执行组中间件链与 Debug 回显、最长前缀优先、fallback 参数为剩余路径；404/405 经全局中间件 | `go test ./routing -run TestNotFound` |
 | Without 命名中间件 | `UseNamed("auth", mw)` 加组中间件；组 `Without("auth")` 全组排除；路由 `Without("auth")` 只跳过该路由；其余中间件顺序不变；无名中间件不可排除；空名/非法名/重复名 Build 报错；未知名字忽略 | `go test ./routing -run TestWithout` |
 | 超时 | 组 Timeout 与路由覆盖（路由 > 最近组）；handler 等 ctx 返回 DeadlineExceeded → 50400；handler 超过 deadline 且未写响应 → Timeout 中间件补 50400；已写响应不改写；`Timeout(0)` 无超时 | `go test ./routing -run TestTimeout` |
-| Build 校验与启动 | 重复方法+路径、重复路由名、非法约束、gin 参数冲突等在 Build 返回 error；`web.Server.Run/Serve` 在监听前调用 Build、失败不监听；`Engine.ServeHTTP` 惰性 Build 失败返回 50000 | `go test ./routing -run TestBuild` |
+| Build 校验与启动 | 重复方法+路径、重复路由名、非法约束、gin 参数冲突等在 Build 返回 error；`web.Server.Run/Serve` 与 `Engine.Run` 等监听入口在监听前调用 Build、失败不监听；`Engine.ServeHTTP` 惰性 Build 失败返回 50000 | `go test ./routing -run TestBuild`；`go test ./routing -run TestEngineRunBuildsRoutes` |
 | 路由文档元数据 | `Route` 链式文档方法可链式并写入 `RouteInfo.Docs`；`Tags` 去空白/去空/去重；`Query(nil)`/`Request(nil)` 清除；`Response` 后者覆盖；`Security`/`SecurityOptional` 共用槽位；`Doc` 整体替换并拷贝输入；`Routes()` 返回隔离拷贝；`Handle` 路由 `Raw=true` | `go test ./routing -run TestRouteDocs` |
 | 配置与调试 | `New(cfg)` 校验代理；空代理传 `nil` 给 gin（XFF 不改变 ClientIP）；`cfg.Validator` nil/传入实例均被 InstallGin；`cfg.Debug` 映射 gin Debug/Release 并影响未知错误回显；`cfg.Logger` 进入 Recovery/404/405/Wrap 日志；`ConfigFromEnv` 在 `web` 包 | `go test ./routing -run TestConfigDebug` |
 
@@ -316,5 +319,6 @@ routing/
 | Without | 只排除 `UseNamed` 注册的命名中间件；`Use`/`Group(..., mw)`/路由 `.Middleware` 不可排除；未知名字忽略；非法/重名 Build 报错 |
 | 超时 | 路由/组 `Timeout(d)`：d>0 设置，d==0 清除继承，d<0 Build 报错；路由 > 最近组；在最内层用 `context.WithTimeout`；超时未写响应 `50400` 封套，已写不改写，不杀 goroutine |
 | 404/405 与 Fallback | 默认 `40400`/`40500` 封套（HTTP 200，405 带 Allow）；参数约束失败不触发自定义 Fallback；组 fallback 执行组继承中间件链 |
-| Build | 一次性校验注册并缓存结果；Build 后注册记 lateErr、下一次 Build 返回 joined error；`Server.Run/Serve` 自动调用、`ServeHTTP` 惰性调用；冲突/校验错误统一 error |
+| Build | 一次性校验注册并缓存结果；Build 后注册记 lateErr、下一次 Build 返回 joined error；`Server.Run/Serve` 与 `Engine` 监听入口自动调用、`ServeHTTP` 惰性调用；冲突/校验错误统一 error |
+| 原生 gin 路由 | `r.Static`/`r.Engine.*` 为逃生口：不执行 routing 根/组中间件（仅 gin 引擎级中间件），不进入名称/约束/`route:list`/`Without` 体系；需认证/日志时自行 `r.Engine.Use` 或改用 routing 方法 |
 | 不做 | Domain 多域名、可选参数、Singleton、Create/Edit 表单路由、Redirect 快捷方法、权限码/授权、Route 缓存 |

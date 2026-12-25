@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -652,6 +653,56 @@ func (e *Engine) buildNoRouteChain(defs []*fallbackDef, rootMW []gin.HandlerFunc
 		fail404(c)
 	})
 	return chain
+}
+
+// Run builds recorded routes, then delegates to gin.Engine.Run. When Build
+// fails (including late registration errors), Run returns the error without
+// listening.
+func (e *Engine) Run(addr ...string) error {
+	if err := e.Build(); err != nil {
+		return err
+	}
+	return e.Engine.Run(addr...)
+}
+
+// RunTLS builds recorded routes, then delegates to gin.Engine.RunTLS.
+func (e *Engine) RunTLS(addr, certFile, keyFile string) error {
+	if err := e.Build(); err != nil {
+		return err
+	}
+	return e.Engine.RunTLS(addr, certFile, keyFile)
+}
+
+// RunUnix builds recorded routes, then delegates to gin.Engine.RunUnix.
+func (e *Engine) RunUnix(file string) error {
+	if err := e.Build(); err != nil {
+		return err
+	}
+	return e.Engine.RunUnix(file)
+}
+
+// RunFd builds recorded routes, then delegates to gin.Engine.RunFd.
+func (e *Engine) RunFd(fd int) error {
+	if err := e.Build(); err != nil {
+		return err
+	}
+	return e.Engine.RunFd(fd)
+}
+
+// RunListener builds recorded routes, then delegates to gin.Engine.RunListener.
+func (e *Engine) RunListener(listener net.Listener) error {
+	if err := e.Build(); err != nil {
+		return err
+	}
+	return e.Engine.RunListener(listener)
+}
+
+// RunQUIC builds recorded routes, then delegates to gin.Engine.RunQUIC.
+func (e *Engine) RunQUIC(addr, certFile, keyFile string) error {
+	if err := e.Build(); err != nil {
+		return err
+	}
+	return e.Engine.RunQUIC(addr, certFile, keyFile)
 }
 
 // ServeHTTP lazily builds the engine, then serves the request.

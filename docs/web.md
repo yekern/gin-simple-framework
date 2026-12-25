@@ -312,7 +312,7 @@ web/
 ## 边界与不做
 
 - 边界：客户端断开时 ctx 取消；响应已写后出错只记日志；`Context` 不跨 goroutine；不重写 gin 路由/会话生命周期；路由增强（命名/约束/资源/404/405/Fallback/Without/Build）在 `routing` 包，见 [routing.md](routing.md)。
-- 本期不做：OpenAPI 生成、模板渲染、GraphQL、网关；业务授权（角色/权限）由业务中间件实现，认证由 `auth` 包提供。
+- 本期不做：OpenAPI 生成、模板渲染、GraphQL、网关；资源级授权（`Policy`/`Gate`、`Require`/`RequireType` 中间件）由可选独立包 [`policy`](policy.md) 提供（依赖 `web` 与 `auth`）；认证由 [`auth`](auth.md) 包提供。
 
 ## 验收
 

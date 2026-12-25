@@ -1,6 +1,6 @@
 # 用户开发者使用手册
 
-> 状态：已实现｜日期：2026-12-24
+> 状态：已实现｜日期：2026-12-25
 > 设计文档：[docs/manual.md](../manual.md)｜配置参考：[configuration.md](../configuration.md)
 
 按模块、按功能组织的开发者教程：每个模块一页，页内给出可复制代码、运行命令与预期输出。配置键、默认值与接口契约以各模块设计文档和 [`configuration.md`](../configuration.md) 为准，手册只引用、不抄写。
@@ -37,6 +37,7 @@
 ### 安全
 
 - [auth](auth.md)：JWT Guard、Provider、RefreshStore 三种实现、多 Guard、中间件与当前用户。
+- [policy](policy.md)：资源级授权、`Policy[U,R]` 策略、`Gate` 判定、`Before` 全局钩子、`Require`/`RequireType` 路由中间件。
 - [cookie](cookie.md)：普通/签名/加密 Cookie、密钥轮换、安全属性与删除。
 - [session](session.md)：服务端会话、Memory/Database/Redis Store、Flash、ID 轮换与销毁。
 - [csrf](csrf.md)：签名 Cookie 双提交保护、表单/请求头 token、Rotate。
@@ -58,7 +59,7 @@
 
 ## 页面索引与覆盖矩阵
 
-矩阵覆盖全部 27 个示例目录与 31 份模块设计文档。设计文档已存在，直接链接。
+矩阵覆盖全部 28 个示例目录与 32 份模块设计文档。设计文档已存在，直接链接。
 
 | 示例目录 | 手册页 | 设计文档 | 备注 |
 |---|---|---|---|
@@ -79,6 +80,7 @@
 | `examples/schedule/` | [schedule.md](schedule.md) | [schedule.md](../schedule.md) | 定时任务 |
 | `examples/filesystem/` | [filesystem.md](filesystem.md) | [filesystem.md](../filesystem.md) | 文件系统 |
 | `examples/auth/` | [auth.md](auth.md) | [auth.md](../auth.md) | 需要本机 Redis |
+| `examples/policy/` | [policy.md](policy.md) | [policy.md](../policy.md) | 资源级授权（Policy + Gate） |
 | `examples/cookie/` | [cookie.md](cookie.md) | [cookie.md](../cookie.md) | Cookie |
 | `examples/session/` | [session.md](session.md) | [session.md](../session.md) | 会话 |
 | `examples/csrf/` | [csrf.md](csrf.md) | [csrf.md](../csrf.md) | CSRF |

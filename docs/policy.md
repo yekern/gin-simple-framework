@@ -1,7 +1,7 @@
 # policy 设计（资源级权限：Policy + Gate）
 
-> 状态：已确认｜日期：2026-12-25
-> 用法示例：`examples/policy/main.go`、`examples/policy/.env.example`（示例先落盘，`policy` 包实现后可编译）
+> 状态：已实现｜日期：2026-12-25
+> 用法示例：`examples/policy/main.go`、`examples/policy/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/policy`
 > 模块装配：不进入 `app` 装配（无 `App.Policy`、无配置键）；业务在启动/路由装配处显式构造 `policy.New[U]()`、注册策略并通过中间件或 Handler 调用。示例见 `examples/policy/`。
 > 关联文档：[auth.md](auth.md)、[web.md](web.md)、[routing.md](routing.md)
@@ -219,18 +219,21 @@ examples/policy/
 - 不做 Route 参数自动绑定资源或自动 404：`ResourceFunc` 由业务提供并负责把加载错误映射成业务错误。
 - 认证只认 `auth` 的 `JWT` 中间件写入的用户（`auth.User[U]`）；不解析自定义 header/会话，也不替业务签发/校验 token。
 - `BeforeFunc` 只接收 `ctx` 与 `user`，不接收 action/resource；`decided=true` 时对**所有动作与资源类型**生效（放行会跳过全部策略，包括未注册类型）。需要按动作/资源类型区分（如“管理员可改不可删”）时写进各 Policy，或不要注册全局放行钩子。
-- 实现收尾时同步文档：`docs/policy.md` 改 `已实现`、`docs/README.md` 索引与阶段记录、`docs/auth.md` 与 `docs/web.md` 授权指引指向 policy、手册 `docs/manual/policy.md` + `docs/manual/README.md` 覆盖矩阵与 `docs/manual.md` 计数（28 个示例 / 32 份设计文档）、根 `README.md` 包列表/手动接入清单/示例数、`CHANGELOG.md`（版本在任务表确认）。
+- 收尾同步（T172 已完成）：`docs/policy.md` 状态 `已实现`、`docs/README.md` 索引与阶段记录、`docs/auth.md` 与 `docs/web.md` 授权指引指向 policy、手册 `docs/manual/policy.md` + `docs/manual/README.md` 覆盖矩阵与 `docs/manual.md` 计数（28 个示例 / 32 份设计文档）、根 `README.md` 包列表/手动接入清单/示例数、`CHANGELOG.md`（1.28.0）。
 
-## 验收（计划）
+## 验收
 
 | 场景 | 预期 | 证据 |
 |---|---|---|
-| 注册校验 | nil Gate/Policy（含类型化 nil 指针）→ `ErrInvalidRegistration`；接口资源类型 → `ErrInvalidRegistration`；同一资源类型重复注册 → `ErrAlreadyRegistered`；正常注册返回 nil；值/指针接收者策略均可注册 | `go test -count=1 -v ./policy -run '^TestRegister$'` |
-| Allow / Authorize | 允许返回 true/nil；策略拒绝返回 false/`*DeniedError`（`errors.Is ErrDenied`、`errors.As` 取 Action/Resource，Resource 未类型化 nil 时为 `""`）；在无 Before 裁决时：未注册资源类型、未类型化 nil 资源、nil Gate → false / `ErrNoPolicy`；`Before` 放行时即使无策略/未注册类型/未类型化 nil 也允许；值类型与指针类型键精确匹配（混用即无策略）；nil user 透传给策略 | `go test -count=1 -v ./policy -run '^TestGate$'` |
-| Before 钩子 | 多钩子按注册顺序追加执行（不覆盖）；首个 decided=true 生效；decided=true 且 allowed=false 拒绝且不调用策略；`decided=false` 继续到策略；nil Gate/钩子注册报错 | `go test -count=1 -v ./policy -run '^TestBefore$'` |
-| HTTP 中间件 | `Require`：未认证 → 40100 + Abort；loader 返回 BizError → 原样码/消息 + Abort；无 Before 裁决的拒绝/无策略 → 40300 "无权限执行此操作" + Abort；Before 放行（含未注册/未类型化 nil 资源）→ Handler 运行；Before 拒绝 → 40300；`load=nil` 且无 Before 放行 → 40300；允许 → Handler 运行并读到 loader 写入上下文的数据；loader 返回普通错误 → 50000；`RequireType[*Post]` 以 nil *Post 判定 create；`CodeForbidden==40300` | `go test -count=1 -v ./policy -run '^TestMiddleware$'` |
-| 并发 | 并发 `Register/Before/Allow/Authorize` 无竞态、无死锁（含在钩子/策略回调里再次调用 Allow）；`-race` 通过 | `go test -race -count=1 ./policy -run '^TestConcurrent$'` |
-| 示例构建 | `examples/policy` 可编译（`policy` 包实现后） | `go build -o /dev/null ./examples/policy` |
+| 注册校验 | nil Gate/Policy（含类型化 nil 指针）→ `ErrInvalidRegistration`；接口资源类型 → `ErrInvalidRegistration`；同一资源类型重复注册 → `ErrAlreadyRegistered`；正常注册返回 nil；值/指针接收者策略均可注册 | `go test -count=1 -v ./policy -run '^TestRegister$'` 通过（2026-12-25） |
+| Allow / Authorize | 允许返回 true/nil；策略拒绝返回 false/`*DeniedError`（`errors.Is ErrDenied`、`errors.As` 取 Action/Resource，Resource 未类型化 nil 时为 `""`）；在无 Before 裁决时：未注册资源类型、未类型化 nil 资源、nil Gate → false / `ErrNoPolicy`；`Before` 放行时即使无策略/未注册类型/未类型化 nil 也允许；值类型与指针类型键精确匹配（混用即无策略）；nil user 透传给策略 | `go test -count=1 -v ./policy -run '^TestGate$'` 通过（2026-12-25） |
+| Before 钩子 | 多钩子按注册顺序追加执行（不覆盖）；首个 decided=true 生效；decided=true 且 allowed=false 拒绝且不调用策略；`decided=false` 继续到策略；nil Gate/钩子注册报错 | `go test -count=1 -v ./policy -run '^TestBefore$'` 通过（2026-12-25） |
+| HTTP 中间件 | `Require`：未认证 → 40100 + Abort；loader 返回 BizError → 原样码/消息 + Abort；无 Before 裁决的拒绝/无策略 → 40300 "无权限执行此操作" + Abort；Before 放行（含未注册/未类型化 nil 资源）→ Handler 运行；Before 拒绝 → 40300；`load=nil` 且无 Before 放行 → 40300；允许 → Handler 运行并读到 loader 写入上下文的数据；loader 返回普通错误 → 50000；`RequireType[*Post]` 以 nil *Post 判定 create；`CodeForbidden==40300` | `go test -count=1 -v ./policy -run '^TestMiddleware$'` 通过（2026-12-25） |
+| 并发 | 并发 `Register/Before/Allow/Authorize` 无竞态、无死锁（含在钩子/策略回调里再次调用 Allow）；`-race` 通过 | `go test -race -count=1 ./policy -run '^TestConcurrent$'` 通过（2026-12-25） |
+| 示例构建 | `examples/policy` 可编译；`go vet`/`gofmt` 通过 | `go build -o /dev/null ./examples/policy`；`go vet ./policy ./examples/policy`；`test -z "$(gofmt -l policy examples/policy)"` |
+| 示例冒烟 | guest 公开 view=0、guest 草稿=40300、作者 view=0、管理员 Before view/delete=0、非作者 update=40300、无 token create=40100、作者 create/update=0、404 透传=40400，无 `level=ERROR` | `cd examples/policy && cp .env.example .env && HTTP_PORT=18090 go run .` 后 curl 断言通过（2026-12-25） |
+
+> 实测（2026-12-25，T172 收尾）：`go test -count=1 -v ./policy -run '^(TestRegister|TestGate|TestBefore|TestMiddleware)$'` 与 `go test -race -count=1 ./policy -run '^TestConcurrent$'` 全部 PASS（无外部依赖、无 SKIP）；`go build -o /dev/null ./examples/policy`、`go vet ./policy ./examples/policy`、`test -z "$(gofmt -l policy examples/policy)"` 通过；示例冒烟通过（guest 公开 view 0、guest 草稿 40300、作者 view 0、管理员 Before view/delete 0、非作者 update 40300、无 token create 40100、作者 create/update 0、404 透传 40400，服务日志无 `level=ERROR`）；文档链接检查通过。
 
 ## 默认决策（已确认）
 

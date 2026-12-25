@@ -2,6 +2,22 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.28.0 - 2026-12-25
+
+### 新增
+
+- **`policy` 资源级授权包（阶段 35，T170–T172；可选独立包，不进入 `app` 装配、无配置键）**：
+  - `Policy[U, R]{Allow(ctx, *U, action, R) bool}`、`BeforeFunc[U]`、`Gate[U]`、`New[U]`、`Register[U, R]`（按 `reflect.TypeFor[R]()` 精确注册；nil Gate/Policy、类型化 nil 策略与接口 R 返回 `ErrInvalidRegistration`；重复注册返回 `ErrAlreadyRegistered`）、`Before[U]`（追加不覆盖，首个 decided 生效）、`Allow`/`Authorize`（`*DeniedError`/`ErrDenied`/`ErrNoPolicy`；nil user 透传；nil Gate fail-closed）、RWMutex 快照与回调锁外执行。
+  - HTTP 中间件：`CodeForbidden=40300`、`ResourceFunc`、`Require[U]`（认证 → 加载 → 授权；未登录 40100；loader 错误经 `c.Fail` 透传；拒绝/无策略 40300；成功 `c.Next()`）与 `RequireType[R, U]`（传 R 零值，`RequireType[*Post](gate, "create")` 由 gate 推导 U）。
+  - 示例 `examples/policy`（guest 公开/草稿、作者、管理员 Before 放行、非作者拒绝、无 token 40100、create/update、404 透传）；手册新增 `docs/manual/policy.md`，覆盖矩阵更新为 28 个示例/32 份设计文档；`docs/policy.md` 状态 `已实现`。
+
+### 验证
+
+- `go test -count=1 -v ./policy -run '^(TestRegister|TestGate|TestBefore|TestMiddleware)$'`；`go test -race -count=1 ./policy -run '^TestConcurrent$'`。
+- `go build -o /dev/null ./examples/policy`；`go vet ./policy ./examples/policy`；`test -z "$(gofmt -l policy examples/policy)"`。
+- 示例冒烟：guest 公开 view 0、guest 草稿 40300、作者 view 0、管理员 Before view/delete 0、非作者 update 40300、无 token create 40100、作者 create/update 0、404 透传 40400，服务日志无 `level=ERROR`。
+- 文档同步：`docs/policy.md`、`docs/README.md`、`docs/auth.md`、`docs/web.md`、`docs/manual/policy.md`、`docs/manual/README.md`、`docs/manual.md`、根 `README.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md`、`CHANGELOG.md`。
+
 ## 1.27.1 - 2026-12-24
 
 ### 修复

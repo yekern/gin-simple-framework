@@ -1,16 +1,17 @@
 # manual 设计（用户开发者使用手册）
 
 > 状态：已实现｜日期：2026-12-24
-> 关联代码：`examples/`（27 个示例目录：26 个含 `main.go` 可运行，`examples/make` 为生成物汇总，`examples/app` 为单二进制应用骨架）
+> 关联代码：`examples/`（28 个示例目录：27 个含 `main.go` 可运行，`examples/make` 为生成物汇总，`examples/app` 为单二进制应用骨架）
 > 契约：配置键/默认值/错误码仍以各 `docs/<module>.md` 与 [`configuration.md`](configuration.md) 为唯一来源，手册只引用不抄写
 > 已确认决策：2026-12-24 用户确认 Q1–Q4（见 §9）
 > 追加确认：2026-12-24 用户确认阶段 34 httpclient 先于阶段 33 执行；覆盖范围更新为 27 个示例与 31 份设计文档，新增 `docs/manual/httpclient.md`（见 [`httpclient.md`](httpclient.md) Q-04）
+> 追加确认：2026-12-25 阶段 35 policy 纳入手册；覆盖范围更新为 28 个示例与 32 份设计文档，新增 `docs/manual/policy.md`（见 [`policy.md`](policy.md)）
 > 审查记录：[`reviews/2026-12-24-manual-plan/review.md`](reviews/2026-12-24-manual-plan/review.md)（发现 6 项 P1、5 项 P2 并已修订本文与任务表）
 
 ## 1. 背景与问题
 
 - 现有文档以模块设计文档（面向实现与验收）和配置汇总为主；根 [`README.md`](../README.md) 只有快速开始与特性表。
-- `examples/` 下有 27 个示例目录（26 个可运行），但没有面向使用者的说明；新开发者要把设计文档、`.env.example`、示例源码拼起来，才知道某功能「怎么跑、代码怎么写、预期看到什么」。
+- `examples/` 下有 28 个示例目录（27 个可运行），但没有面向使用者的说明；新开发者要把设计文档、`.env.example`、示例源码拼起来，才知道某功能「怎么跑、代码怎么写、预期看到什么」。
 - 示例目录没有 README，模块文档与示例之间只有零星路径引用，缺少「按模块、按功能」的教程入口。
 
 ## 2. 目标 / 非目标
@@ -36,7 +37,7 @@
 ## 4. 需求
 
 - **FR-01 入口与索引**：新增 `docs/manual/README.md` 作为手册总入口（按类别的模块导航 + 页面索引 + 覆盖矩阵），从 `docs/README.md` 与根 `README.md` 链接。
-- **FR-02 覆盖**：每个 `examples/*` 目录（27 个）与每个模块设计文档（31 份，不含 `manual.md` 自身与 `configuration.md`）都在覆盖矩阵中有归属；`examples/make`（生成物）与 `examples/app`（骨架）明确归属；`web.md`→`http.md`+`routing.md`、`schema.md`/`sql-dialect.md`→`database.md`、`scaffold.md`/`build.md`→`getting-started.md`+`make.md` 在矩阵中写明映射。核对由任务表定义的 `coverage_check` 执行。
+- **FR-02 覆盖**：每个 `examples/*` 目录（28 个）与每个模块设计文档（32 份，不含 `manual.md` 自身与 `configuration.md`）都在覆盖矩阵中有归属；`examples/make`（生成物）与 `examples/app`（骨架）明确归属；`web.md`→`http.md`+`routing.md`、`schema.md`/`sql-dialect.md`→`database.md`、`scaffold.md`/`build.md`→`getting-started.md`+`make.md` 在矩阵中写明映射。核对由任务表定义的 `coverage_check` 执行。
 - **FR-03 页面结构**：每个手册页（`README.md` 除外）包含固定章节：`## 能做什么`／`## 运行前准备`／`## 快速开始`／至少一个 `## 功能：<名称>`／`## 常见问题`／`## 相关链接`，并链接到至少一个 `examples/` 路径。
 - **FR-04 代码一致**：手册中的代码片段与 `examples/` 当前代码一致且可编译；每页至少引用一个可编译示例路径。
 - **FR-05 命令可验证**：每页给出的运行命令在任务验收时实际执行并记录关键输出，且断言预期输出（不能只看退出码 0，因为示例在配置/运行失败时以日志报错并返回 0）；统一按 §7「运行约定」在示例目录内准备 `.env` 运行；需要外部服务的示例（`auth`/`redis`/`queue`）明确标出所需环境与默认免外部服务替代路径（如 `examples/app` 的 database queue），验收时以 `redis-cli ping` 判断，不可用则标注 SKIP。
@@ -60,7 +61,7 @@ docs/manual/
 ├── config.md logging.md i18n.md validation.md
 ├── http.md routing.md apidoc.md httpclient.md
 ├── database.md redis.md cache.md queue.md schedule.md filesystem.md
-├── auth.md cookie.md session.md csrf.md captcha.md
+├── auth.md policy.md cookie.md session.md csrf.md captcha.md
 ├── websocket.md event.md notification.md view.md
 ├── console.md make.md utils.md
 └── app.md                 # examples/app 单二进制骨架与显式模块装配
@@ -129,7 +130,7 @@ docs/manual/
 | 编号 | 场景 | 预期 | 证据 |
 |---|---|---|---|
 | AC-01 | 手册入口可达 | `docs/README.md` 与根 `README.md` 均链接 `docs/manual/README.md` | `rg -n 'manual/README\.md' docs/README.md README.md` |
-| AC-02 | 模块覆盖完整 | 覆盖矩阵列出全部 27 个 `examples/*` 目录与 31 份模块设计文档，无遗漏 | `coverage_check`（定义在 `docs/archive/tasks-completed.md` 阶段 33 通用检查）通过 |
+| AC-02 | 模块覆盖完整 | 覆盖矩阵列出全部 28 个 `examples/*` 目录与 32 份模块设计文档，无遗漏 | `coverage_check`（定义在 `docs/archive/tasks-completed.md` 阶段 33 通用检查）通过 |
 | AC-03 | 页面结构齐全 | 每个手册页含 FR-03 的固定章节并引用可访问的 `examples/` 路径 | `page_check`（定义在 `docs/archive/tasks-completed.md` 阶段 33 通用检查，含示例路径存在性检查）通过 |
 | AC-04 | 链接与文档头 | 相对链接全部可达；手册页状态为 `已实现` | `link_check` + `page_check` 的状态检查 |
 | AC-05 | 示例可编译 | 全部示例构建通过；补改示例后 `go vet` 通过；`examples/app`、`examples/view` 测试通过 | `go build ./examples/...`；`go vet ./examples/...`；`go test -count=1 -v ./examples/app/... -run '^Test'`；`go test -count=1 -v ./examples/view -run '^TestTemplatesRender$'` |

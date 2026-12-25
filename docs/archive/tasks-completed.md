@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T169）
+# 已完成任务归档（T01–T172）
 
-> 状态：已废弃｜日期：2026-12-24
-> 说明：阶段 0–34（T01–T169）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 状态：已废弃｜日期：2026-12-25
+> 说明：阶段 0–35（T01–T172）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–34，T01–T169）
+（原 `docs/tasks.md` §3；阶段 0–35，T01–T172）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -52,9 +52,10 @@ API 文档装配：T157 apidoc 接入 app 装配（API_DOCS_* 配置即启用）
 显式模块装配：T158 app Options.Modules 显式启用可选模块（Database/Redis/Cache/Queue/Filesystem/APIDoc/WebSocket）
 开发者手册：T159 手册骨架/基础模块 → T160 HTTP 模块 → T161 数据基础 → T162 缓存/队列/调度 → T163 安全模块 → T164 扩展模块 → T165 工具与骨架/收尾（阶段 33）
 轻量 HTTP 客户端：T166 核心/JSON 便捷方法 → T167 Request 构建器 → T168 超时/重试/并发 → T169 示例/文档/CHANGELOG 1.26.0（阶段 34）
+资源级授权：T170 核心 Gate/策略判定 → T171 HTTP 中间件 → T172 示例/手册/文档收尾（阶段 35）
 ```
 
-## 历史任务清单（阶段 0–34）
+## 历史任务清单（阶段 0–35）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -509,8 +510,19 @@ link_check() {
 | T168 | 超时、重试与并发：`WithTimeout(d)` 与 `WithRetry(n)` 选项；`Timeout` 默认 10s、整次调用总超时覆盖全部重试、保留调用方更短 ctx deadline、`nil` ctx 按 `context.Background()`、`<=0` 保持默认；`WithRetry(n)>0` 时仅幂等 GET/HEAD/PUT/DELETE 对 408/429/5xx 与可重试传输错误重试（POST/PATCH 不重试），退避 `min(200ms*2^(n-1), 2s)`、ctx 取消停止、重试前关闭响应体，`GetBody` 可重放时重放（JSON 与 bytes/strings reader）、不可重放流式 `Body(io.Reader)` 只发送一次；`nil` Client/`nil` Request 语义（`NewRequest` 返回非 nil 空构建器、链式方法 no-op、`Do`/便捷方法返回错误、`HTTPClient()` 返回 nil、`CloseIdleConnections` 幂等）；`Client` 并发安全 | `httpclient/client.go`、`httpclient/request.go`、`httpclient/*_test.go` | T166、T167 | `go test -count=1 -v ./httpclient -run '^(TestTimeout|TestRetry)$'`；`go test -race -count=1 -v ./httpclient -run '^TestConcurrent$'`；`go vet ./httpclient`；`test -z "$(gofmt -l httpclient)"` | 已完成 |
 | T169 | 示例与文档收尾：`examples/httpclient` 编译与运行；`docs/httpclient.md` 状态改 `已实现`、验收表头改「验收」、回填实际结果；`docs/configuration.md` 手动接入说明补充 httpclient 不读环境变量；`docs/README.md` 行改已实现；`CHANGELOG.md`（1.26.0）；`docs/tasks.md` 阶段 34 迁入 `docs/archive/tasks-completed.md` 并更新 §3/§7 | `examples/httpclient/main.go`、`docs/httpclient.md`、`docs/configuration.md`、`docs/README.md`、`CHANGELOG.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md` | T166–T168 | `go build -o /dev/null ./examples/httpclient`；`(cd examples/httpclient && go run .)` 输出含 `GET 成功`、`POST 成功`、`自定义请求成功`、`重试后成功`、`非 2xx 响应`、`示例完成`，日志含脱敏 URL（不含 `?token=`）且不出现 `top-secret`、无 `level=ERROR`；`go test -count=1 -v ./httpclient -run '^(TestJSON|TestRequest|TestRetry|TestTimeout|TestLogging)$'`；`go test -race -count=1 -v ./httpclient -run '^TestConcurrent$'`；`go vet ./httpclient ./examples/httpclient`；`test -z "$(gofmt -l httpclient examples/httpclient)"`；`! grep -l '^> 状态：草稿' docs/*.md`；§6 文档链接检查脚本 0 坏链 | 已完成 |
 
+### 阶段 35：policy（资源级权限：Policy + Gate，T170–T172，已完成）
+
+> 设计依据：[`policy.md`](../policy.md)（`已实现`，2026-12-25；Q-01～Q-06 按默认决策确认）与审查记录 [`reviews/2026-12-25-policy-plan/review.md`](../reviews/2026-12-25-policy-plan/review.md)。独立可选包：不进入 `app` 装配、无配置键、无全局默认 Gate；`Policy[U, R]` 精确反射类型注册；HTTP 中间件依赖 `auth`/`web`；不新增第三方依赖，不修改 `go.mod`/`configuration.md`/`app`。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T170 | 核心 Gate 与策略判定：`policy.go` 定义 `Policy[U,R]{Allow(ctx,*U,action,R) bool}`、`BeforeFunc[U]`、`Gate[U]`、`New[U]`、`Register[U,R]`（nil gate/policy 与接口 R → `ErrInvalidRegistration`；同资源类型重复 → `ErrAlreadyRegistered`；按 `reflect.TypeFor[R]()` 精确注册不归一化；nil/类型化 nil 策略拒绝）、`Before[U]`（追加不覆盖；nil gate/hook 报错）、`Allow`/`Authorize`（Before 顺序与首个 decided 生效、放行可跳过未注册/未类型化 nil、拒绝 → `*DeniedError{Action,Resource}` 且未类型化 nil Resource 为 `""`、无 Before 裁决时未注册/未类型化 nil/nil Gate → `ErrNoPolicy`、nil user 透传、`errors.Is ErrDenied`）、并发安全（RWMutex 快照、回调锁外、回调内再调 Gate 不死锁） | `policy/policy.go`、`policy/policy_test.go` | 无 | `go test -count=1 -v ./policy -run '^(TestRegister\|TestGate\|TestBefore)$'`；`go test -race -count=1 -v ./policy -run '^TestConcurrent$'`；`go vet ./policy`；`test -z "$(gofmt -l policy)"` | 已完成 |
+| T171 | HTTP 中间件：`middleware.go` 定义 `CodeForbidden=40300`、`ResourceFunc`、`Require[U]`（认证→加载→授权；`auth.User[U]` 空 → `web.NewBizError(auth.CodeUnauthenticated, "未登录或登录已过期")` + Abort；loader 错误 `c.Fail` 透传；`ErrDenied`/`ErrNoPolicy` → `web.NewBizError(CodeForbidden, "无权限执行此操作")` + Abort；其他错误 `c.Fail` 透传；成功 `c.Next()`）与 `RequireType[R,U]`（传 R 零值，`policy.RequireType[*Post](gate, "create")` 由 gate 推导 U）；测试覆盖 Before 放行（含未注册/未类型化 nil 资源）、Before 拒绝、`load=nil` 且无 Before 放行、loader 写入上下文供 Handler 读取 | `policy/middleware.go`、`policy/middleware_test.go` | T170 | `go test -count=1 -v ./policy -run '^TestMiddleware$'`；`go vet ./policy`；`test -z "$(gofmt -l policy)"` | 已完成 |
+| T172 | 收尾：`examples/policy` 编译并运行冒烟（guest 公开 view、guest 草稿 40300、作者 view、管理员 Before view/delete、非作者 update 40300、无 token create 40100、作者 create/update 成功、404 透传）；`docs/policy.md` 状态改 `已实现`、验收表头改「验收」并回填实际结果；`docs/README.md` 索引/阶段记录、`docs/auth.md` 与 `docs/web.md` 授权指引指向 policy；手册新增 `docs/manual/policy.md`、`docs/manual/README.md` 覆盖矩阵与计数（28 个示例 / 32 份设计文档）、`docs/manual.md` 计数同步；根 `README.md` 包列表/手动接入清单/示例数；`CHANGELOG.md`（1.28.0）；`docs/tasks.md` 阶段 35 迁入 `docs/archive/tasks-completed.md` 并更新 §3/§7 | `examples/policy/**`、`docs/policy.md`、`docs/README.md`、`docs/auth.md`、`docs/web.md`、`docs/manual/policy.md`、`docs/manual/README.md`、`docs/manual.md`、`README.md`、`CHANGELOG.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md` | T170、T171 | `go build -o /dev/null ./examples/policy`；`go test -count=1 -v ./policy -run '^(TestRegister\|TestGate\|TestBefore\|TestMiddleware)$'`；`go test -race -count=1 ./policy -run '^TestConcurrent$'`；`go vet ./policy ./examples/policy`；`test -z "$(gofmt -l policy examples/policy)"`；示例冒烟：`cd examples/policy && cp .env.example .env && go run .` 后按手册 curl 断言上述 40100/40300/40400/成功路径并贴输出（无 `level=ERROR`），用后删除 `.env` 与 `storage/`；文档链接检查 | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- 资源级授权：`docs/policy.md` 已实现（阶段 35，T170–T172 已完成并归档）。新增可选独立 `policy` 包（`Policy`/`Gate`/`Before`/`Allow`/`Authorize`/`DeniedError`；`Require`/`RequireType` 中间件；精确类型注册与 RWMutex 并发安全）；不进入 `app` 装配、无配置键；`examples/policy` 可编译并冒烟通过；`docs/manual/policy.md` 新增、覆盖矩阵更新为 28 个示例/32 份设计文档；`CHANGELOG.md` 1.28.0。
 - 用户开发者使用手册：`docs/manual.md` 已实现（阶段 33，T159–T165 已完成并归档）。新增 `docs/manual/` 全部模块教程页与覆盖矩阵（27 个示例、31 份设计文档）；手册入口挂入 `docs/README.md` 与根 `README.md`；补齐示例缺口与修复（logging/config/http/apidoc/cache/schedule/database/filesystem/redis/cookie）；`CHANGELOG.md` 1.27.0。
 - HTTP 客户端：`docs/httpclient.md` 已实现（阶段 34，T166–T169 已完成并归档）。新增可选独立 `httpclient` 包（`Option`/`WithLogger`/`WithTimeout`/`WithRetry`、JSON 便捷方法 `Get`/`Post`/`Put`/`Patch`/`Delete`、`Request` 构建器 `NewRequest/Header/Query/JSON/Body/Do`、`*Error` 与展示 URL/512-rune 截断、幂等重试与固定退避、debug 日志、`HTTPClient`/`CloseIdleConnections`、nil 安全与并发安全）；不读环境变量、不进入 `app` 装配；`examples/httpclient` 可编译并运行；`docs/configuration.md` 补充不读环境变量；`CHANGELOG.md` 1.26.0。
 - 显式模块装配：`docs/app.md` 已实现（阶段 32，T158 已完成并归档）。新增 `app.Options.Modules`（Database/Redis/Cache/Queue/Filesystem bool、APIDoc/WebSocket 指针选项）与 `app/modules.go`；未启用模块不读取/校验 env 且 App 字段为 nil、不注册命令；依赖不隐式启用；WebSocket 可按 `Modules.WebSocket` 装配 `App.WebSocket` 并随 Close 关闭；examples/app 与 scaffold 双模板、测试、文档同步；`CHANGELOG.md` 1.25.0。

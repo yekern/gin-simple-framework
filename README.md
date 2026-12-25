@@ -29,7 +29,7 @@
 |---|---|
 | 应用装配 | `app.Options` + `app.Run` 单一组合；核心模块始终装配，可选模块由 `Options.Modules` 显式启用；单二进制角色切换与优雅退出 |
 | HTTP 与 API | gin 增强 Context、统一 `{code,msg,data}` 封套、请求校验、中间件、CORS、路由分组、命名路由、参数约束、Resource、`Without` 中间件排除；OpenAPI 3.0.3、Scalar UI 与 `docs:generate` |
-| 鉴权与安全 | 可选 JWT Guard（短效 Access Token + 不透明 Refresh Token，哈希存储、原子消费；Memory/Database/Redis RefreshStore）、签名/加密 Cookie、服务端 Session、CSRF、图片/行为验证码 |
+| 鉴权与安全 | 可选 JWT Guard（短效 Access Token + 不透明 Refresh Token，哈希存储、原子消费；Memory/Database/Redis RefreshStore）、资源级授权 `policy`（`Policy`/`Gate`/`Before`/`Require`）、签名/加密 Cookie、服务端 Session、CSRF、图片/行为验证码 |
 | 数据访问 | GORM 多连接管理器（MySQL / PostgreSQL / 纯 Go SQLite）、自研 Schema 构建器、SQL 方言适配器、单文件 Up/Down 迁移、Factory / Faker / Seeder |
 | 异步与调度 | 可注册驱动缓存（memory / redis / file / database）与队列（redis / database）、Worker 重试与死信、cron 定时任务与分布式锁、事件分发与队列监听、通知与站内消息 |
 | 存储与集成 | 本地 / S3 多磁盘文件系统、出站 HTTP 客户端（超时、幂等重试、JSON 便捷方法与 `*Error`）、WebSocket 房间广播、Redis 连接管理（单机/Sentinel/Cluster）与 Lua/锁、i18n、视图 |
@@ -187,11 +187,11 @@ my-app/
 
 ```text
 app/ config/ logging/ i18n/ validation/ web/ routing/ apidoc/ database/ redis/ cache/ queue/ schedule/
-auth/ cookie/ session/ csrf/ captcha/ filesystem/ event/ notification/ view/ websocket/ httpclient/ console/
+auth/ policy/ cookie/ session/ csrf/ captcha/ filesystem/ event/ notification/ view/ websocket/ httpclient/ console/
 str/ collection/ cast/ datetime/   业务工具包
 cmd/gsf/  scaffold/                CLI 与项目脚手架（内嵌模板）
 docs/                              模块设计文档、配置汇总、任务归档与用户开发者使用手册
-examples/                          27 个可运行示例；examples/app 为单二进制骨架
+examples/                          28 个可运行示例；examples/app 为单二进制骨架
 ```
 
 ## 构建与部署
@@ -234,7 +234,7 @@ gsf build --version v1.2.3 -o dist/myapp    # 显式版本与输出路径（-o �
   - `Modules.Database`（`DB_*`）、`Modules.Redis`（`REDIS_*`）、`Modules.Cache`（`CACHE_*`，默认 `memory`）、`Modules.Queue`（`QUEUE_*`，默认驱动 `redis`）、`Modules.Filesystem`（`FILESYSTEM_*`，默认 `local`）。
   - `Modules.APIDoc`（非 nil 读取 `API_DOCS_*`）、`Modules.WebSocket`（非 nil 读取 `WEBSOCKET_*`）。
   - 依赖不隐式启用：`Seeders` → `Database`；`Jobs`/`QueueEvents` → `Queue`；缓存/队列选 `redis` 驱动 → `Redis`，选 `database` 驱动 → `Database`。
-  - 手动接入、不进入 `app` 装配：`auth`、`cookie`、`session`、`csrf`、`captcha`、`event`、`notification`、`view`、`httpclient`；`JWT_*`、`COOKIE_*`、`SESSION_*`、`CAPTCHA_*`、`NOTIFICATION_*`、`VIEW_PATH` 仅在业务代码手动接入时读取，`httpclient` 不读取环境变量。
+  - 手动接入、不进入 `app` 装配：`auth`、`policy`、`cookie`、`session`、`csrf`、`captcha`、`event`、`notification`、`view`、`httpclient`；`JWT_*`、`COOKIE_*`、`SESSION_*`、`CAPTCHA_*`、`NOTIFICATION_*`、`VIEW_PATH` 仅在业务代码手动接入时读取，`httpclient` 与 `policy` 不读取环境变量。
 - **多连接/多磁盘**：`DB_CONNECTIONS`、`REDIS_CONNECTIONS`、`FILESYSTEM_DISKS` 列表第一项为默认；命名实例继承公共 `*_*` 再应用 `<PREFIX>_<NAME>_*` 覆盖。
 - **HTTP 监听**：由 `HTTP_HOST` + `HTTP_PORT`（默认 `8080`）组合成监听地址，配置值不需要自带冒号。
 
@@ -279,7 +279,7 @@ gsf build --version v1.2.3 -o dist/myapp    # 显式版本与输出路径（-o �
 | [`docs/scaffold.md`](docs/scaffold.md) | `gsf new` 双模板、文件计数与生成规则 |
 | [`docs/make.md`](docs/make.md) | `gsf make` 11 类生成器、子包路径与注册提示 |
 | [`docs/build.md`](docs/build.md) | `gsf build` 参数、产物命名、版本注入与错误契约 |
-| [`docs/archive/tasks-completed.md`](docs/archive/tasks-completed.md) | 阶段 0–34（T01–T169）已完成任务归档 |
+| [`docs/archive/tasks-completed.md`](docs/archive/tasks-completed.md) | 阶段 0–35（T01–T172）已完成任务归档 |
 
 ## 开源组件与许可证
 

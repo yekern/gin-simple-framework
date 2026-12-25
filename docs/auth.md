@@ -409,7 +409,7 @@ examples/auth/
 
 - 不做 Session/Cookie 认证、单点登录、OAuth/OIDC；refresh token 为一次性轮换的不透明 token（Redis/Memory/数据库 `refresh_tokens` store，可自定义 `RefreshStore`），不做 refresh token 家族重用检测/“登出全部设备”/绝对会话上限；access token 无状态黑名单，登出后 exp 前仍有效。
 - 不做 RS256/ES256/密钥轮换（JWKS）；需要非对称签名或密钥轮换时后续在 `JWT.Validate/Parse` 里加 KeyFunc，不改 Guard 调用方式。
-- 不做 RBAC/权限码/Ability/Policy；授权（角色、权限、`can`）由业务在 Handler 或单独授权模块处理；guard 只解决“你是谁”。
+- 不做 RBAC/权限码/Ability；资源级授权（`Policy`/`Gate`/`Before`/`Require`）由可选独立包 [`policy`](policy.md) 提供（不进入 `app` 装配）；guard 只解决“你是谁”。
 - 不做用户 CRUD/注册/找回密码/邮箱验证/密码强度策略；`HashPassword/CheckPassword` 只提供 bcrypt 哈希与比对。
 - 不做自定义 claims 签发（roles/tenant 等放 JWT）；需要时通过 `Provider.Find` 加载完整用户后从数据库/缓存取，避免旧 claims 过期问题。
 - 内置 Redis/Memory/数据库 `refresh_tokens` 三种 RefreshStore 实现（数据库实现见「数据库 RefreshStore（已实现，T71）」）；不把 refresh token 存进 access JWT 或 Cookie helper。
@@ -462,4 +462,4 @@ examples/auth/
 | 密码 | `HashPassword`/`CheckPassword`（bcrypt 默认 cost）作为登录辅助；`HasPassword{AuthPassword() string}`；不做注册/找回密码 |
 | Refresh Token | `IssuePair` 签 access+refresh；`Refresh(ctx, refreshToken)` 原子 Consume 旧 token + 轮换新 token 对 + 重新 `Provider.Find` 用户；`Revoke(ctx, refreshToken)` 幂等删除（登出）；刷新滑动续期、无绝对会话上限；单设备会话，无家族复用检测/登出全部；Redis/数据库 refresh store 内置，Memory 仅测试 |
 | 刷新/吊销 | access token 无状态不可单独吊销（exp 前有效）；登出撤销 refresh token；轮换 `JWT_SECRET` 使全部 access token 失效；不做 access token 黑名单/Refresh 家族检测 |
-| 授权 | 不做 RBAC/权限码/Policy；只认证身份 |
+| 授权 | `auth` 只认证身份；资源级授权使用可选独立包 [`policy`](policy.md)（`Policy`/`Gate`/`Before`/`Require`）；RBAC/权限码不在 `auth` 范围 |

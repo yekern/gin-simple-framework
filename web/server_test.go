@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -28,8 +29,10 @@ var serverEnvKeys = []string{
 	"HTTP_HOST",
 	"HTTP_PORT",
 	"HTTP_READ_HEADER_TIMEOUT",
+	"HTTP_READ_TIMEOUT",
 	"HTTP_IDLE_TIMEOUT",
 	"HTTP_SHUTDOWN_TIMEOUT",
+	"HTTP_BODY_LIMIT",
 	"HTTP_TRUSTED_PROXIES",
 }
 
@@ -92,36 +95,50 @@ func (h *buildableTestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 }
 
-func TestServerConfigRejectsNegativeTimeouts(t *testing.T) {
+func TestServerTimeoutSemantics(t *testing.T) {
 	defaults := ServerConfig{
 		Addr:              ":8080",
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		ShutdownTimeout:   10 * time.Second,
 	}
-	keys := []string{"HTTP_READ_HEADER_TIMEOUT", "HTTP_IDLE_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT"}
-	for _, key := range keys {
-		t.Run(key, func(t *testing.T) {
-			env := serverTestEnv(t, map[string]string{
-				"HTTP_HOST": "127.0.0.1",
-				"HTTP_PORT": "9003",
-				key:         "-5s",
-			})
-			want := defaults
-			want.Addr = "127.0.0.1:9003"
-			if got := ServerConfigFromEnv(env); got != want {
-				t.Fatalf("ServerConfigFromEnv = %+v, want %+v", got, want)
-			}
-			err := env.Err()
-			if err == nil || !strings.Contains(err.Error(), key) {
-				t.Fatalf("env.Err = %v, want error for %s", err, key)
-			}
-		})
+	keys := []string{
+		"HTTP_READ_HEADER_TIMEOUT",
+		"HTTP_READ_TIMEOUT",
+		"HTTP_IDLE_TIMEOUT",
+		"HTTP_SHUTDOWN_TIMEOUT",
 	}
-	t.Run("all negative keys", func(t *testing.T) {
+	for _, key := range keys {
+		for _, raw := range []string{"0s", "-5s", "bad"} {
+			t.Run(key+"/"+raw, func(t *testing.T) {
+				env := serverTestEnv(t, map[string]string{
+					"HTTP_HOST": "127.0.0.1",
+					"HTTP_PORT": "9003",
+					key:         raw,
+				})
+				want := defaults
+				want.Addr = "127.0.0.1:9003"
+				if got := ServerConfigFromEnv(env); got != want {
+					t.Fatalf("ServerConfigFromEnv = %+v, want %+v", got, want)
+				}
+				err := env.Err()
+				if err == nil || !strings.Contains(err.Error(), key) {
+					t.Fatalf("env.Err = %v, want error for %s", err, key)
+				}
+				if raw == "0s" || strings.HasPrefix(raw, "-") {
+					if !strings.Contains(err.Error(), "must be positive") {
+						t.Fatalf("env.Err = %v, want must be positive", err)
+					}
+				}
+			})
+		}
+	}
+	t.Run("all zero or negative keys", func(t *testing.T) {
 		env := serverTestEnv(t, map[string]string{
-			"HTTP_READ_HEADER_TIMEOUT": "-1s",
-			"HTTP_IDLE_TIMEOUT":        "-1m",
+			"HTTP_READ_HEADER_TIMEOUT": "0s",
+			"HTTP_READ_TIMEOUT":        "-1s",
+			"HTTP_IDLE_TIMEOUT":        "0",
 			"HTTP_SHUTDOWN_TIMEOUT":    "-1ms",
 		})
 		if got := ServerConfigFromEnv(env); got != defaults {
@@ -129,14 +146,96 @@ func TestServerConfigRejectsNegativeTimeouts(t *testing.T) {
 		}
 		err := env.Err()
 		if err == nil {
-			t.Fatal("env.Err should record negative timeouts")
+			t.Fatal("env.Err should record non-positive timeouts")
 		}
 		for _, key := range keys {
 			if !strings.Contains(err.Error(), key) {
 				t.Fatalf("env.Err %q missing key %s", err, key)
 			}
 		}
+		if !strings.Contains(err.Error(), "must be positive") {
+			t.Fatalf("env.Err %q missing must be positive", err)
+		}
 	})
+	t.Run("NewServer writes timeouts as given", func(t *testing.T) {
+		explicit := NewServer(http.NotFoundHandler(), ServerConfig{
+			ReadHeaderTimeout: time.Second,
+			ReadTimeout:       2 * time.Second,
+			IdleTimeout:       3 * time.Second,
+			ShutdownTimeout:   4 * time.Second,
+		})
+		if explicit.ReadHeaderTimeout != time.Second ||
+			explicit.ReadTimeout != 2*time.Second ||
+			explicit.IdleTimeout != 3*time.Second ||
+			explicit.cfg.ShutdownTimeout != 4*time.Second {
+			t.Fatalf("explicit timeouts = %+v cfg=%+v", explicit.Server, explicit.cfg)
+		}
+		zero := NewServer(http.NotFoundHandler(), ServerConfig{})
+		if zero.Addr != ":8080" ||
+			zero.ReadHeaderTimeout != 0 ||
+			zero.ReadTimeout != 0 ||
+			zero.IdleTimeout != 0 ||
+			zero.cfg.ShutdownTimeout != 0 {
+			t.Fatalf("zero timeouts must not be replaced: %+v cfg=%+v", zero.Server, zero.cfg)
+		}
+	})
+}
+
+func TestServerReadTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	started := make(chan struct{})
+	readErrCh := make(chan error, 1)
+	logger, _ := newJSONLogger()
+	srv := NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		_, err := io.ReadAll(r.Body)
+		readErrCh <- err
+	}), ServerConfig{
+		ReadTimeout:     100 * time.Millisecond,
+		ShutdownTimeout: time.Second,
+		Logger:          logger,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ctx, ln) }()
+
+	conn, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	start := time.Now()
+	_, err = fmt.Fprintf(conn, "POST /slow HTTP/1.1\r\nHost: %s\r\nContent-Length: 100\r\n\r\n", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("write headers: %v", err)
+	}
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("handler did not start")
+	}
+	select {
+	case bodyErr := <-readErrCh:
+		if bodyErr == nil {
+			t.Fatal("slow request body read succeeded despite ReadTimeout")
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("slow request body bounded after %s, want < 1s", elapsed)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow request body was not bounded by ReadTimeout")
+	}
+
+	_ = conn.Close()
+	cancel()
+	if err := waitServerError(t, serveErr, 2*time.Second); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
 }
 
 func TestServer(t *testing.T) {
@@ -149,9 +248,13 @@ func TestServer(t *testing.T) {
 		if cfg.Debug || cfg.Logger != nil || cfg.Validator != nil || len(cfg.TrustedProxies) != 0 {
 			t.Fatalf("unexpected config fields: %+v", cfg)
 		}
+		if cfg.BodyLimit != 1048576 {
+			t.Fatalf("BodyLimit = %d, want 1048576", cfg.BodyLimit)
+		}
 		wantServer := ServerConfig{
 			Addr:              ":8080",
 			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
 			IdleTimeout:       2 * time.Minute,
 			ShutdownTimeout:   10 * time.Second,
 		}
@@ -174,8 +277,10 @@ func TestServer(t *testing.T) {
 			"HTTP_HOST":                "127.0.0.1",
 			"HTTP_PORT":                "9090",
 			"HTTP_READ_HEADER_TIMEOUT": "5s",
+			"HTTP_READ_TIMEOUT":        "7s",
 			"HTTP_IDLE_TIMEOUT":        "30s",
 			"HTTP_SHUTDOWN_TIMEOUT":    "15s",
+			"HTTP_BODY_LIMIT":          "2048",
 			"HTTP_TRUSTED_PROXIES":     " 10.0.0.0/8, ,127.0.0.1/32 ",
 		})
 		cfg := ConfigFromEnv(env)
@@ -188,9 +293,13 @@ func TestServer(t *testing.T) {
 		if !slices.Equal(cfg.TrustedProxies, []string{"10.0.0.0/8", "127.0.0.1/32"}) {
 			t.Fatalf("TrustedProxies = %v", cfg.TrustedProxies)
 		}
+		if cfg.BodyLimit != 2048 {
+			t.Fatalf("BodyLimit = %d, want 2048", cfg.BodyLimit)
+		}
 		wantServer := ServerConfig{
 			Addr:              "127.0.0.1:9090",
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       7 * time.Second,
 			IdleTimeout:       30 * time.Second,
 			ShutdownTimeout:   15 * time.Second,
 		}
@@ -215,6 +324,7 @@ func TestServer(t *testing.T) {
 		}
 		if cfg.Addr != "127.0.0.1:9001" ||
 			cfg.ReadHeaderTimeout != 10*time.Second ||
+			cfg.ReadTimeout != 30*time.Second ||
 			cfg.IdleTimeout != 2*time.Minute ||
 			cfg.ShutdownTimeout != 10*time.Second {
 			t.Fatalf("ServerConfigFromEnv = %+v", cfg)
@@ -227,8 +337,10 @@ func TestServer(t *testing.T) {
 			"HTTP_HOST":                "127.0.0.1",
 			"HTTP_PORT":                "9002",
 			"HTTP_READ_HEADER_TIMEOUT": "soon",
+			"HTTP_READ_TIMEOUT":        "later",
 			"HTTP_IDLE_TIMEOUT":        "bad",
 			"HTTP_SHUTDOWN_TIMEOUT":    "nope",
+			"HTTP_BODY_LIMIT":          "many",
 		})
 		cfg := ConfigFromEnv(env)
 		err := env.Err()
@@ -238,13 +350,14 @@ func TestServer(t *testing.T) {
 		wantServer := ServerConfig{
 			Addr:              "127.0.0.1:9002",
 			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
 			IdleTimeout:       2 * time.Minute,
 			ShutdownTimeout:   10 * time.Second,
 		}
-		if cfg.Debug || cfg.Server != wantServer {
+		if cfg.Debug || cfg.Server != wantServer || cfg.BodyLimit != 1048576 {
 			t.Fatalf("fallback config = %+v", cfg)
 		}
-		for _, key := range []string{"APP_DEBUG", "HTTP_READ_HEADER_TIMEOUT", "HTTP_IDLE_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT"} {
+		for _, key := range []string{"APP_DEBUG", "HTTP_READ_HEADER_TIMEOUT", "HTTP_READ_TIMEOUT", "HTTP_IDLE_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "HTTP_BODY_LIMIT"} {
 			if !strings.Contains(err.Error(), key) {
 				t.Fatalf("env.Err %q missing key %s", err, key)
 			}
@@ -273,12 +386,13 @@ func TestServer(t *testing.T) {
 		}
 	})
 
-	t.Run("NewServer configures http.Server and defaults", func(t *testing.T) {
+	t.Run("NewServer configures http.Server", func(t *testing.T) {
 		handler := http.NewServeMux()
 		logger, _ := newJSONLogger()
 		cfg := ServerConfig{
 			Addr:              "127.0.0.1:9999",
 			ReadHeaderTimeout: 3 * time.Second,
+			ReadTimeout:       6 * time.Second,
 			IdleTimeout:       4 * time.Second,
 			ShutdownTimeout:   5 * time.Second,
 			Logger:            logger,
@@ -292,6 +406,7 @@ func TestServer(t *testing.T) {
 		}
 		if srv.Addr != "127.0.0.1:9999" ||
 			srv.ReadHeaderTimeout != 3*time.Second ||
+			srv.ReadTimeout != 6*time.Second ||
 			srv.IdleTimeout != 4*time.Second ||
 			srv.WriteTimeout != 0 {
 			t.Fatalf("http.Server fields = %+v", srv.Server)
@@ -299,14 +414,8 @@ func TestServer(t *testing.T) {
 		if srv.cfg.ShutdownTimeout != 5*time.Second {
 			t.Fatalf("ShutdownTimeout = %s, want 5s", srv.cfg.ShutdownTimeout)
 		}
-
-		def := NewServer(handler, ServerConfig{})
-		if def.Addr != ":8080" ||
-			def.ReadHeaderTimeout != 10*time.Second ||
-			def.IdleTimeout != 2*time.Minute ||
-			def.cfg.ShutdownTimeout != 10*time.Second ||
-			def.logger == nil {
-			t.Fatalf("default server = %+v cfg=%+v", def.Server, def.cfg)
+		if srv.logger == nil {
+			t.Fatal("logger is nil")
 		}
 	})
 

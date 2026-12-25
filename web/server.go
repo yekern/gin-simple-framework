@@ -19,6 +19,7 @@ const (
 	defaultServerPort        = 8080
 	defaultServerAddr        = ":8080"
 	defaultReadHeaderTimeout = 10 * time.Second
+	defaultReadTimeout       = 30 * time.Second
 	defaultIdleTimeout       = 2 * time.Minute
 	defaultShutdownTimeout   = 10 * time.Second
 )
@@ -27,6 +28,7 @@ const (
 type ServerConfig struct {
 	Addr              string
 	ReadHeaderTimeout time.Duration
+	ReadTimeout       time.Duration
 	IdleTimeout       time.Duration
 	ShutdownTimeout   time.Duration
 	Logger            *slog.Logger
@@ -35,8 +37,8 @@ type ServerConfig struct {
 // ServerConfigFromEnv reads only the HTTP server fields (host, port, timeouts),
 // filling defaults for missing values. HTTP_HOST and HTTP_PORT are joined into
 // ServerConfig.Addr with net.JoinHostPort. Invalid ports, invalid durations and
-// negative durations are recorded in env.Err() and fall back to defaults. It
-// does not read APP_DEBUG or HTTP_TRUSTED_PROXIES.
+// zero or negative timeouts are recorded in env.Err() and fall back to defaults.
+// It does not read APP_DEBUG or HTTP_TRUSTED_PROXIES.
 func ServerConfigFromEnv(env *config.Env) ServerConfig {
 	host := env.String("HTTP_HOST", defaultServerHost)
 	port := env.Int("HTTP_PORT", defaultServerPort)
@@ -46,16 +48,17 @@ func ServerConfigFromEnv(env *config.Env) ServerConfig {
 	}
 	return ServerConfig{
 		Addr:              net.JoinHostPort(host, strconv.Itoa(port)),
-		ReadHeaderTimeout: nonNegativeDuration(env, "HTTP_READ_HEADER_TIMEOUT", defaultReadHeaderTimeout),
-		IdleTimeout:       nonNegativeDuration(env, "HTTP_IDLE_TIMEOUT", defaultIdleTimeout),
-		ShutdownTimeout:   nonNegativeDuration(env, "HTTP_SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
+		ReadHeaderTimeout: positiveDuration(env, "HTTP_READ_HEADER_TIMEOUT", defaultReadHeaderTimeout),
+		ReadTimeout:       positiveDuration(env, "HTTP_READ_TIMEOUT", defaultReadTimeout),
+		IdleTimeout:       positiveDuration(env, "HTTP_IDLE_TIMEOUT", defaultIdleTimeout),
+		ShutdownTimeout:   positiveDuration(env, "HTTP_SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
 	}
 }
 
-func nonNegativeDuration(env *config.Env, key string, fallback time.Duration) time.Duration {
+func positiveDuration(env *config.Env, key string, fallback time.Duration) time.Duration {
 	value := env.Duration(key, fallback)
-	if value < 0 {
-		env.AddError(key, "must be non-negative")
+	if value <= 0 {
+		env.AddError(key, "must be positive")
 		return fallback
 	}
 	return value
@@ -68,20 +71,15 @@ type Server struct {
 	logger *slog.Logger
 }
 
-// NewServer builds a Server with the given handler and configuration. Zero
-// address/timeouts and a nil logger fall back to their documented defaults.
+// NewServer builds a Server with the given handler and configuration. An empty
+// address and a nil logger fall back to their documented defaults. ReadHeaderTimeout,
+// ReadTimeout, and IdleTimeout are written to the underlying http.Server as given
+// (zero disables that timeout); ShutdownTimeout is stored as given (zero makes
+// shutdown force-close immediately). Callers that want defaults use
+// ServerConfigFromEnv.
 func NewServer(handler http.Handler, cfg ServerConfig) *Server {
 	if cfg.Addr == "" {
 		cfg.Addr = defaultServerAddr
-	}
-	if cfg.ReadHeaderTimeout == 0 {
-		cfg.ReadHeaderTimeout = defaultReadHeaderTimeout
-	}
-	if cfg.IdleTimeout == 0 {
-		cfg.IdleTimeout = defaultIdleTimeout
-	}
-	if cfg.ShutdownTimeout == 0 {
-		cfg.ShutdownTimeout = defaultShutdownTimeout
 	}
 	logger := cfg.Logger
 	if logger == nil {
@@ -92,6 +90,7 @@ func NewServer(handler http.Handler, cfg ServerConfig) *Server {
 			Addr:              cfg.Addr,
 			Handler:           handler,
 			ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+			ReadTimeout:       cfg.ReadTimeout,
 			IdleTimeout:       cfg.IdleTimeout,
 		},
 		cfg:    cfg,

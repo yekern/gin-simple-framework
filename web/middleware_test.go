@@ -514,6 +514,61 @@ func TestLimitTimeout(t *testing.T) {
 	})
 }
 
+func TestBodyLimitConfig(t *testing.T) {
+	t.Run("default enables 1MiB", func(t *testing.T) {
+		env := serverTestEnv(t, nil)
+		cfg := ConfigFromEnv(env)
+		if err := env.Err(); err != nil {
+			t.Fatalf("env.Err = %v", err)
+		}
+		if cfg.BodyLimit != 1048576 {
+			t.Fatalf("BodyLimit = %d, want 1048576", cfg.BodyLimit)
+		}
+	})
+	t.Run("zero disables", func(t *testing.T) {
+		env := serverTestEnv(t, map[string]string{"HTTP_BODY_LIMIT": "0"})
+		cfg := ConfigFromEnv(env)
+		if err := env.Err(); err != nil {
+			t.Fatalf("env.Err = %v", err)
+		}
+		if cfg.BodyLimit != 0 {
+			t.Fatalf("BodyLimit = %d, want 0", cfg.BodyLimit)
+		}
+	})
+	t.Run("positive value", func(t *testing.T) {
+		env := serverTestEnv(t, map[string]string{"HTTP_BODY_LIMIT": "2048"})
+		cfg := ConfigFromEnv(env)
+		if err := env.Err(); err != nil {
+			t.Fatalf("env.Err = %v", err)
+		}
+		if cfg.BodyLimit != 2048 {
+			t.Fatalf("BodyLimit = %d, want 2048", cfg.BodyLimit)
+		}
+	})
+	t.Run("negative falls back and records error", func(t *testing.T) {
+		env := serverTestEnv(t, map[string]string{"HTTP_BODY_LIMIT": "-1"})
+		cfg := ConfigFromEnv(env)
+		if cfg.BodyLimit != 1048576 {
+			t.Fatalf("BodyLimit = %d, want 1048576", cfg.BodyLimit)
+		}
+		err := env.Err()
+		if err == nil || !strings.Contains(err.Error(), "HTTP_BODY_LIMIT") {
+			t.Fatalf("env.Err = %v, want HTTP_BODY_LIMIT error", err)
+		}
+	})
+	t.Run("invalid falls back and records error", func(t *testing.T) {
+		env := serverTestEnv(t, map[string]string{"HTTP_BODY_LIMIT": "many"})
+		cfg := ConfigFromEnv(env)
+		if cfg.BodyLimit != 1048576 {
+			t.Fatalf("BodyLimit = %d, want 1048576", cfg.BodyLimit)
+		}
+		err := env.Err()
+		if err == nil || !strings.Contains(err.Error(), "HTTP_BODY_LIMIT") {
+			t.Fatalf("env.Err = %v, want HTTP_BODY_LIMIT error", err)
+		}
+	})
+}
+
 func TestLocale(t *testing.T) {
 	tr, err := i18n.New("zh-CN", "en")
 	if err != nil {

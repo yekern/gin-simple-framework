@@ -370,6 +370,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 		web.AccessLog(logger),
 		corsMW,
 		web.Locale(tr),
+		web.BodyLimit(webCfg.BodyLimit),
 	)
 	a.Engine = r
 	a.Server = web.NewServer(r, webCfg.Server)

@@ -40,8 +40,10 @@ APP_FALLBACK_LOCALE=en
 HTTP_HOST=
 HTTP_PORT=8080
 HTTP_READ_HEADER_TIMEOUT=10s
+HTTP_READ_TIMEOUT=30s
 HTTP_IDLE_TIMEOUT=2m
 HTTP_SHUTDOWN_TIMEOUT=10s
+HTTP_BODY_LIMIT=1048576
 HTTP_TRUSTED_PROXIES=
 
 # ===== CORS（CORS_ALLOWED_ORIGINS 为空即关闭） =====
@@ -232,12 +234,14 @@ FILESYSTEM_PATH_STYLE=false
 |---|---|---|---|
 | `HTTP_HOST` | string | 空（所有网卡） | 监听主机；IPv6 直接写 `::1`，框架用 `net.JoinHostPort` 自动加方括号 |
 | `HTTP_PORT` | int | `8080` | 监听端口，范围 `0–65535`；`0` 由系统分配；非法值记入 `env.Err()` 并回退 `8080` |
-| `HTTP_READ_HEADER_TIMEOUT` | duration | `10s` | 读取请求头超时 |
-| `HTTP_IDLE_TIMEOUT` | duration | `2m` | keep-alive 空闲超时 |
-| `HTTP_SHUTDOWN_TIMEOUT` | duration | `10s` | 优雅停机等待在途请求的最长时间；超时强制关闭 |
+| `HTTP_READ_HEADER_TIMEOUT` | duration | `10s` | 读取请求头超时；`0` 或负值记入 `env.Err()`（`must be positive`）并回退默认 |
+| `HTTP_READ_TIMEOUT` | duration | `30s` | 读取完整请求（含请求体）超时；`0` 或负值记入 `env.Err()`（`must be positive`）并回退默认 |
+| `HTTP_IDLE_TIMEOUT` | duration | `2m` | keep-alive 空闲超时；`0` 或负值记入 `env.Err()`（`must be positive`）并回退默认 |
+| `HTTP_SHUTDOWN_TIMEOUT` | duration | `10s` | 优雅停机等待在途请求的最长时间；超时强制关闭；`0` 或负值记入 `env.Err()`（`must be positive`）并回退默认 |
+| `HTTP_BODY_LIMIT` | int64 | `1048576` | 请求体上限（字节）；`0` 禁用，负值/非法值记入 `env.Err()` 并回退默认；`app.New` 默认根链挂 `web.BodyLimit` |
 | `HTTP_TRUSTED_PROXIES` | list | 空（不信任代理） | gin `TrustedProxies`，如 `10.0.0.0/8,127.0.0.1/32` |
 
-> 监听地址 = `HTTP_HOST` + `HTTP_PORT` 拼接（默认 `:8080`）。`HTTP_ADDR` 已移除。
+> 监听地址 = `HTTP_HOST` + `HTTP_PORT` 拼接（默认 `:8080`）。`HTTP_ADDR` 已移除。四个超时键的 `0` 或负值都会被 `ServerConfigFromEnv` 记为 `must be positive` 并回退默认；直接构造 `web.ServerConfig` 传给 `NewServer` 时原样写入、不再静默替换零值：`ReadHeaderTimeout`/`ReadTimeout`/`IdleTimeout` 的 `0` 表示该超时不启用，`ShutdownTimeout` 的 `0` 表示停机时立即强制关闭。`WriteTimeout` 无配置键，需要时通过嵌入的 `http.Server` 字段设置。
 
 ### 3.3 CORS `CORS_*`
 

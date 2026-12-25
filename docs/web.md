@@ -80,13 +80,14 @@ type Config struct {
     Logger         *slog.Logger          // 可选（非 env）；nil 时用 slog.Default()
     Server         ServerConfig          // 传给 web.NewServer
     TrustedProxies []string              // 空 = 不信任代理；HTTP_TRUSTED_PROXIES，逗号分隔
+    BodyLimit      int64                 // HTTP_BODY_LIMIT，默认 1048576；0 禁用，负值记错回退默认
     Validator      *validation.Validator // 可选（非 env）；nil 时 routing.New 创建默认 validator（内置规则 + zh-CN）
 }
 
-func ConfigFromEnv(env *config.Env) Config // Debug 读 config.AppFromEnv(env).Debug；TrustedProxies 读 HTTP_TRUSTED_PROXIES；Server 段读 HTTP_*（不含代理）
+func ConfigFromEnv(env *config.Env) Config // Debug 读 config.AppFromEnv(env).Debug；TrustedProxies 读 HTTP_TRUSTED_PROXIES；BodyLimit 读 HTTP_BODY_LIMIT；Server 段读 HTTP_*（不含代理）
 ```
 
-- `web.Config` 是 web 协议栈的配置分组：`web.NewServer` 用 `Server` 段；`routing.New(cfg)` 用 `Debug`/`Logger`/`TrustedProxies`/`Validator` 创建 Engine（见 [routing.md](routing.md)）。`ServerConfigFromEnv(env)` 只读 `ServerConfig` 字段（Addr/超时），不读 `HTTP_TRUSTED_PROXIES` 和 `APP_DEBUG`。
+- `web.Config` 是 web 协议栈的配置分组：`web.NewServer` 用 `Server` 段；`routing.New(cfg)` 用 `Debug`/`Logger`/`TrustedProxies`/`Validator` 创建 Engine（见 [routing.md](routing.md)）；`app.New` 把 `BodyLimit` 挂到默认根中间件链。`ServerConfigFromEnv(env)` 只读 `ServerConfig` 字段（Addr/超时），不读 `HTTP_TRUSTED_PROXIES` 和 `APP_DEBUG`。
 - 不再有 `HTTP_MODE`；调试行为只由全局 `APP_DEBUG`（`Debug`）控制：`false` 时未知错误响应只返回通用消息、gin 为 `ReleaseMode`；`true` 时未知错误响应可带 `err.Error()`、gin 为 `DebugMode`。日志级别由 `LOG_LEVEL` 独立控制，与 `APP_DEBUG` 无关；SQL/Redis 调试也读同一个 `APP_DEBUG`，见 [config.md](config.md)「调试开关」。
 
 ### 路由在 routing 包
@@ -267,9 +268,10 @@ func CreateUser(c *web.Context) (any, error) {
 ```go
 type ServerConfig struct {
     Addr              string        // 由 HTTP_HOST + HTTP_PORT 拼接，默认 ":8080"
-    ReadHeaderTimeout time.Duration // 默认 10s
-    IdleTimeout       time.Duration // 默认 2m
-    ShutdownTimeout   time.Duration // 默认 10s
+    ReadHeaderTimeout time.Duration // 读请求头超时，默认 10s
+    ReadTimeout       time.Duration // 读完整请求（含请求体）超时，默认 30s
+    IdleTimeout       time.Duration // keep-alive 空闲超时，默认 2m
+    ShutdownTimeout   time.Duration // 优雅停机等待上限，默认 10s
     Logger            *slog.Logger  // 默认 slog.Default()
 }
 
@@ -285,10 +287,12 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error // 使用已�
 func (s *Server) Shutdown(ctx context.Context) error
 ```
 
-- `ConfigFromEnv` 读取：`Debug` 来自 `config.AppFromEnv(env).Debug`（`APP_DEBUG`，默认 false）；`TrustedProxies` 读 `HTTP_TRUSTED_PROXIES`；`Server` 段读 `HTTP_HOST`（默认空，表示所有网卡）与 `HTTP_PORT`（默认 8080，范围 0–65535，用 `net.JoinHostPort` 拼成 `ServerConfig.Addr`，如 `:8080` 或 `127.0.0.1:9090`）、`HTTP_READ_HEADER_TIMEOUT`（10s）、`HTTP_IDLE_TIMEOUT`（2m）、`HTTP_SHUTDOWN_TIMEOUT`（10s）；缺省用默认值，非法端口或时长记录到 `env.Err()` 并回退默认。`cfg.Server` 可直接传给 `NewServer`；`ServerConfigFromEnv(env)` 只读 server 段（不读代理/调试）。
+- `ConfigFromEnv` 读取：`Debug` 来自 `config.AppFromEnv(env).Debug`（`APP_DEBUG`，默认 false）；`TrustedProxies` 读 `HTTP_TRUSTED_PROXIES`；`BodyLimit` 读 `HTTP_BODY_LIMIT`（默认 1048576 字节，`0` 禁用，负值/非法值记录到 `env.Err()` 并回退默认）；`Server` 段读 `HTTP_HOST`（默认空，表示所有网卡）与 `HTTP_PORT`（默认 8080，范围 0–65535，用 `net.JoinHostPort` 拼成 `ServerConfig.Addr`，如 `:8080` 或 `127.0.0.1:9090`）、`HTTP_READ_HEADER_TIMEOUT`（10s）、`HTTP_READ_TIMEOUT`（30s）、`HTTP_IDLE_TIMEOUT`（2m）、`HTTP_SHUTDOWN_TIMEOUT`（10s）；缺省用默认值，非法端口或时长记录到 `env.Err()` 并回退默认；四个超时键的 `0` 或负值同样记录 `must be positive` 到 `env.Err()` 并回退默认。`cfg.Server` 可直接传给 `NewServer`；`ServerConfigFromEnv(env)` 只读 server 段（不读代理/调试）。
+- `NewServer(handler, cfg)` 把 `ReadHeaderTimeout`/`ReadTimeout`/`IdleTimeout` 原样写入 `http.Server`，`ShutdownTimeout` 原样存入 `Server.cfg`；仅 `Addr` 为空时回退 `:8080`、`Logger` 为 nil 时用 `slog.Default()`，不再把显式 `0` 超时静默替换为默认（`http.Server` 的 `0` 表示该超时不启用；`ShutdownTimeout=0` 表示停机立即强制关闭）。需要默认值请用 `ServerConfigFromEnv`。
+- `ReadTimeout` 约束读取完整请求（请求头 + 请求体）的时长，填补慢速请求体不受 `ReadHeaderTimeout` 约束的缺口；`HTTP_READ_TIMEOUT` 默认 30s。
 - `Run(ctx)`：先 `net.Listen`（端口占用等错误直接返回）→ `Serve(ctx, ln)`；`Serve` 在开始监听前检查 handler 是否实现 `interface{ Build() error }`（如 `*routing.Engine`），返回错误则不监听、不调用 Serve；然后注册 `SIGINT/SIGTERM`（只有 `Run` 注册；`Serve` 仅响应 ctx）→ 服务；收到取消后停止接收新请求，最多等 `ShutdownTimeout` 让在途请求结束；超时则强制 `Close` 并返回错误；全部正常结束返回 nil；日志带 `component=http`。测试用 `Serve(ctx, ln)` 可安全用 `ctx` 取消并获取 `ln.Addr()`，不需要发进程信号。
 - `Shutdown(ctx)` 直接转发底层 `http.Server.Shutdown`；`Server.Server` 字段可访问标准库 `*http.Server`。
-- 不设置默认 `WriteTimeout`（上传/流式响应可能较长）；需要时通过 `ServerConfig` 或底层字段设置。
+- 不设置默认 `WriteTimeout`（上传/流式响应可能较长）；`ServerConfig` 没有 `WriteTimeout` 字段，需要时通过嵌入的 `Server.Server.WriteTimeout` 设置。
 - 不在库里调用 `os.Exit`。
 
 ## 文件布局
@@ -325,8 +329,11 @@ web/
 | Context 兼容 | 嵌入的 `Param/Query/Header/File/JSON` 等 gin 方法直接可用；`WrapWith(Debug)` 控制原文回显；`WrapMiddleware` 默认 Debug=false | `go test ./web -run TestContext` |
 | Recovery/RequestID/AccessLog | Recovery 捕获 panic 写 error 日志（panic/stack）并返回 50000，已写响应不改写；RequestID 复用合法请求头/非法或缺失生成、回写响应头、context 带 request_id；AccessLog 输出字段与 4xx/5xx 级别正确 | `go test ./web -run TestMiddleware` |
 | BodyLimit/Timeout | `BodyLimit(n)` 对 Content-Length 超限立即 41300、未知长度读取超限经 MaxBytesError 映射 41300；`Timeout(d)` 的 ctx 截止且未写响应→50400、已写不改写、handler 返回 DeadlineExceeded→50400；`d<=0` no-op | `go test ./web -run TestLimitTimeout` |
+| BodyLimit 配置 | `HTTP_BODY_LIMIT` 默认 1048576；`0` 禁用；正数生效；负值/非法值记入 `env.Err()` 并回退默认 | `go test ./web -run TestBodyLimitConfig` |
 | CORS | `CORSConfigFromEnv` 读取 CORS_* 与默认值，非法 bool/duration 进 `env.Err()`；`CORS` 校验 `*`+credentials、负 MaxAge 返回 error；允许来源预检 204 带 CORS 头、不允许预检 403；普通请求带 `Vary: Origin`；`*` 允许所有来源（credentials 时拒绝）；`AllowOriginFunc` 优先；`AllowWildcard` 模式生效；AllowedOrigins 空返回 no-op（无 CORS 头）；CORS 挂在全局时不拦截普通请求，错误响应不被改写 | `go test ./web -run TestCORS` |
 | Server 与停机 | `Run` 端口占用返回错误；`Serve(ctx, ln)` 使用 `127.0.0.1:0` 可测取消后等待在途请求、超时返回错误；handler 实现 `Build() error` 且失败时不监听；`httptest` 直接测 Engine | `go test ./web -run TestServer` |
+| Server 读超时 | `ReadTimeout` 写入 `http.Server`，只发请求头的慢速请求体在超时后读取失败并返回，不再无限等待 | `go test ./web -run TestServerReadTimeout` |
+| 超时配置语义 | 四个 `HTTP_*_TIMEOUT` 缺省用默认值；`0`/负值/非法值记 `env.Err()` 并回退默认（`0`/负值错误含 `must be positive`）；`NewServer` 原样写入显式超时（含 `0`）不静默替换 | `go test ./web -run TestServerTimeoutSemantics` |
 
 ## 默认值（已确认）
 
@@ -338,5 +345,5 @@ web/
 | 未知错误文案 | 由 `APP_DEBUG`（`Config.Debug`）决定：true 可带原文，false 通用消息；日志始终保留真实错误 |
 | 默认开关 | 只有 `APP_DEBUG`：默认 false → gin ReleaseMode；本地开发设 `APP_DEBUG=true` → gin DebugMode；不再有 `HTTP_MODE`/test 模式 |
 | 可信代理 | `HTTP_TRUSTED_PROXIES` 默认空（不信任代理），与 gin `SetTrustedProxies` 对应 |
-| HTTP 配置键 | `HTTP_HOST`、`HTTP_PORT`、`HTTP_READ_HEADER_TIMEOUT`、`HTTP_IDLE_TIMEOUT`、`HTTP_SHUTDOWN_TIMEOUT`、`HTTP_TRUSTED_PROXIES`（监听地址由 `HTTP_HOST` + `HTTP_PORT` 拼接，不再使用 `HTTP_ADDR`；调试读全局 `APP_DEBUG`，无 `HTTP_MODE`） |
+| HTTP 配置键 | `HTTP_HOST`、`HTTP_PORT`、`HTTP_READ_HEADER_TIMEOUT`（10s）、`HTTP_READ_TIMEOUT`（30s）、`HTTP_IDLE_TIMEOUT`（2m）、`HTTP_SHUTDOWN_TIMEOUT`（10s）、`HTTP_BODY_LIMIT`（1048576 字节，`0` 禁用）、`HTTP_TRUSTED_PROXIES`（监听地址由 `HTTP_HOST` + `HTTP_PORT` 拼接，不再使用 `HTTP_ADDR`；调试读全局 `APP_DEBUG`，无 `HTTP_MODE`；四个超时键 `0`/负值记错回退默认） |
 | CORS | 第三方 `github.com/gin-contrib/cors` 实现，`web.CORS(CORSConfig)` 薄封装并返回 `(gin.HandlerFunc, error)`；配置键 `CORS_ALLOWED_ORIGINS`（默认空=关闭）、`CORS_ALLOWED_METHODS`、`CORS_ALLOWED_HEADERS`、`CORS_EXPOSED_HEADERS`、`CORS_ALLOW_CREDENTIALS`、`CORS_MAX_AGE`、`CORS_ALLOW_WILDCARD`；`Validate`/`CORS` 校验冲突；不自定义实现 CORS 协议 |

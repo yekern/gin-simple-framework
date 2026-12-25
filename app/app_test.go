@@ -418,6 +418,132 @@ func TestServerUsesConfiguredLogger(t *testing.T) {
 	}
 }
 
+func TestDefaultHTTPProtection(t *testing.T) {
+	ctx := context.Background()
+
+	type recordedCall struct {
+		called atomic.Bool
+	}
+	newApp := func(t *testing.T, values map[string]string) (*App, *recordedCall) {
+		t.Helper()
+		calls := &recordedCall{}
+		application, err := New(ctx, Options{
+			Env: newAppTestEnv(t, values),
+			Routes: func(r *routing.Engine, _ *App) error {
+				r.POST("/echo", func(c *web.Context) (any, error) {
+					calls.called.Store(true)
+					var payload map[string]any
+					if err := c.ShouldBindJSON(&payload); err != nil {
+						return nil, err
+					}
+					return payload, nil
+				})
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		t.Cleanup(func() {
+			if err := application.Close(); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+		})
+		return application, calls
+	}
+
+	postJSON := func(t *testing.T, application *App, body string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/echo", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		application.Engine.ServeHTTP(rec, req)
+		var envelope struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+			t.Fatalf("decode response %q: %v", rec.Body.String(), err)
+		}
+		return envelope.Code, envelope.Msg
+	}
+
+	t.Run("defaults apply read timeout and 1MiB body limit", func(t *testing.T) {
+		application, calls := newApp(t, nil)
+		if application.Server.ReadHeaderTimeout != 10*time.Second ||
+			application.Server.ReadTimeout != 30*time.Second ||
+			application.Server.IdleTimeout != 2*time.Minute {
+			t.Fatalf("server timeouts = header=%s read=%s idle=%s",
+				application.Server.ReadHeaderTimeout, application.Server.ReadTimeout, application.Server.IdleTimeout)
+		}
+		bodyOfSize := func(size int) string {
+			const prefix, suffix = `{"name":"`, `"}`
+			return prefix + strings.Repeat("a", size-len(prefix)-len(suffix)) + suffix
+		}
+		if code, msg := postJSON(t, application, `{"name":"ok"}`); code != 0 || msg != "success" {
+			t.Fatalf("small body response = %d %q", code, msg)
+		}
+		if code, msg := postJSON(t, application, bodyOfSize(1048576)); code != 0 || msg != "success" {
+			t.Fatalf("exact 1MiB body response = %d %q", code, msg)
+		}
+		calls.called.Store(false)
+		if code, _ := postJSON(t, application, bodyOfSize(1048577)); code != 41300 {
+			t.Fatalf("oversized body code = %d, want 41300", code)
+		}
+		if calls.called.Load() {
+			t.Fatal("handler ran for oversized body")
+		}
+	})
+
+	t.Run("explicit HTTP_BODY_LIMIT and HTTP_READ_TIMEOUT", func(t *testing.T) {
+		application, calls := newApp(t, map[string]string{
+			"HTTP_BODY_LIMIT":   "16",
+			"HTTP_READ_TIMEOUT": "45s",
+		})
+		if application.Server.ReadTimeout != 45*time.Second {
+			t.Fatalf("ReadTimeout = %s, want 45s", application.Server.ReadTimeout)
+		}
+		if code, _ := postJSON(t, application, `{"name":"0123456789"}`); code != 41300 {
+			t.Fatalf("oversized body code = %d, want 41300", code)
+		}
+		if calls.called.Load() {
+			t.Fatal("handler ran for oversized body")
+		}
+		if code, msg := postJSON(t, application, `{"a":1}`); code != 0 || msg != "success" {
+			t.Fatalf("small body response = %d %q", code, msg)
+		}
+	})
+
+	t.Run("HTTP_BODY_LIMIT=0 disables the limit", func(t *testing.T) {
+		application, _ := newApp(t, map[string]string{"HTTP_BODY_LIMIT": "0"})
+		const prefix, suffix = `{"name":"`, `"}`
+		big := prefix + strings.Repeat("a", 1048577-len(prefix)-len(suffix)) + suffix
+		if code, msg := postJSON(t, application, big); code != 0 || msg != "success" {
+			t.Fatalf("response with disabled limit = %d %q", code, msg)
+		}
+	})
+
+	t.Run("non-positive timeouts and invalid body limit fail startup", func(t *testing.T) {
+		cases := []struct{ key, value string }{
+			{"HTTP_READ_TIMEOUT", "0s"},
+			{"HTTP_READ_TIMEOUT", "-1s"},
+			{"HTTP_READ_HEADER_TIMEOUT", "0"},
+			{"HTTP_IDLE_TIMEOUT", "-1m"},
+			{"HTTP_SHUTDOWN_TIMEOUT", "0s"},
+			{"HTTP_BODY_LIMIT", "-1"},
+			{"HTTP_BODY_LIMIT", "bad"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+				_, err := New(ctx, Options{Env: newAppTestEnv(t, map[string]string{tc.key: tc.value})})
+				if err == nil || !strings.Contains(err.Error(), tc.key) {
+					t.Fatalf("error = %v, want %s", err, tc.key)
+				}
+			})
+		}
+	})
+}
+
 func TestModulesAssembly(t *testing.T) {
 	ctx := context.Background()
 

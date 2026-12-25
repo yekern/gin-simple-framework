@@ -227,7 +227,7 @@ gsf build --version v1.2.3 -o dist/myapp    # 显式版本与输出路径（-o �
 ## 配置说明
 
 - **加载顺序**：真实环境变量优先于 `.env`；`NewEnv` 传入多个文件时后传覆盖先传，文件不存在忽略。**显式空串算已设置**。
-- **错误聚合**：所有配置错误在启动时一次检查 `env.Err()`；错误消息只含键名与原因，不输出配置值。
+- **错误聚合**：校验分两阶段：解析与 `ConfigFromEnv` 语义错误进入 `env.Err()`（启动时检查；`CORS_*` 语义错误在调用 `Options.Packages` 与装配模块前失败），其余 `Open`/`New`/`Validate` 语义错误由对应组件返回并导致启动失败或首次使用返回；错误消息只含键名与原因，不输出配置值。
 - **类型格式**：`bool`、`int`、Go `duration`（如 `500ms`、`2m`、`1h`，**没有 `d` 单位**）、逗号分隔 `list`。
 - **全局配置**：`APP_NAME`、`APP_ENV`、`APP_DEBUG`（唯一调试开关）、`APP_TIMEZONE`（默认 `Asia/Shanghai`）、`APP_LOCALE`、`APP_FALLBACK_LOCALE`；`LOG_LEVEL` 不随 `APP_DEBUG` 改变。
 - **模块装配**：核心模块（config / logging / i18n / validation / web / console / schedule）始终装配；可选模块由 `app.Options.Modules` 显式启用，未启用时不读取、不校验对应 env：
@@ -322,12 +322,18 @@ gsf build --version v1.2.3 -o dist/myapp    # 显式版本与输出路径（-o �
 go build ./examples/...
 go build -o /dev/null ./cmd/gsf
 go test -count=1 ./...
-go test -race -count=1 ./logging ./i18n ./redis ./cache ./queue ./schedule ./auth
-CGO_ENABLED=0 go test -count=1 ./database ./queue ./auth
+go test -race -count=1 ./logging ./i18n ./redis ./cache ./queue ./schedule ./auth ./validation ./database ./scaffold ./app ./session ./view ./notification ./event ./websocket ./captcha ./httpclient ./policy
+CGO_ENABLED=0 go test -count=1 ./database ./queue ./auth ./cache ./session ./console/commands ./scaffold
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...
 go vet ./...
 test -z "$(gofmt -l .)"
+test -s CHANGELOG.md
+! grep -l '^> 状态：草稿' docs/*.md
+# 文档链接检查：执行 docs/tasks.md §6 的 python3 命令（输出 [] 且退出 0）
+go test -count=1 ./examples/...
 ```
+
+门禁命令与 [`docs/tasks.md`](docs/tasks.md) §6 保持一致；文档链接检查、草稿检查与 `CHANGELOG.md` 非空检查是提交/发布前必过项。
 
 需要真实外部依赖的集成测试（`TEST_MYSQL_DSN`、`TEST_POSTGRES_DSN`、`TEST_REDIS_SENTINEL_ADDRS`/`TEST_REDIS_CLUSTER_ADDRS`、`TEST_S3_*`）在环境变量未设置时明确 `SKIP`，不会伪造通过。
 

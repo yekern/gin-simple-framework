@@ -146,12 +146,12 @@ func (c *Client) CloseIdleConnections()
 
 ### 请求与响应
 
-- URL 必须是绝对地址（含 scheme 与 host）；非法或相对 `rawURL` 返回错误（展示 URL 为 `<invalid-url>`）；`ctx` 为 nil 时按 `context.Background()` 处理；`nil` Client/`nil` Request 的发送调用返回错误（不 panic、不发请求，构建器行为见「并发、TLS 与生命周期」）。
+- URL 必须是绝对地址（含 scheme 与 host）；非法或相对 `rawURL` 返回错误（展示 URL 为 `<invalid-url>`；`url.Parse` 失败时错误链中的 `*url.Error.URL` 也做文本脱敏，移除 userinfo、query 与 fragment，保留 `errors.Is/As` 识别原始 `*url.Error` 与其 `Err`）；`ctx` 为 nil 时按 `context.Background()` 处理；`nil` Client/`nil` Request 的发送调用返回错误（不 panic、不发请求，构建器行为见「并发、TLS 与生命周期」）。
 - JSON 便捷方法：`body != nil` 时 `json.Marshal` 并以 `Content-Type: application/json` 发送（`Get`/`Delete` 无请求体）；`result == nil` 时丢弃响应体；2xx 空响应体视为成功（不修改 `result`）；非空则 `json.Unmarshal` 到 `result`，序列化/解码失败返回包装错误（含 method 与展示 URL）。
 - `Request` 构建器：`Header` 为 Set 语义（同名覆盖）；`Query` 追加参数（保留 URL 原有 query）；`JSON` 与 `Body` 互斥，后调用者生效；`Body` 不自动设置 `Content-Type`；未设置任何 body 时不发送请求体。
 - 非 2xx：返回 `*Error`（`Method`、展示 `URL`、`StatusCode`、`Status`、截断 `Body`）；`Body` 为 UTF-8 安全摘要：保留前 512 rune，发生截断时追加 `...`（总长最多 515 rune）；`Error()` 格式 `httpclient: <METHOD> <URL>: <STATUS>: <BODY>`。
 - 响应体不设大小上限，完整读入内存（供 JSON 解码）；需要流式/大文件下载时用 `HTTPClient()` 自行处理。
-- 展示 URL（用于 `Error.URL`、错误文本与日志）：解析失败返回 `<invalid-url>`；成功则去掉 userinfo、query 与 fragment，只保留 `scheme://host/path`，避免把 URL 中的 token/query 带进日志；底层 `*url.Error` 中的 URL 在返回错误前同样替换为展示 URL（保留 `errors.Is/As` 链）。
+- 展示 URL（用于 `Error.URL`、错误文本与日志）：解析失败返回 `<invalid-url>`；成功则去掉 userinfo、query 与 fragment，只保留 `scheme://host/path`，避免把 URL 中的 token/query 带进日志；底层 `*url.Error` 中的 URL 在返回错误前同样替换为展示 URL（保留 `errors.Is/As` 链）；`url.Parse` 本身失败时无法构造 `*url.URL`，`*url.Error.URL` 以文本方式移除 userinfo、query 与 fragment（如 `http://[::1]bad?token=secret` → `http://[::1]bad`），不把原始 query 带进错误。
 
 ### 日志
 
@@ -207,6 +207,7 @@ httpclient/
 |---|---|---|
 | JSON 便捷方法 | GET/POST/PUT/PATCH/DELETE：请求自动 JSON 编码 + `Content-Type: application/json`、2xx 自动解码、空响应成功、`result=nil` 丢弃响应体；非 2xx 返回 `*httpclient.Error`（Method/展示 URL/StatusCode/Status/Body 保留前 512 rune、截断追加 `...`）；JSON 序列化/解码失败返回包装错误 | `go test -count=1 -v ./httpclient -run '^TestJSON$'` |
 | 请求构建器 | `NewRequest` + `Header`（覆盖同名头）/`Query`（追加并保留原 query）/`JSON`/`Body`（互斥，后者生效）/`Do`；`Body` 不自动设置 `Content-Type`；`nil` Client `NewRequest` 返回非 nil 空构建器（链式方法 no-op、`Do` 返回错误）；`nil` Request 链式方法 no-op、`Do` 返回错误；非法/相对 URL 返回错误 | `go test -count=1 -v ./httpclient -run '^TestRequest$'` |
+| 非法 URL 脱敏 | `Get` 与 `Request.Do` 传 `http://[::1]bad?token=secret` 返回错误不含 `token=secret`；`errors.As` 仍识别 `*url.Error` 且其 `URL` 已移除 query（`http://[::1]bad`），`errors.Is(err, ue.Err)` 成立；带 userinfo/fragment 时同样不泄露 | `go test -count=1 -v ./httpclient -run '^TestInvalidURLSanitized$'` |
 | 重试 | `WithRetry(n)>0` 时 GET/HEAD/PUT/DELETE 对 408/429/5xx 与可重试传输错误按退避重试至 n 次；POST/PATCH 不重试；`WithRetry(0)` 单次；JSON body 可重放；不可重放 `Body(io.Reader)` 只发送一次；ctx 取消/超时停止；退避上限 2s | `go test -count=1 -v ./httpclient -run '^TestRetry$'` |
 | 超时 | 默认 10s；`WithTimeout` 总超时覆盖全部重试；调用方更短 deadline 保留；`WithTimeout(<=0)` 保持默认；ctx 取消立即返回；`nil` ctx 按 Background | `go test -count=1 -v ./httpclient -run '^TestTimeout$'` |
 | 日志 | 每次尝试 debug 记录 method/展示 URL/status/duration/attempt，失败带脱敏 err；不记录请求头/请求体/响应体；query、userinfo、fragment 不出现在日志与错误中；`WithLogger(nil)` 回退 `slog.Default()` | `go test -count=1 -v ./httpclient -run '^TestLogging$'` |

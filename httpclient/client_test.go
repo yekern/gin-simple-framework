@@ -446,6 +446,110 @@ func TestJSON(t *testing.T) {
 	})
 }
 
+func TestInvalidURLSanitized(t *testing.T) {
+	const rawURL = "http://[::1]bad?token=secret"
+
+	check := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("expected invalid URL error")
+		}
+		if strings.Contains(err.Error(), "token=secret") || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("error leaks query token: %v", err)
+		}
+		var ue *url.Error
+		if !errors.As(err, &ue) {
+			t.Fatalf("error = %v, want *url.Error in chain", err)
+		}
+		if ue.URL != "http://[::1]bad" {
+			t.Fatalf("*url.Error.URL = %q, want %q", ue.URL, "http://[::1]bad")
+		}
+		if !errors.Is(err, ue.Err) {
+			t.Fatalf("errors.Is(err, *url.Error.Err) = false for %v", err)
+		}
+	}
+
+	t.Run("Get", func(t *testing.T) {
+		c := newTestClient(t)
+		check(t, c.Get(context.Background(), rawURL, nil))
+	})
+
+	t.Run("Request.Do", func(t *testing.T) {
+		c := newTestClient(t)
+		check(t, c.NewRequest(context.Background(), http.MethodGet, rawURL).Do(nil))
+	})
+
+	t.Run("strips userinfo and fragment too", func(t *testing.T) {
+		raw := "http://alice:topsecret@[::1]bad?token=secret#frag"
+		check := func(t *testing.T, err error) {
+			t.Helper()
+			if err == nil {
+				t.Fatal("expected invalid URL error")
+			}
+			for _, secret := range []string{"alice", "topsecret", "token=secret", "frag"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Fatalf("error leaks %q: %v", secret, err)
+				}
+			}
+			var ue *url.Error
+			if !errors.As(err, &ue) {
+				t.Fatalf("error = %v, want *url.Error in chain", err)
+			}
+			if ue.URL != "http://[::1]bad" {
+				t.Fatalf("*url.Error.URL = %q, want %q", ue.URL, "http://[::1]bad")
+			}
+		}
+		c := newTestClient(t)
+		check(t, c.Get(context.Background(), raw, nil))
+		check(t, c.NewRequest(context.Background(), http.MethodGet, raw).Do(nil))
+	})
+
+	t.Run("strips userinfo in scheme-relative URL", func(t *testing.T) {
+		raw := "//alice:topsecret@[::1]bad?token=secret#frag"
+		check := func(t *testing.T, err error) {
+			t.Helper()
+			if err == nil {
+				t.Fatal("expected invalid URL error")
+			}
+			for _, secret := range []string{"alice", "topsecret", "token=secret", "frag"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Fatalf("error leaks %q: %v", secret, err)
+				}
+			}
+			var ue *url.Error
+			if !errors.As(err, &ue) {
+				t.Fatalf("error = %v, want *url.Error in chain", err)
+			}
+			if ue.URL != "//[::1]bad" {
+				t.Fatalf("*url.Error.URL = %q, want %q", ue.URL, "//[::1]bad")
+			}
+		}
+		c := newTestClient(t)
+		check(t, c.Get(context.Background(), raw, nil))
+		check(t, c.NewRequest(context.Background(), http.MethodGet, raw).Do(nil))
+	})
+
+	t.Run("strips userinfo after leading whitespace", func(t *testing.T) {
+		raw := "\n//alice:topsecret@[::1]bad?token=secret#frag"
+		err := newTestClient(t).Get(context.Background(), raw, nil)
+		if err == nil {
+			t.Fatal("expected invalid URL error")
+		}
+		for _, secret := range []string{"alice", "topsecret", "token=secret", "frag"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Fatalf("error leaks %q: %v", secret, err)
+			}
+		}
+		var ue *url.Error
+		if !errors.As(err, &ue) {
+			t.Fatalf("error = %v, want *url.Error in chain", err)
+		}
+		if ue.URL != "//[::1]bad" {
+			t.Fatalf("*url.Error.URL = %q, want %q", ue.URL, "//[::1]bad")
+		}
+	})
+}
+
 func TestLogging(t *testing.T) {
 	t.Run("success logs debug record without secrets", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -371,7 +372,7 @@ func waitRetry(ctx context.Context, retry int) error {
 func parseAbsoluteURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("parse URL: %w", err)
+		return nil, fmt.Errorf("parse URL: %w", sanitizeParseError(err, raw))
 	}
 	if u.Scheme == "" || u.Host == "" {
 		return nil, errors.New("URL must be absolute with scheme and host")
@@ -424,6 +425,49 @@ func sanitizeError(err error) error {
 		return &clone
 	}
 	return err
+}
+
+// sanitizeParseError replaces the raw URL on a url.Parse *url.Error with its
+// redacted text form before a *url.URL can be built, so query, userinfo and
+// fragment never appear in the returned error while errors.Is/As still reach
+// the original *url.Error and its Err.
+func sanitizeParseError(err error, raw string) error {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue != nil {
+		clone := *ue
+		clone.URL = redactRawURL(raw)
+		if ue.Err != nil {
+			clone.Err = sanitizeError(ue.Err)
+		}
+		return &clone
+	}
+	return err
+}
+
+// redactRawURL textually removes query, fragment and userinfo from a raw URL
+// string that failed url.Parse.
+func redactRawURL(raw string) string {
+	s := raw
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.TrimLeftFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f })
+	var prefix, rest string
+	if strings.HasPrefix(s, "//") {
+		prefix, rest = "//", s[2:]
+	} else if i := strings.Index(s, "://"); i >= 0 {
+		prefix, rest = s[:i+3], s[i+3:]
+	} else {
+		return s
+	}
+	authority, tail := rest, ""
+	if j := strings.IndexByte(rest, '/'); j >= 0 {
+		authority, tail = rest[:j], rest[j:]
+	}
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		authority = authority[at+1:]
+	}
+	return prefix + authority + tail
 }
 
 // bodySnippet keeps the first 512 runes and appends "..." when truncated.

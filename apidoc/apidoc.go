@@ -4,6 +4,8 @@
 package apidoc
 
 import (
+	"errors"
+
 	"github.com/yekern/gin-simple-framework/apidoc/internal/openapi"
 	"github.com/yekern/gin-simple-framework/routing"
 )
@@ -11,8 +13,20 @@ import (
 // OpenAPIVersion is the OpenAPI specification version emitted by Generate.
 const OpenAPIVersion = openapi.OpenAPIVersion
 
-// Options configures the generated OpenAPI document.
-type Options = openapi.Options
+// Options configures the generated OpenAPI document. When Docs is empty the
+// single-document fields configure one document; when Docs is non-empty every
+// document is configured by its Doc entry and the single-document fields must
+// stay empty.
+type Options struct {
+	Title           string
+	Version         string
+	Description     string
+	BaseURL         string
+	IncludePrefixes []string
+	ExcludePrefixes []string
+	SecuritySchemes map[string]SecurityScheme
+	Docs            []Doc
+}
 
 // SecurityScheme describes a security scheme referenced by route metadata.
 type SecurityScheme = openapi.SecurityScheme
@@ -50,10 +64,15 @@ type Response = openapi.Response
 // Components is the OpenAPI components object.
 type Components = openapi.Components
 
-// Generate builds an OpenAPI 3.0 document from route metadata. Raw routes,
-// Hidden routes, and ANY routes are omitted.
+// Generate builds an OpenAPI 3.0 document from route metadata for a
+// single-document Options. Raw routes, Hidden routes, and ANY routes are
+// omitted. Options with Docs set are multi-document and must be generated
+// through Mount or Command.
 func Generate(routes []routing.RouteInfo, opts Options) (*Document, error) {
-	return openapi.Generate(routes, opts)
+	if multiDocMode(opts) {
+		return nil, errors.New("apidoc: Generate handles a single document; Options.Docs requires Mount or Command")
+	}
+	return openapi.Generate(routes, opts.toOpenAPI())
 }
 
 // MarshalJSON renders indented OpenAPI JSON suitable for files or HTTP.

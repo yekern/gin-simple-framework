@@ -8,7 +8,7 @@
 > captcha/apidoc 规划审查：[`reviews/2026-12-24-captcha-apidoc-plan/review.md`](reviews/2026-12-24-captcha-apidoc-plan/review.md)
 > policy 规划审查：[`reviews/2026-12-25-policy-plan/review.md`](reviews/2026-12-25-policy-plan/review.md)
 > 生产就绪复核：[`reviews/2026-12-25-production-readiness-recheck/review.md`](reviews/2026-12-25-production-readiness-recheck/review.md)
-> 当前阶段：无进行中/待开始阶段；阶段 0–40（T01–T186、T202、T203、T204、T205）已全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：阶段 0–40（T01–T186、T202、T203、T204、T205）已全部完成并归档；阶段 41 apidoc 多文档（T206–T209）进行中（设计 [`apidoc.md`](apidoc.md)「多文档（已确认）」已按默认决策确认；T206 已完成，T207–T209 待开始）；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > websocket 审查整改：T136–T146 已完成并迁入归档；P1-1、P2-1～P2-3 已修复
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
@@ -52,7 +52,7 @@
 
 已完成阶段记录：阶段 0–36（T01–T186）生产就绪整改等全部历史阶段；阶段 37 routing 路由权限码（T202，2026-12-25）；阶段 38 routing 组级文档隐藏与 apidoc 路由过滤（T203，2026-12-25）；阶段 39 apidoc 二进制响应与可选请求体（T204，2026-12-25）；阶段 40 captcha 图片验证码可读字体与干扰参数（T205，2026-12-25）。
 
-当前无进行中/待开始阶段；后续新需求先确认设计文档，再追加到 §4（完成后整段迁入归档）。
+进行中阶段：阶段 41 apidoc 多文档（T206–T209），设计见 [`apidoc.md`](apidoc.md)「多文档（已确认）」（2026-12-25 按默认决策确认 Q-12～Q-17）；按 T206→T209 顺序执行，阶段完成后整段迁入归档。
 
 ## 4. 任务清单
 
@@ -64,9 +64,22 @@
 
 阶段全部完成后，把该阶段的标题、说明与任务表整段迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，§3 只保留一行完成记录。
 
-当前无待开始/进行中任务；以下保留阶段 36 暂缓事项（预留未来任务编号）与不纳入说明，供后续立项参考。
+进行中阶段：阶段 41 apidoc 多文档（T206–T209，设计已确认）；以下保留阶段 36 暂缓事项（预留未来任务编号）与不纳入说明，供后续立项参考。
 
-#### 阶段 36 暂缓事项（预留未来任务编号）
+### 阶段 41：apidoc 多文档（API 分组与 Scalar 切换，T206–T209）
+
+> 设计：[`apidoc.md`](apidoc.md)「多文档（已确认）」（2026-12-25 按默认决策确认 Q-12～Q-17）
+> 范围：多份 OpenAPI 文档 + 单个 Scalar 页面用 `sources` 在左上角切换；单文档行为、`API_DOCS_*` 键与 scaffold 不变；不升级 Scalar bundle、不新增第三方依赖、不做版本化 spec。
+> 状态：T206 `已完成`，T207–T209 `待开始`。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T206 | 多文档配置与生成核心：`apidoc.Options` 改为 `apidoc` 包自有 struct 并新增 `Docs []Doc`（`Doc` 扁平字段：`Slug` 必填唯一且以小写字母开头、`Title` 空默认 Slug、`Version` 空默认 `dev`、`Description`/`BaseURL`/`IncludePrefixes`/`ExcludePrefixes`/`SecuritySchemes`）；`len(Docs)==0` 单文档现状不变，非空即多文档；单文档顶层字段与 `Docs` 混用报错；`Generate` 遇到非空 `Docs` 报错；多文档逐份按 `Doc` 配置调用单文档生成（独立 info/security/过滤/operationId）；空文档与文档间路由重叠允许；`internal/openapi` 不承载多文档编排。 | `apidoc/apidoc.go`、`apidoc/multi.go`、`apidoc/*_test.go` | 无 | `go test -count=1 -v ./apidoc -run '^(TestMultiDocOptions\|TestMultiDocGenerate)$'`；回归 `go test -count=1 -v ./apidoc -run '^(TestGenerate\|TestGenerateRouteFilters\|TestOperationID)$'` | 已完成 |
+| T207 | 多文档运行时挂载与 Scalar 切换：`Mount` 在多文档模式按 `Config.SpecPath` 推导（去尾部 `/`、去 `.json` 后缀、追加 `/<slug>.json`）并注册每份隐藏原始 GET spec；每份独立 `sync.Once` 缓存，生成失败记 error 日志（含 `doc=<slug>`）并返回 500，不影响其他文档；`Config.Path` 与任一 spec 路径冲突在 `Mount` 报错；`UI=scalar` 时同一 `Config.Path` 页面用 `<script id="api-reference" data-configuration="...">` 输出 `sources: [{url,title,slug}]`（声明顺序即切换顺序，第一份默认，页面 `<title>` 固定 `API Documentation`）；`UI=none` 只注册全部 spec；新增 `ScalarSource` 与 `ScalarSourcesHTML(sources, scalarJSURL, title)`（空 sources/空 URL/空 JS URL 报错、空标题回退 `API Documentation`、html/template 转义），`ScalarHTML` 与单文档页面不变。 | `apidoc/mount.go`、`apidoc/scalar.go`、`apidoc/config.go`（如需路径推导/校验）、`apidoc/*_test.go` | T206 | `go test -count=1 -v ./apidoc -run '^(TestScalarSourcesHTML\|TestMultiDocMount)$'`；回归 `go test -count=1 -v ./apidoc -run '^(TestConfig\|TestScalarHTML\|TestMount)$'` | 待开始 |
+| T208 | 多文档 CLI 与 app 装配：`docs:generate` 新增 `--doc <slug>`；多文档带 `--doc` 时与单文档一样写 stdout 或 `--out <file>`；不带 `--doc` 时 `--out` 视为目录，先全部生成再逐份写 `<dir>/<slug>.json`（自动建目录，任一文档失败不产生部分文件）；未知 slug、多文档缺 `--out` 且无 `--doc`、单文档传 `--doc` 均报错；`--format` 仍仅 `json`；先 `engine.Build()`。`app.Options.Modules.APIDoc` 传多文档 `Options` 时无需 app 生产代码改动：挂载全部 spec 与切换页、注册同一个 `docs:generate`。 | `apidoc/command.go`、`apidoc/command_test.go`、`app/app_test.go` | T206、T207 | `go test -count=1 -v ./apidoc -run '^TestDocsGenerate'`；`go test -count=1 -v ./app -run '^TestAPIDocAssembly$'` | 待开始 |
+| T209 | 示例与文档收尾：`examples/apidoc` 演示管理后台与 C 端两份文档（按 `IncludePrefixes` 分流，各自标题/安全方案），`/docs` 可左上角切换；`docs/apidoc.md` 页面顶栏与多文档章节状态改 `已实现`、验收表头改「验收」并回填实际结果，同步「类型与 API」（合并 `Options.Docs`/`Doc`/`ScalarSource`/`ScalarSourcesHTML`/`Generate` 多文档报错与 `Mount`/`Command` 多文档说明，移除多文档指向说明）、「文件布局」（新增 `multi.go`，更新 `scalar.go`/`command.go`）与「实现来源」（`Options` 不再仅为别名；Scalar 多文档渲染）；`docs/manual/apidoc.md` 增「多文档」用法；`docs/configuration.md` 注明多文档模式下 `API_DOCS_SPEC_PATH` 作为推导基路径；`docs/README.md` 索引行同步；`CHANGELOG.md` 1.34.0（含升级须知：多文档 spec 路径推导、Scalar 页面改用 `data-configuration`）；阶段 41 任务表迁入 `docs/archive/tasks-completed.md` 并更新 §3/§7。 | `examples/apidoc/**`、`docs/apidoc.md`、`docs/manual/apidoc.md`、`docs/configuration.md`、`docs/README.md`、`CHANGELOG.md`、`docs/tasks.md`、`docs/archive/tasks-completed.md` | T206–T208 | `go test -count=1 -v ./apidoc -run '^(TestMultiDocOptions\|TestMultiDocGenerate\|TestScalarSourcesHTML\|TestMultiDocMount\|TestDocsGenerate)$'`；`go test -count=1 -v ./app -run '^TestAPIDocAssembly$'`；`go build -o /dev/null ./examples/apidoc`；`go vet ./apidoc ./app ./examples/apidoc`；`test -z "$(gofmt -l apidoc app examples/apidoc)"`；`docs/tasks.md` §6 文档链接检查；`! grep -l '^> 状态：草稿' docs/*.md` | 待开始 |
+
+### 阶段 36 暂缓事项（预留未来任务编号）
 
 | 预留 ID | 事项 | 暂缓原因 |
 |---|---|---|
@@ -86,7 +99,7 @@
 | T200 | 健康检查/就绪探针、指标与部署运维手册 | P3 路线图功能缺口；需产品确认范围与暴露面 |
 | T201 | 真实 MySQL/PostgreSQL/Redis Sentinel/Cluster/S3 集成验证与 `govulncheck` 依赖扫描 | 需要外部环境与网络；本轮未覆盖，留待发布前专项 |
 
-#### 阶段 36 不纳入说明（不重开/非缺陷）
+### 阶段 36 不纳入说明（不重开/非缺陷）
 
 - 不重开 T01–T172 已完成任务；T184 是模板 seeder 幂等的新缺陷修复（T161 仅修复 `examples/database/main.go` 首次运行碰撞并已记录重复运行限制），T185/T186 是规则与文档同步。
 - 复核确认为设计取舍/文档化边界、不作为缺陷立项：H-02 内存 store 惰性过期、H-04 `.env.example` 本地调试默认、M-14 `httpclient` 不设响应体上限、M-16 的 HTTP 200 封套、Cookie `Secure=false` 默认、apidoc 无内置认证/CDN、notification 无自动清理、`RetryDeadLetters` 至少一次重复、event 监听不 recover、schedule overlap 续租仅 warn、filesystem symlink 不检测、migrations 无并发锁；以上仅在 T186 补充必要文档提醒，不改自动行为。
@@ -148,6 +161,7 @@ go test -count=1 ./examples/...
 
 ## 7. 当前进度
 
+- 阶段 41 apidoc 多文档（T206–T209）进行中（2026-12-25 按默认决策确认 Q-12～Q-17）：T206 已完成——`apidoc.Options` 改为包自有 struct 并新增 `Docs []Doc`，多文档模式校验（顶层字段混用、`Slug` 规则与唯一性、`Title` 默认 Slug、`Version` 默认 dev）与按文档独立生成（`TestMultiDocOptions`/`TestMultiDocGenerate` 通过）；T207–T209 待开始：多文档 `Mount`/Scalar `sources` 切换、`docs:generate` `--doc`/目录导出、示例与文档收尾；设计见 [`apidoc.md`](apidoc.md)「多文档（已确认）」。
 - 阶段 40 captcha 图片验证码可读字体与干扰参数（T205）已完成并归档（2026-12-25）：`digit`/`char`/`math` 改用内嵌 `wqy-microhei.ttc` 字体（digit 使用完整 `0-9` 字符集，避开缺少 `5` 的 `base64Captcha.TxtNumbers`；去除像素字体、80 噪点与强制贯穿线）；`Config` 新增 `NoiseCount`（`CAPTCHA_NOISE_COUNT`，默认 0）与 `Lines`（`CAPTCHA_LINES`，默认 none）；`examples/captcha/.env.example`、`docs/captcha.md`、`docs/manual/captcha.md`、`docs/configuration.md` 同步；验收 `TestConfig`、`TestImage` 与示例构建通过；任务表迁入 `docs/archive/tasks-completed.md`，`CHANGELOG.md` 1.33.0。
 - 阶段 39 apidoc 二进制响应与可选请求体（T204）已完成并归档（2026-12-25）：`Route.ResponseBinary`/`RouteResponseDoc.MediaType` 生成原始二进制 200 响应；`Route.RequestOptional`/`RouteDocs.RequestOptional` 生成可选 JSON 请求体；`examples/apidoc` 新增 CSV 导出与可选搜索请求示例；`docs/apidoc.md`、`docs/routing.md` 与手册同步；验收 `TestGenerateBinaryAndOptionalRequest`、`TestRouteDocs` 与示例构建通过；任务表迁入 `docs/archive/tasks-completed.md`，`CHANGELOG.md` 1.32.0。
 - 阶段 38 routing 组级文档隐藏与 apidoc 路由过滤（T203）已完成并归档（2026-12-25）：`RouterGroup.Hidden()`/`Engine.Hidden()` 派生组、子组继承，`Routes()` 合并进 `RouteInfo.Docs.Hidden`；`apidoc.Options` 新增 `IncludePrefixes`/`ExcludePrefixes`（静态前缀规范化、段边界匹配、Exclude 优先、先于 operationId 预留/元数据校验）；`examples/apidoc` 演示三种排除；`docs/apidoc.md`、`docs/routing.md` 与手册同步；验收 `TestGenerateRouteFilters`、`TestGroupHidden` 与示例构建通过；任务表迁入 `docs/archive/tasks-completed.md`，`CHANGELOG.md` 1.31.0。

@@ -1,6 +1,7 @@
 # apidoc 设计（OpenAPI 3.0 文档 + Scalar UI）
 
-> 状态：已实现｜日期：2026-12-25
+> 状态：已确认｜日期：2026-12-25
+> 多文档扩展（见下文「多文档（已确认）」）已按默认决策确认（2026-12-25），按 [`tasks.md`](tasks.md) 阶段 41（T206–T209）实现中；其余章节与现有单文档实现一致，全部完成后状态改 `已实现`
 > 用法示例：`examples/apidoc/main.go`、`examples/apidoc/.env.example`
 > 包路径：`github.com/yekern/gin-simple-framework/apidoc`；路由元数据在 `routing`；CLI 命令由 `apidoc.Command` 提供（不进入 `console/commands`；`app.Options.Modules.APIDoc` 非 nil 时由 `app` 自动注册）
 > 第三方依赖：无（仅标准库）；文档 UI 使用固定版本 Scalar standalone bundle（默认 CDN，可配站内路径）
@@ -166,6 +167,187 @@ Commands: func(a *app.App) []console.Command {
 
 完整示例见 `examples/apidoc/main.go`、`examples/apidoc/.env.example`。
 
+## 多文档（已确认）
+
+> 状态：已确认｜日期：2026-12-25
+> 确认：2026-12-25 按默认决策确认 Q-12～Q-17（见下文「多文档默认决策（已确认）」）；按 [`tasks.md`](tasks.md) 阶段 41（T206–T209）实现，完成后状态改 `已实现`、验收表头改「验收」。
+
+### 背景与问题
+
+一个应用常同时提供多个 API 面：如管理后台 `/api/admin` 与 C 端 `/api/app`。当前 `apidoc` 只能产出一份文档：
+
+- `apidoc.Options` 只有一组 `Title/Version/IncludePrefixes/ExcludePrefixes/SecuritySchemes`，`Generate` 一次只返回一个 `*Document`；
+- `Mount` 只注册一个 `Config.SpecPath` 与一个引用它的 Scalar 页面（`data-url`）；
+- `docs:generate` 只导出一份 JSON。
+
+把两个 API 面放进同一份 OpenAPI，调用方会看到无关接口，版本、安全方案与 `operationId` 命名空间也被迫共享；按 API 面拆成两个服务又违背单二进制部署模型。路由侧过滤能力（`IncludePrefixes`/`ExcludePrefixes`、组级 `Hidden()`）已经具备，缺的是多文档声明、多份 spec 端点、Scalar 切换页与 CLI 多文件导出。
+
+### Scalar 多文档能力（已核实）
+
+固定版本 `@scalar/api-reference@1.88.2` 的 standalone bundle 已内置多文档：配置 `sources: [{url, title, slug, default?}]` 后在页面左上角渲染文档切换下拉框；HTML 集成读取 `<script id="api-reference" data-configuration="...">` 中的 JSON，与现有 `data-url` 并列支持。因此无需升级 bundle、无需自定义 JS：
+
+```html
+<script id="api-reference" data-configuration='{"sources":[
+  {"url":"/openapi/admin.json","title":"管理后台 API","slug":"admin"},
+  {"url":"/openapi/app.json","title":"C 端 API","slug":"app"}
+]}'></script>
+```
+
+### 方案对比
+
+| 方案 | 做法 | 结论 |
+|---|---|---|
+| A. 多份 spec + 单个 Scalar 页（`sources`） | `Options.Docs` 声明每份文档及其过滤/信息/安全方案；每份生成独立 spec，同一 `/docs` 页面用 `sources` 列出全部文档 | **采用**：一个入口完成切换；复用现有 `Generate`、路由过滤与隐藏原始路由机制 |
+| B. 每个 API 面各 `Mount` 一次 | 每份文档独立 spec 与独立 Scalar 页 | 不采用：没有统一入口，CLI 与配置需要重复多份 |
+| C. 单份 spec 用 tag 区分 | 仍生成一份文件 | 不采用：不满足“两份文档”，版本/安全方案/导出仍耦合 |
+
+### 设计（已确认）
+
+#### 类型与用法
+
+```go
+type Options struct {
+    // 单文档模式（Docs 为空时生效，字段与现有完全一致）
+    Title           string
+    Version         string
+    Description     string
+    BaseURL         string
+    IncludePrefixes []string
+    ExcludePrefixes []string
+    SecuritySchemes map[string]SecurityScheme
+    // 多文档模式：非空时启用，以上单文档字段必须全部为零值
+    Docs            []Doc
+}
+
+type Doc struct {
+    Slug            string                    // 必填、唯一；^[a-z][a-z0-9]*(-[a-z0-9]+)*$；用于 spec 路径、Scalar slug、CLI --doc
+    Title           string                    // 空默认 Slug（下拉框可区分）
+    Version         string                    // 空默认 dev
+    Description     string
+    BaseURL         string
+    IncludePrefixes []string                  // 与单文档相同的过滤语义
+    ExcludePrefixes []string
+    SecuritySchemes map[string]SecurityScheme
+}
+```
+
+```go
+Modules: app.Modules{
+    APIDoc: &apidoc.Options{
+        Docs: []apidoc.Doc{
+            {
+                Slug: "admin", Title: "管理后台 API", Version: "1.0.0",
+                IncludePrefixes: []string{"/api/admin"},
+                SecuritySchemes: map[string]apidoc.SecurityScheme{
+                    "bearerAuth": {Type: "http", Scheme: "bearer", BearerFormat: "JWT"},
+                },
+            },
+            {
+                Slug: "app", Title: "C 端 API", Version: "1.0.0",
+                IncludePrefixes: []string{"/api/app"},
+                SecuritySchemes: map[string]apidoc.SecurityScheme{
+                    "bearerAuth": {Type: "http", Scheme: "bearer", BearerFormat: "JWT"},
+                },
+            },
+        },
+    },
+},
+```
+
+- 每份文档独立生成：`info`、`servers`、`IncludePrefixes`/`ExcludePrefixes`、`SecuritySchemes`、tags/schemas、`operationId` 命名空间互不共享；安全方案必须在所属 `Doc.SecuritySchemes` 中定义。
+- 文档间路由可以重叠（如公共登录接口同时出现在两份文档中），`operationId` 只要求文档内唯一；某份文档没有任何匹配路由时仍生成有效空文档（与单文档一致）。
+- `apidoc.Options` 由 `openapi.Options` 的类型别名改为 `apidoc` 包自有 struct（字段不变 + 新增 `Docs`），`internal/openapi.Options` 保持单文档生成器配置；对外 `apidoc.Options{...}` 字面量写法不变。
+- `Generate(routes, opts)` 只服务于单文档：`opts.Docs` 非空时返回错误；多文档由 `Mount`、`Command` 内部逐份调用同一生成逻辑。
+
+#### 模式判定与校验
+
+- `len(Options.Docs) == 0`：单文档模式，行为、路径与 Scalar 页面（`data-url`）与现有完全一致。
+- `len(Options.Docs) > 0`：多文档模式（即使只有一项也按多文档处理，后续追加文档不会改变已有 spec 路径）。
+- 多文档模式下 `Options` 的单文档字段（`Title/Version/Description/BaseURL/IncludePrefixes/ExcludePrefixes/SecuritySchemes`）任一非空值（非空字符串，或 `len>0` 的切片/map）报错，提示改到每份 `Doc` 中配置；不做顶层默认值合并。
+- `Doc.Slug` 必填且唯一，必须以小写字母开头（避免纯数字 slug 在 Scalar `sources` 对象 key 排序中被打乱顺序），只含小写字母、数字、连字符，不能以连字符结尾或连续；空、非法、重复在 `Mount`/`Command` 启动时报错。
+- `Doc.Title` 空取 `Slug`，`Doc.Version` 空取 `dev`；`Description` 去空白、`BaseURL` 去尾部 `/` 与单文档一致。
+- 不新增环境变量：`API_DOCS_*` 四键仍由 `Config` 管理；路径冲突校验（见下）在 `Mount` 时执行。
+
+#### spec 路径推导
+
+多文档模式下每份文档的 spec 路径由解析后的 `Config.SpecPath`（`API_DOCS_SPEC_PATH`，默认 `/openapi.json`）推导：去尾部 `/`、去小写 `.json` 后缀，再追加 `/<slug>.json`：
+
+| `API_DOCS_SPEC_PATH` | `slug` | spec 路径 |
+|---|---|---|
+| `/openapi.json` | `admin` | `/openapi/admin.json` |
+| `/openapi/` | `admin` | `/openapi/admin.json` |
+| `/docs/openapi.json` | `app` | `/docs/openapi/app.json` |
+| `/` | `admin` | `/admin.json` |
+
+- 不提供每文档路径覆盖；需要改变根路径时改 `API_DOCS_SPEC_PATH`。
+- 每份推导出的 spec 路径必须与 `Config.Path`（`API_DOCS_PATH`，默认 `/docs`）不同、且文档间互不相同；冲突在 `Mount` 报错（`ConfigFromEnv`/`resolveConfig` 的 `Path != SpecPath` 校验保持不变）。
+
+#### 运行时挂载与 Scalar 切换
+
+- `Mount` 在多文档模式为每份文档注册一个隐藏原始 GET 路由（各自的 spec 路径）；每份独立 `sync.Once` 懒生成与缓存，生成失败只让该 spec 返回 500 纯文本并在 error 日志中带 `component=apidoc` 与 `doc=<slug>`，不影响其他文档。
+- `UI=scalar` 时在 `Config.Path` 只注册一个 Scalar 页面：使用 `data-configuration` 输出 `{"sources":[{"url":"<spec 路径>","title":"<解析后 Title>","slug":"<Slug>"}, ...]}`，顺序与 `Docs` 一致，第一份为 Scalar 默认文档；页面 `<title>` 使用 `API Documentation`（`data-configuration` 是 JSON 属性，无法提供 JS 函数 `setPageTitle`，标签标题在会话内保持该值）。
+- `UI=none` 时只注册全部文档的 spec 路由，不注册 UI。
+- 隐藏原始路由、`Mount` 前已生效的全局/组中间件继承、`Build` 前挂载、文档端点不出现在任何自身 spec 中的约定全部不变。
+- 单文档模式仍使用 `data-url` 与解析后的 `Options.Title`（空则 `API`）。
+
+新增公开渲染函数（`ScalarHTML` 签名不变）：
+
+```go
+type ScalarSource struct {
+    URL   string // 必填
+    Title string
+    Slug  string
+}
+
+// ScalarSourcesHTML 用 data-configuration 渲染多文档 Scalar 页面。
+func ScalarSourcesHTML(sources []ScalarSource, scalarJSURL, title string) ([]byte, error)
+```
+
+- `sources` 为空或任一项 `URL` 为空报错；空 `title` 回退 `API Documentation`；空 `scalarJSURL` 报错（与 `ScalarHTML` 一致）。
+- JSON 经 `html/template` 在 HTML 属性上下文转义（标题含 `<`、`"`、`&` 不破坏页面与 JSON）；测试按浏览器解码属性值后做 JSON 解析，校验来源顺序与字段。
+- 页面仍从 `API_DOCS_SCALAR_JS_URL` 加载固定版本 bundle，不引入自定义 JS。
+
+#### CLI `docs:generate`
+
+| 场景 | 行为 |
+|---|---|
+| 单文档模式 | 现有行为不变：默认写 stdout，`--out <file>` 写文件并自动建父目录；传 `--doc` 报错 |
+| 多文档 + `--doc <slug>` | 生成指定文档：默认写 stdout，`--out <file>` 写文件；未知 slug 报错 |
+| 多文档无 `--doc` | 必须提供 `--out <dir>`：每份文档写入 `<dir>/<slug>.json`（自动建目录）；缺 `--out` 报错 |
+| `--format` | 仍只支持 `json`，其他值报错 |
+
+- 不带 `--doc` 时先完成全部文档的生成与 JSON 编码再写文件：任一份生成失败不会留下部分输出文件。
+- 执行前仍先调用 `engine.Build()`，错误透传。
+- `app.Options.Modules.APIDoc` 传入多文档 `Options` 时由 `app` 自动挂载全部 spec 与切换页并注册同一个 `docs:generate`，`app` 无需新增字段或生产代码改动。
+
+### 边界与不做（本节）
+
+- 不做版本化 spec 管理（`/v1`、`/v2` 并存）；多文档按 API 面拆分，每份文档的 `info.version` 仍可各自设置。
+- 不做每文档独立 Scalar UI 路径、独立主题/`customCss` 或自定义前端切换器。
+- 不按 tag/分组身份自动发现文档：每份 `Doc` 仍用 `IncludePrefixes`/`ExcludePrefixes` + 组级 `Hidden()` 显式划分；不新增按分组标签/身份筛选。
+- 不新增环境变量、不修改 scaffold 模板、不升级 Scalar bundle、不新增第三方依赖。
+- 不提供每文档 spec 路径覆盖。
+
+### 验收（计划）
+
+| 场景 | 预期 | 证据 |
+|---|---|---|
+| 多文档选项与生成 | `Docs` 为空保持单文档；非空即多文档；单文档字段与 `Docs` 混用报错；Slug 空/非法/重复报错；Title 默认 Slug、Version 默认 `dev`；每份文档独立过滤、info、安全方案与 operationId；重叠路由允许；空文档有效；`Generate` 遇到 `Docs` 报错 | `go test -count=1 -v ./apidoc -run '^(TestMultiDocOptions\|TestMultiDocGenerate)$'` |
+| 多文档挂载与 Scalar 切换 | 按规则推导并注册每份 spec；各 spec 返回对应文档且不出现在自身 spec；同一 `/docs` 输出 `data-configuration` 的 `sources`（顺序、title、slug、url）；`UI=none` 只注册 spec；`Config.Path` 与推导路径冲突在 `Mount` 报错；单份生成失败只影响该 spec 并记录带 `doc` 的 error 日志；中间件继承与懒缓存不变；`ScalarHTML` 行为不变 | `go test -count=1 -v ./apidoc -run '^(TestScalarSourcesHTML\|TestMultiDocMount)$'` |
+| 多文档 CLI 与 app 装配 | `--doc` 选择单份（stdout/文件）；无 `--doc` 时 `--out` 为目录写 `<slug>.json`；缺 `--out`、未知 slug、单文档传 `--doc` 报错；生成失败不产生部分文件；`Modules.APIDoc` 多文档选项挂载全部 spec 与切换页并注册 `docs:generate` | `go test -count=1 -v ./apidoc -run '^TestDocsGenerate'`；`go test -count=1 -v ./app -run '^TestAPIDocAssembly$'` |
+| 示例构建 | `examples/apidoc` 演示管理后台与 C 端两份文档及切换页，可编译 | `go build -o /dev/null ./examples/apidoc` |
+
+### 多文档默认决策（已确认）
+
+| ID | 默认决策 |
+|---|---|
+| Q-12 | 多文档 API 形状：`Options.Docs []Doc`（`Doc` 扁平字段）；`len(Docs)==0` 为单文档、非空即多文档；单文档顶层字段与 `Docs` 混用报错；`apidoc.Options` 改为包自有 struct（对外字面量不变） |
+| Q-13 | 标识与顺序：`Slug` 必填唯一且必须以小写字母开头（小写字母/数字/连字符；纯数字会被 Scalar 的对象 key 排序重排，必须拒绝）；`Title` 空默认 `Slug`、`Version` 空默认 `dev`；`Docs` 顺序即 Scalar 顺序与 CLI 顺序，第一份为默认文档；只有一份 `Doc` 也按多文档处理；允许空文档与文档间路由重叠 |
+| Q-14 | spec 路径：由 `Config.SpecPath` 去尾部 `/`、去 `.json` 后缀后追加 `/<slug>.json`；不提供每文档覆盖；与 `Config.Path` 或彼此冲突在 `Mount` 报错；不新增环境变量 |
+| Q-15 | Scalar：多文档使用 `data-configuration` 的 `sources`（`url`/`title`/`slug`），不升级 1.88.2、不写自定义 JS；页面 `<title>` 固定 `API Documentation`；新增 `ScalarSource` 与 `ScalarSourcesHTML`，`ScalarHTML` 与单文档 `data-url` 页面不变 |
+| Q-16 | CLI：新增 `--doc <slug>`；多文档无 `--doc` 时 `--out` 视为目录写 `<slug>.json`；先全部生成再写；单文档行为不变；`--doc` 仅多文档有效；未知 slug/缺 `--out` 报错 |
+| Q-17 | 运行时与错误：每份 spec 独立懒生成缓存；单份失败返回 500 并记带 `doc=<slug>` 的 error 日志，不影响其他文档；`UI=none` 注册全部 spec；`Generate` 对多文档 Options 报错；`app` 装配不新增字段/生产改动 |
+
 ## 配置（已确认）
 
 `Config` 零值字段取默认值；`ConfigFromEnv` 读取下列 `API_DOCS_*` 键：空串按默认值（不记错），非空非法值记入 `env.Err()` 并回退默认值。四个键无论 `UI` 取值都校验（`UI=none` 也校验路径与 `SCALAR_JS_URL`）。在 `app` 装配中仅当 `Options.Modules.APIDoc != nil` 时调用 `ConfigFromEnv`（缺失键取默认值；仅配置 `API_DOCS_*` 不启用）。`Mount` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，非空非法值返回含字段名的错误）。文档信息（Title/Version/Description/BaseURL/IncludePrefixes/ExcludePrefixes）与安全方案定义通过 `Options` 代码传入（`app` 装配经 `Options.Modules.APIDoc`），不读环境变量。`Logger` 为代码字段，不读环境变量，nil 用 `slog.Default()`（`app` 装配使用应用 logger）。
@@ -195,6 +377,8 @@ func ConfigFromEnv(env *config.Env) Config
 生产/内网可下载同一 pinned bundle 到生成的静态目录（如 `public/scalar/standalone.js`），把 `API_DOCS_SCALAR_JS_URL` 配成站内路径；框架不在仓库内嵌约 4.9MB JS。
 
 ## 类型与 API
+
+> 多文档扩展（`Options.Docs`/`Doc`、`ScalarSource`/`ScalarSourcesHTML`、`Generate` 对多文档报错、`Mount`/`Command` 多文档行为）见「多文档（已确认）」；阶段 41 收尾（T209）时合并回本节及「文件布局」「实现来源」。
 
 ```go
 package apidoc
@@ -408,7 +592,7 @@ apidoc/
 - 不内置 Scalar JS 资源（默认 pinned CDN；可配站内路径）；不提供静态 HTML 导出（`docs:generate` 只输出 JSON）。
 - 不自动识别文件下载/流式/WebSocket 路由：文件下载/导出用 `.ResponseBinary(desc, mediaType)` 显式声明，其余不想生成的用 `.Hidden()`；`r.Handle` 原始路由自动跳过。
 - 不做 `APP_ENV=production` 自动拒绝；生产环境是否暴露由业务控制。
-- 不做多文档/版本化 spec 管理；不支持按分组标签/身份筛选（同前缀不同分组需分别用组级 `Hidden()`）；前缀过滤不读环境变量。
+- 不做版本化 spec 管理；按 API 面拆分见「多文档（已确认）」；不支持按分组标签/身份筛选（同前缀不同分组需分别用组级 `Hidden()`）；前缀过滤不读环境变量。
 
 ## 验收
 

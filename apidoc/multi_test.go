@@ -9,6 +9,31 @@ import (
 	"github.com/yekern/gin-simple-framework/routing"
 )
 
+// generatedDoc is one generated document in a multi-document set.
+type generatedDoc struct {
+	slug  string
+	title string
+	doc   *Document
+}
+
+// generateDocs validates multi-document Options and generates every document in
+// declaration order, mirroring the production Mount/Command generation paths.
+func generateDocs(routes []routing.RouteInfo, opts Options) ([]generatedDoc, error) {
+	docs, err := resolveDocs(opts)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]generatedDoc, 0, len(docs))
+	for _, d := range docs {
+		doc, err := d.generate(routes)
+		if err != nil {
+			return nil, docError{slug: d.slug, err: err}
+		}
+		out = append(out, generatedDoc{slug: d.slug, title: d.title, doc: doc})
+	}
+	return out, nil
+}
+
 func TestMultiDocOptions(t *testing.T) {
 	t.Run("empty docs keeps single-document generation", func(t *testing.T) {
 		routes := []routing.RouteInfo{

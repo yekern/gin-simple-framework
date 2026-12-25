@@ -141,6 +141,16 @@ func validateRoutePath(path string) error {
 	return nil
 }
 
+// docSpecPath derives the spec path for one multi-document entry from the
+// configured base SpecPath: trim trailing slashes, strip a lowercase ".json"
+// suffix, then append "/<slug>.json".
+func docSpecPath(base, slug string) string {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	base = strings.TrimSuffix(base, ".json")
+	base = strings.TrimRight(base, "/")
+	return base + "/" + slug + ".json"
+}
+
 func validateScalarJSURL(raw string) error {
 	if raw == "" {
 		return errors.New("must not be empty")

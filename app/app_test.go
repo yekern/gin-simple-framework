@@ -2142,6 +2142,117 @@ func TestAPIDocAssembly(t *testing.T) {
 		}
 	})
 
+	t.Run("multi-document options mount specs and register docs:generate", func(t *testing.T) {
+		a := newApp(t, nil, Options{
+			Modules: Modules{APIDoc: &apidoc.Options{Docs: []apidoc.Doc{
+				{Slug: "admin", Title: "管理后台 API", IncludePrefixes: []string{"/api/admin"}},
+				{Slug: "app", IncludePrefixes: []string{"/api/app"}},
+			}}},
+			Routes: func(r *routing.Engine, a *App) error {
+				r.GET("/api/admin/stats", func(*web.Context) (any, error) {
+					return map[string]int{"users": 0}, nil
+				}).Name("admin.stats").Summary("Admin stats")
+				r.GET("/api/app/home", func(*web.Context) (any, error) {
+					return map[string]string{"status": "ok"}, nil
+				}).Name("app.home").Summary("App home")
+				return nil
+			},
+		})
+
+		specs := []struct {
+			path      string
+			wantTitle string
+			wantPath  string
+			notPath   string
+		}{
+			{path: "/openapi/admin.json", wantTitle: "管理后台 API", wantPath: "/api/admin/stats", notPath: "/api/app/home"},
+			{path: "/openapi/app.json", wantTitle: "app", wantPath: "/api/app/home", notPath: "/api/admin/stats"},
+		}
+		for _, tc := range specs {
+			rec := serve(t, a, tc.path)
+			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+				t.Fatalf("GET %s = %d %q", tc.path, rec.Code, rec.Header().Get("Content-Type"))
+			}
+			var doc struct {
+				Info struct {
+					Title string `json:"title"`
+				} `json:"info"`
+				Paths map[string]any `json:"paths"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+				t.Fatalf("%s JSON: %v", tc.path, err)
+			}
+			if doc.Info.Title != tc.wantTitle {
+				t.Fatalf("%s title = %q, want %q", tc.path, doc.Info.Title, tc.wantTitle)
+			}
+			if _, ok := doc.Paths[tc.wantPath]; !ok {
+				t.Fatalf("%s paths missing %s: %#v", tc.path, tc.wantPath, doc.Paths)
+			}
+			if _, ok := doc.Paths[tc.notPath]; ok {
+				t.Fatalf("%s paths includes %s: %#v", tc.path, tc.notPath, doc.Paths)
+			}
+			for _, endpoint := range []string{tc.path, "/docs"} {
+				if _, ok := doc.Paths[endpoint]; ok {
+					t.Fatalf("%s paths includes documentation endpoint %s", tc.path, endpoint)
+				}
+			}
+		}
+
+		page := serve(t, a, "/docs")
+		if page.Code != http.StatusOK {
+			t.Fatalf("GET /docs = %d %s", page.Code, page.Body.String())
+		}
+		pageBody := page.Body.String()
+		if !strings.Contains(pageBody, "data-configuration=") || strings.Contains(pageBody, "data-url=") {
+			t.Fatalf("multi-document scalar page should use data-configuration:\n%s", pageBody)
+		}
+		for _, want := range []string{"/openapi/admin.json", "/openapi/app.json", "<title>API Documentation</title>"} {
+			if !strings.Contains(pageBody, want) {
+				t.Errorf("scalar page missing %q:\n%s", want, pageBody)
+			}
+		}
+
+		var out, errOut bytes.Buffer
+		a.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
+		if err := a.Console.Execute(ctx, []string{"docs:generate", "--doc", "admin"}); err != nil {
+			t.Fatalf("docs:generate --doc admin: %v (stderr=%q)", err, errOut.String())
+		}
+		if !strings.Contains(out.String(), `"title": "管理后台 API"`) || !strings.Contains(out.String(), `"/api/admin/stats"`) {
+			t.Fatalf("cli --doc admin output = %s", out.String())
+		}
+
+		dir := filepath.Join(t.TempDir(), "specs")
+		out.Reset()
+		errOut.Reset()
+		a.Console.SetIO(bytes.NewReader(nil), &out, &errOut)
+		if err := a.Console.Execute(ctx, []string{"docs:generate", "--out", dir}); err != nil {
+			t.Fatalf("docs:generate --out dir: %v (stderr=%q)", err, errOut.String())
+		}
+		for _, file := range []struct {
+			name      string
+			wantTitle string
+		}{
+			{name: "admin.json", wantTitle: "管理后台 API"},
+			{name: "app.json", wantTitle: "app"},
+		} {
+			data, err := os.ReadFile(filepath.Join(dir, file.name))
+			if err != nil {
+				t.Fatalf("read %s: %v", file.name, err)
+			}
+			var doc struct {
+				Info struct {
+					Title string `json:"title"`
+				} `json:"info"`
+			}
+			if err := json.Unmarshal(data, &doc); err != nil {
+				t.Fatalf("%s JSON: %v", file.name, err)
+			}
+			if doc.Info.Title != file.wantTitle {
+				t.Fatalf("%s title = %q, want %q", file.name, doc.Info.Title, file.wantTitle)
+			}
+		}
+	})
+
 	t.Run("invalid API_DOCS value fails startup when APIDoc enabled", func(t *testing.T) {
 		_, err := New(ctx, Options{
 			Env:     newAppTestEnv(t, map[string]string{"API_DOCS_UI": "swagger"}),

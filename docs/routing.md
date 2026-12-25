@@ -42,7 +42,7 @@ func New(cfg web.Config) (*Engine, error)
 
 `Engine` 显式转发下列 `RouterGroup` 方法（根组；`r.Engine.*` 保留 gin 原生方法）；`RouterGroup` 自身不嵌入 gin 的 `*RouterGroup`，只保存 prefix/名称前缀/中间件/约束/超时等作用域。
 ```go
-type RouterGroup struct { /* prefix、namePrefix、middleware、named、without、wheres、timeout、engine */ }
+type RouterGroup struct { /* prefix、namePrefix、scope（根→组中间件链）、without、wheres、timeout、engine */ }
 
 // 建组：前缀 + 组中间件；可无限级联
 func (g *RouterGroup) Group(path string, handlers ...gin.HandlerFunc) *RouterGroup
@@ -157,8 +157,8 @@ type RouteErrorDoc struct {
 - **Build 一次性语义**：第一次 `Build()` 执行校验和注册并缓存结果；之后的无参 `Build()` 返回同一个缓存结果（幂等）。`Build()` 之后 `Routes()` 不包含新路由；若在 Build 后继续注册路由，该次注册被忽略并记入 `lateErr`，**后续再调用 `Build()` 返回 `errors.Join(缓存错误, lateErr...)`**（不会重新注册）；`ServeHTTP` 惰性 Build 失败时返回 `50000`。
 - `web.Server.Run` 在 `net.Listen` 之前自动调用 `Build`，错误直接返回、不开始监听；`web.Server.Serve` 同样先 Build（见 web.md）；测试建议显式 `if err := r.Build(); err != nil { t.Fatal(err) }`。
 - 兼容：`*Engine` 嵌入 `*gin.Engine`；`r.Run`/`r.RunTLS`/`r.RunUnix`/`r.RunFd`/`r.RunListener`/`r.RunQUIC` 显式覆写，监听前自动 `Build()`（失败或存在 `lateErr` 时直接返回错误、不监听）；`r.Static`、`r.Engine.*`（如 `r.Engine.Static`、`r.Engine.Handle`、`r.Engine.GET`）等原生 gin 方法仍可用；直接走原生 gin 注册的路由不进入名称/约束/`route:list`/`Without`/文档体系，且**不执行 routing 根/组中间件**（`r.Use`/`r.UseNamed`/`r.Group(..., mw)`/`Timeout` 只对 routing 注册的路由生效；原生路由只经过 gin 引擎级中间件，需要认证/日志时自行挂 `r.Engine.Use` 或改用 routing 方法）。`Group(path, mw...)`、`Use(...)` 的现有写法不变。
-- `Group(path, mw...)` 与 `Use` 仍把中间件加到当前组（`Use` 原地生效）；`Name`/`Where`/`Timeout`/`Without` 返回派生组，不影响原组。
-- 中间件执行顺序：根 `Use`/`UseNamed`（注册顺序）→ 各级组 `Group`/`Use`/`UseNamed` → 路由 `.Middleware` → **有效 Timeout 中间件** → 参数约束检查 → 业务 handler；`Without` 先过滤掉继承的命名中间件，其余顺序不变。`Timeout` 取覆盖规则：路由 `.Timeout(d)`（d>0）> 最近的已设置超时的祖先组 `.Timeout(d)`；`d==0` 清除该路由的继承超时；`d<0` 在 `Build` 报错。
+- `Group(path, mw...)` 与 `Use`/`UseNamed` 把中间件加到当前组（`Use` 原地生效）；`Name`/`Where`/`Timeout`/`Without` 返回派生组，不影响原组的路径/名称/约束/超时/排除配置。**中间件在 `Build()` 时按最终根/组状态解析**：根 `Use`/`UseNamed` 始终应用于所有 routing 路由与 fallback（即使在路由/组/fallback 注册之后、`Build()` 之前才调用）；同组后续 `Use`/`UseNamed` 对已注册路由生效（含其派生组与子组路由）；路径、名称、约束、超时、排除列表仍保持注册时快照。`Use`/`UseNamed` 必须在 `Build()` 之前调用（Build 后再加中间件不会进入已注册路由链）。
+- 中间件执行顺序：根 `Use`/`UseNamed`（注册顺序）→ 各级组 `Group`/`Use`/`UseNamed` → 路由 `.Middleware` → **有效 Timeout 中间件** → 参数约束检查 → 业务 handler；`Without` 先过滤掉继承的命名中间件，其余顺序不变。自定义 fallback 执行同一根 → 组继承链（`Build` 前最终状态，应用其 `Without` 过滤；根中间件只执行一次，不跳过、不重复），不执行路由级中间件；默认 404/405 执行根链。`Timeout` 取覆盖规则：路由 `.Timeout(d)`（d>0）> 最近的已设置超时的祖先组 `.Timeout(d)`；`d==0` 清除该路由的继承超时；`d<0` 在 `Build` 报错。
 - 路由注册不立即写 gin 的一个直接结果：通配符冲突等由 `Build` 统一报 error（内部 recover gin 的 panic 并带路由信息），不在运行期 panic。校验项：
   - 同方法同路径重复注册；
   - 非空路由名重复；
@@ -181,7 +181,7 @@ url, err := r.URL("api.users.show", map[string]string{"id": "7"})
 
 - 组 `Name(prefix)` 累加前缀；路由 `.Name(name)` 拼接当前组前缀，空名不设置名称；
 - `URL(name, params)`：`:param` 用 `url.PathEscape` 替换（单段）；`*param` 按 `/` 分段转义并保留分隔符；未知路由名、缺少必需参数返回 error；多余参数忽略；**可在 Build 前调用**（基于已收集的路由解析）；同名路由返回 error（与 Build 一致），Build 后结果相同；
-- `Routes()` 返回注册顺序的 `RouteInfo`（Build 前后均可读取已收集的路由，不含 Build 后注册被忽略的路由），供 `route:list` 和调试使用；`consolecommands.RouteList(r)` 是内置命令 `route:list`（见 [console.md](console.md)）。
+- `Routes()` 返回注册顺序的 `RouteInfo`（Build 前后均可读取已收集的路由，不含 Build 后注册被忽略的路由），供 `route:list` 和调试使用；`RouteInfo.Middleware` 按调用时的当前根/组中间件状态计算（`Build` 时注册使用的链以 `Build` 前最终状态为准）；`consolecommands.RouteList(r)` 是内置命令 `route:list`（见 [console.md](console.md)）。
 
 #### 参数约束
 
@@ -245,7 +245,7 @@ api.Fallback(func(c *web.Context) (any, error) { // 前缀 fallback：只处理 
 ```
 
 - 默认没有自定义 fallback 时使用上表默认响应；fallback 走 `web.WrapWith`（同一 `cfg.Debug`/`cfg.Logger`，统一成功/错误封套），可用 `Fail`/`BizError`，也可直接写响应；
-- 组级 fallback 前缀取最长匹配；组 fallback 执行该组的继承中间件链（根/组 `Use`/`UseNamed`，应用该组 `Without` 过滤），不执行路由级中间件；未匹配部分去掉前导 `/` 写到 `c.Param("fallback")`（无则为空串）；前缀 fallback 不影响其它前缀的 404；fallback 前缀必须是静态路径，包含 `:param`/`*param` 时 `Build` 报错；
+- 组级 fallback 前缀取最长匹配；组 fallback 执行该组最终的继承中间件链（根 → 各级组 `Use`/`UseNamed`，按 `Build` 前最终状态解析并应用该组 `Without` 过滤；根中间件只执行一次，不跳过、不重复），不执行路由级中间件；未匹配部分去掉前导 `/` 写到 `c.Param("fallback")`（无则为空串）；前缀 fallback 不影响其它前缀的 404；fallback 前缀必须是静态路径，包含 `:param`/`*param` 时 `Build` 报错；
 - 参数约束失败直接返回 `40400` 默认封套，**不进入自定义 Fallback**，也不执行 handler；约束失败作为正常已匹配路由处理（中间件已运行）；
 - 404/405 与普通响应一样经过全局中间件（`RequestID`、`AccessLog`），日志 `component=http`、业务码/状态；`OPTIONS` 预检由 CORS 中间件处理，不在这两个 handler 内特殊处理。
 
@@ -300,6 +300,7 @@ routing/
 | 资源路由 | `Resource` 生成 5 个动作的路径/方法/名称（Update 同时 PUT/PATCH），nil 跳过；组前缀/名称前缀生效；`Parameter` 默认 id 可覆盖；非法参数名/空资源名 Build 报错 | `go test ./routing -run TestResource` |
 | 404/405/Fallback | 无匹配返回 `40400` 封套；方法不允许返回 `40500` 封套并带正确 `Allow`；全局/前缀 fallback 生效；前缀 fallback 执行组中间件链与 Debug 回显、最长前缀优先、fallback 参数为剩余路径；404/405 经全局中间件 | `go test ./routing -run TestNotFound` |
 | Without 命名中间件 | `UseNamed("auth", mw)` 加组中间件；组 `Without("auth")` 全组排除；路由 `Without("auth")` 只跳过该路由；其余中间件顺序不变；无名中间件不可排除；空名/非法名/重复名 Build 报错；未知名字忽略 | `go test ./routing -run TestWithout` |
+| 中间件注册顺序 | 根 `Use`/`UseNamed` 在路由或 fallback 注册后、`Build` 前调用仍对其生效；同组后续 `Use`/`UseNamed` 对已注册路由（含派生组与子组路由）生效；自定义 fallback 执行根+组最终链且根中间件只执行一次（路径/名称/约束/超时快照由 `TestRouteChain`/`TestConstraints`/`TestTimeout` 覆盖） | `go test ./routing -run TestMiddlewareRegistrationOrder` |
 | 超时 | 组 Timeout 与路由覆盖（路由 > 最近组）；handler 等 ctx 返回 DeadlineExceeded → 50400；handler 超过 deadline 且未写响应 → Timeout 中间件补 50400；已写响应不改写；`Timeout(0)` 无超时 | `go test ./routing -run TestTimeout` |
 | Build 校验与启动 | 重复方法+路径、重复路由名、非法约束、gin 参数冲突等在 Build 返回 error；`web.Server.Run/Serve` 与 `Engine.Run` 等监听入口在监听前调用 Build、失败不监听；`Engine.ServeHTTP` 惰性 Build 失败返回 50000 | `go test ./routing -run TestBuild`；`go test ./routing -run TestEngineRunBuildsRoutes` |
 | 路由文档元数据 | `Route` 链式文档方法可链式并写入 `RouteInfo.Docs`；`Tags` 去空白/去空/去重；`Query(nil)`/`Request(nil)` 清除；`Response` 后者覆盖；`Security`/`SecurityOptional` 共用槽位；`Doc` 整体替换并拷贝输入；`Routes()` 返回隔离拷贝；`Handle` 路由 `Raw=true` | `go test ./routing -run TestRouteDocs` |
@@ -315,10 +316,11 @@ routing/
 | 约束不匹配 | `40400` 封套（HTTP 200），不进入 handler；约束在中间件链之后检查 |
 | 资源路由 | `Resource{Index, Store, Show, Update, Destroy}` 5 个动作；`Update` PUT/PATCH；`Parameter` 默认 `id` |
 | 404/405 | 统一封套：`40400` 路由不存在、`40500` 方法不允许并带 `Allow`；默认无 fallback 时使用内置响应 |
-| Fallback | 全局 `r.Fallback(h)` 与前缀 `group.Fallback(h)`；最长前缀优先；剩余路径放 `c.Param("fallback")` |
+| Fallback | 全局 `r.Fallback(h)` 与前缀 `group.Fallback(h)`；最长前缀优先；剩余路径放 `c.Param("fallback")`；执行 `Build` 前最终根+组中间件链（根只一次） |
+| 中间件解析 | `Use`/`UseNamed` 必须在 `Build` 前；中间件在 `Build` 时按最终根 → 组状态解析（根始终生效、同组后续 `Use`/`UseNamed` 对已注册路由生效）；路径/名称/约束/超时/排除列表按注册时快照 |
 | Without | 只排除 `UseNamed` 注册的命名中间件；`Use`/`Group(..., mw)`/路由 `.Middleware` 不可排除；未知名字忽略；非法/重名 Build 报错 |
 | 超时 | 路由/组 `Timeout(d)`：d>0 设置，d==0 清除继承，d<0 Build 报错；路由 > 最近组；在最内层用 `context.WithTimeout`；超时未写响应 `50400` 封套，已写不改写，不杀 goroutine |
-| 404/405 与 Fallback | 默认 `40400`/`40500` 封套（HTTP 200，405 带 Allow）；参数约束失败不触发自定义 Fallback；组 fallback 执行组继承中间件链 |
+| 404/405 与 Fallback | 默认 `40400`/`40500` 封套（HTTP 200，405 带 Allow）；参数约束失败不触发自定义 Fallback；组 fallback 执行最终根+组继承中间件链（根一次） |
 | Build | 一次性校验注册并缓存结果；Build 后注册记 lateErr、下一次 Build 返回 joined error；`Server.Run/Serve` 与 `Engine` 监听入口自动调用、`ServeHTTP` 惰性调用；冲突/校验错误统一 error |
 | 原生 gin 路由 | `r.Static`/`r.Engine.*` 为逃生口：不执行 routing 根/组中间件（仅 gin 引擎级中间件），不进入名称/约束/`route:list`/`Without` 体系；需认证/日志时自行 `r.Engine.Use` 或改用 routing 方法 |
 | 不做 | Domain 多域名、可选参数、Singleton、Create/Edit 表单路由、Redirect 快捷方法、权限码/授权、Route 缓存 |

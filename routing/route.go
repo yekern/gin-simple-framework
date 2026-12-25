@@ -83,29 +83,10 @@ func (r *Route) Without(names ...string) *Route {
 	return r
 }
 
-func (r *Route) excludedNames() map[string]bool {
-	excluded := make(map[string]bool)
-	if r.group != nil {
-		for _, name := range r.group.without {
-			excluded[name] = true
-		}
-	}
-	for _, name := range r.without {
-		excluded[name] = true
-	}
-	return excluded
-}
-
 func (r *Route) effectiveMiddleware() []gin.HandlerFunc {
-	excluded := r.excludedNames()
-	chain := make([]gin.HandlerFunc, 0, len(r.middleware))
+	var chain []gin.HandlerFunc
 	if r.group != nil {
-		for _, entry := range r.group.middleware {
-			if entry.named && excluded[entry.name] {
-				continue
-			}
-			chain = append(chain, entry.handlers...)
-		}
+		chain = r.group.middlewareChain(r.without)
 	}
 	chain = append(chain, r.middleware...)
 	return chain
@@ -115,15 +96,7 @@ func (r *Route) effectiveNamedMiddleware() []string {
 	if r.group == nil {
 		return nil
 	}
-	excluded := r.excludedNames()
-	var names []string
-	for _, entry := range r.group.middleware {
-		if !entry.named || excluded[entry.name] {
-			continue
-		}
-		names = append(names, entry.name)
-	}
-	return names
+	return r.group.namedMiddleware(r.without)
 }
 
 func routeWildcardParams(path string) map[string]bool {

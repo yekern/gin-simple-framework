@@ -97,7 +97,7 @@ func New(cfg web.Config) (*Engine, error) {
 	g.Use(web.Recovery(cfg.Logger))
 
 	e := &Engine{Engine: g, cfg: cfg}
-	e.root = RouterGroup{engine: e}
+	e.root = RouterGroup{engine: e, scope: &middlewareScope{}}
 	return e, nil
 }
 
@@ -274,7 +274,7 @@ func validateGroupMiddlewareNames(group *RouterGroup, extraWithout []string, lab
 		excluded[name] = true
 	}
 	if group != nil {
-		for _, entry := range group.middleware {
+		for _, entry := range group.collectScopeEntries() {
 			if !entry.named {
 				continue
 			}
@@ -590,6 +590,9 @@ func (e *Engine) buildNoRouteChain(defs []*fallbackDef, rootMW []gin.HandlerFunc
 		wrapped[def.id] = web.WrapWith(def.handler, web.WrapOptions{Debug: e.cfg.Debug, Logger: e.cfg.Logger})
 	}
 
+	// Every fallback chain resolves the final root → group middleware from the
+	// live scopes once; rootMW covers only the default 404 path when no custom
+	// fallback matches, so root middleware is neither skipped nor duplicated.
 	defMiddleware := make([][]gin.HandlerFunc, len(defs))
 	capacity := 2 + len(rootMW)
 	for i, def := range defs {

@@ -598,3 +598,120 @@ func TestWithout(t *testing.T) {
 		}
 	})
 }
+
+func TestMiddlewareRegistrationOrder(t *testing.T) {
+	savedMode := gin.Mode()
+	t.Cleanup(func() { gin.SetMode(savedMode) })
+
+	recorder := func(order *[]string, name string) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			*order = append(*order, name)
+			c.Next()
+		}
+	}
+
+	t.Run("root Use after fallback registration applies once", func(t *testing.T) {
+		logger, _ := newRoutingLogger()
+		r, err := New(web.Config{Logger: logger})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		var order []string
+		r.Fallback(func(c *web.Context) (any, error) {
+			order = append(order, "fallback")
+			return "fb:" + c.Param("fallback"), nil
+		})
+		r.Use(recorder(&order, "root"))
+		r.UseNamed("auth", recorder(&order, "auth"))
+		if err := r.Build(); err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+
+		w := serveEngine(t, r, http.MethodGet, "/missing", "", nil)
+		env := decodeRoutingEnvelope(t, w.Body.Bytes())
+		if env.Code != 0 || string(env.Data) != `"fb:missing"` {
+			t.Fatalf("fallback response = %+v data=%s", env, env.Data)
+		}
+		if got := strings.Join(order, ","); got != "root,auth,fallback" {
+			t.Fatalf("order = %q, want root,auth,fallback", got)
+		}
+	})
+
+	t.Run("group and root Use after route registration apply to existing routes", func(t *testing.T) {
+		logger, _ := newRoutingLogger()
+		r, err := New(web.Config{Logger: logger})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		var order []string
+		handler := func(c *web.Context) (any, error) {
+			order = append(order, "handler")
+			return "ok", nil
+		}
+		api := r.Group("/api")
+		v1 := api.Group("/v1")
+		named := api.Name("api.")
+		api.GET("/items", handler)
+		v1.GET("/items", handler)
+		named.GET("/named", handler)
+		r.GET("/late-root", handler)
+		api.Use(recorder(&order, "group"))
+		api.UseNamed("audit", recorder(&order, "audit"))
+		r.Use(recorder(&order, "root"))
+		if err := r.Build(); err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+
+		for _, path := range []string{"/api/items", "/api/v1/items", "/api/named"} {
+			order = nil
+			w := serveEngine(t, r, http.MethodGet, path, "", nil)
+			env := decodeRoutingEnvelope(t, w.Body.Bytes())
+			if env.Code != 0 || string(env.Data) != `"ok"` {
+				t.Fatalf("%s response = %+v data=%s", path, env, env.Data)
+			}
+			if got := strings.Join(order, ","); got != "root,group,audit,handler" {
+				t.Fatalf("%s order = %q, want root,group,audit,handler", path, got)
+			}
+		}
+
+		order = nil
+		w := serveEngine(t, r, http.MethodGet, "/late-root", "", nil)
+		env := decodeRoutingEnvelope(t, w.Body.Bytes())
+		if env.Code != 0 || string(env.Data) != `"ok"` {
+			t.Fatalf("root route response = %+v data=%s", env, env.Data)
+		}
+		if got := strings.Join(order, ","); got != "root,handler" {
+			t.Fatalf("root route order = %q, want root,handler", got)
+		}
+	})
+
+	t.Run("fallback runs root and group chain once in order", func(t *testing.T) {
+		logger, _ := newRoutingLogger()
+		r, err := New(web.Config{Logger: logger})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		var order []string
+		r.Use(recorder(&order, "root"))
+		api := r.Group("/api")
+		api.Use(recorder(&order, "api"))
+		api.Fallback(func(c *web.Context) (any, error) {
+			order = append(order, "fallback")
+			return "api:" + c.Param("fallback"), nil
+		})
+		r.Use(recorder(&order, "late-root"))
+		api.Use(recorder(&order, "late-api"))
+		if err := r.Build(); err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+
+		w := serveEngine(t, r, http.MethodGet, "/api/missing", "", nil)
+		env := decodeRoutingEnvelope(t, w.Body.Bytes())
+		if env.Code != 0 || string(env.Data) != `"api:missing"` {
+			t.Fatalf("fallback response = %+v data=%s", env, env.Data)
+		}
+		if got := strings.Join(order, ","); got != "root,late-root,api,late-api,fallback" {
+			t.Fatalf("order = %q, want root,late-root,api,late-api,fallback", got)
+		}
+	})
+}

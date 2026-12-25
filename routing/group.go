@@ -16,17 +16,38 @@ type middlewareEntry struct {
 	handlers []gin.HandlerFunc
 }
 
+// middlewareScope is a linked chain of middleware entries from the root group
+// down to a group. Use/UseNamed append to the linked node, so middleware is
+// resolved from the final root/group state at Build time.
+type middlewareScope struct {
+	parent  *middlewareScope
+	entries []middlewareEntry
+}
+
 // RouterGroup carries route scope: prefix, name prefix, middleware, constraints,
 // timeout, and exclusions.
 type RouterGroup struct {
 	engine     *Engine
 	prefix     string
 	namePrefix string
-	middleware []middlewareEntry
+	scope      *middlewareScope
 	without    []string
 	wheres     map[string]Constraint
 	timeout    time.Duration
 	timeoutSet bool
+}
+
+func (g *RouterGroup) scopeNode() *middlewareScope {
+	if g.scope == nil {
+		g.scope = &middlewareScope{}
+	}
+	return g.scope
+}
+
+func (g *RouterGroup) derived() *RouterGroup {
+	child := g.clone()
+	child.scope = &middlewareScope{parent: g.scopeNode()}
+	return child
 }
 
 func joinRoutePath(base, relative string) string {
@@ -47,7 +68,6 @@ func joinRoutePath(base, relative string) string {
 
 func (g *RouterGroup) clone() *RouterGroup {
 	cp := *g
-	cp.middleware = append([]middlewareEntry(nil), g.middleware...)
 	cp.without = append([]string(nil), g.without...)
 	if g.wheres != nil {
 		cp.wheres = make(map[string]Constraint, len(g.wheres))
@@ -80,18 +100,19 @@ func normalizeRouteMethods(methods []string) []string {
 
 // Group creates a child group with a joined path prefix and group middleware.
 func (g *RouterGroup) Group(path string, handlers ...gin.HandlerFunc) *RouterGroup {
-	child := g.clone()
+	child := g.derived()
 	child.prefix = joinRoutePath(g.prefix, path)
 	for _, handler := range handlers {
-		child.middleware = append(child.middleware, middlewareEntry{handlers: []gin.HandlerFunc{handler}})
+		child.scope.entries = append(child.scope.entries, middlewareEntry{handlers: []gin.HandlerFunc{handler}})
 	}
 	return child
 }
 
 // Use appends unnamed middleware to the group in place.
 func (g *RouterGroup) Use(mw ...gin.HandlerFunc) *RouterGroup {
+	scope := g.scopeNode()
 	for _, handler := range mw {
-		g.middleware = append(g.middleware, middlewareEntry{handlers: []gin.HandlerFunc{handler}})
+		scope.entries = append(scope.entries, middlewareEntry{handlers: []gin.HandlerFunc{handler}})
 	}
 	return g
 }
@@ -102,7 +123,8 @@ func (g *RouterGroup) UseNamed(name string, mw ...gin.HandlerFunc) *RouterGroup 
 	if len(mw) == 0 {
 		return g
 	}
-	g.middleware = append(g.middleware, middlewareEntry{
+	scope := g.scopeNode()
+	scope.entries = append(scope.entries, middlewareEntry{
 		name:     name,
 		named:    true,
 		handlers: append([]gin.HandlerFunc(nil), mw...),
@@ -112,14 +134,14 @@ func (g *RouterGroup) UseNamed(name string, mw ...gin.HandlerFunc) *RouterGroup 
 
 // Name returns a derived group with prefix appended to the route name prefix.
 func (g *RouterGroup) Name(prefix string) *RouterGroup {
-	child := g.clone()
+	child := g.derived()
 	child.namePrefix = g.namePrefix + prefix
 	return child
 }
 
 // Where returns a derived group with an additional parameter constraint.
 func (g *RouterGroup) Where(param string, c Constraint) *RouterGroup {
-	child := g.clone()
+	child := g.derived()
 	if child.wheres == nil {
 		child.wheres = make(map[string]Constraint)
 	}
@@ -129,7 +151,7 @@ func (g *RouterGroup) Where(param string, c Constraint) *RouterGroup {
 
 // Timeout returns a derived group with a timeout scope.
 func (g *RouterGroup) Timeout(d time.Duration) *RouterGroup {
-	child := g.clone()
+	child := g.derived()
 	child.timeout = d
 	child.timeoutSet = true
 	return child
@@ -137,24 +159,67 @@ func (g *RouterGroup) Timeout(d time.Duration) *RouterGroup {
 
 // Without returns a derived group excluding inherited named middleware.
 func (g *RouterGroup) Without(names ...string) *RouterGroup {
-	child := g.clone()
+	child := g.derived()
 	child.without = append(child.without, names...)
 	return child
 }
 
-func (g *RouterGroup) effectiveMiddleware() []gin.HandlerFunc {
-	excluded := make(map[string]bool)
+func (g *RouterGroup) collectScopeEntries() []middlewareEntry {
+	var scopes []*middlewareScope
+	for scope := g.scope; scope != nil; scope = scope.parent {
+		scopes = append(scopes, scope)
+	}
+	var entries []middlewareEntry
+	for i := len(scopes) - 1; i >= 0; i-- {
+		entries = append(entries, scopes[i].entries...)
+	}
+	return entries
+}
+
+func (g *RouterGroup) exclusions(extraWithout []string) map[string]bool {
+	excluded := make(map[string]bool, len(g.without)+len(extraWithout))
 	for _, name := range g.without {
 		excluded[name] = true
 	}
-	var chain []gin.HandlerFunc
-	for _, entry := range g.middleware {
+	for _, name := range extraWithout {
+		excluded[name] = true
+	}
+	return excluded
+}
+
+func (g *RouterGroup) effectiveMiddleware() []gin.HandlerFunc {
+	return g.middlewareChain(nil)
+}
+
+func (g *RouterGroup) middlewareChain(extraWithout []string) []gin.HandlerFunc {
+	if g == nil {
+		return nil
+	}
+	excluded := g.exclusions(extraWithout)
+	entries := g.collectScopeEntries()
+	chain := make([]gin.HandlerFunc, 0, len(entries))
+	for _, entry := range entries {
 		if entry.named && excluded[entry.name] {
 			continue
 		}
 		chain = append(chain, entry.handlers...)
 	}
 	return chain
+}
+
+func (g *RouterGroup) namedMiddleware(extraWithout []string) []string {
+	if g == nil {
+		return nil
+	}
+	excluded := g.exclusions(extraWithout)
+	var names []string
+	for _, entry := range g.collectScopeEntries() {
+		if !entry.named || excluded[entry.name] {
+			continue
+		}
+		names = append(names, entry.name)
+	}
+	return names
 }
 
 // Fallback registers a fallback handler on this group.

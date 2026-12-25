@@ -278,17 +278,48 @@ func (g JWT[U]) Authenticate(c *web.Context) (*U, error) {
 	return g.Parse(c.Request.Context(), token)
 }
 
+const (
+	internalErrorCode = 50000
+	internalErrorMsg  = "系统内部错误"
+)
+
 // Middleware authenticates requests with the guard's Extract/Parse methods.
-// Failures return the fixed 40100 envelope and abort the request chain.
+// Expected authentication failures (ErrUnauthenticated, ErrTokenInvalid,
+// ErrTokenExpired, ErrUserNotFound) return the fixed 40100 envelope; any
+// other error (provider/database failure, invalid guard configuration) is
+// reported as a fixed 50000 internal failure while the original cause is
+// logged without the token. Both cases abort the request chain.
 func (g JWT[U]) Middleware() web.MiddlewareFunc {
 	return func(c *web.Context) {
 		user, err := g.Authenticate(c)
 		if err != nil {
-			c.Fail(web.NewBizError(CodeUnauthenticated, "未登录或登录已过期"))
+			if isExpectedAuthError(err) {
+				c.Fail(web.NewBizError(CodeUnauthenticated, "未登录或登录已过期"))
+			} else {
+				failure := web.NewBizError(internalErrorCode, internalErrorMsg)
+				failure.Cause = &authInternalError{cause: fmt.Errorf("auth: authenticate: %w", err)}
+				c.Fail(failure)
+			}
 			c.Abort()
 			return
 		}
 		storeContextUser(c, g.effectiveName(), user)
 		c.Next()
 	}
+}
+
+// authInternalError keeps the original cause text for logs while hiding
+// errors.Is/As matches (for example context.DeadlineExceeded or io.EOF) that
+// web.classifyFailure would otherwise turn into 50400/40000 instead of 50000.
+type authInternalError struct {
+	cause error
+}
+
+func (e *authInternalError) Error() string { return e.cause.Error() }
+
+func isExpectedAuthError(err error) bool {
+	return errors.Is(err, ErrUnauthenticated) ||
+		errors.Is(err, ErrTokenInvalid) ||
+		errors.Is(err, ErrTokenExpired) ||
+		errors.Is(err, ErrUserNotFound)
 }

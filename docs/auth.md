@@ -171,7 +171,7 @@ adminGroup.GET("/profile", func(c *web.Context) (any, error) {
 })
 ```
 
-未认证时中间件统一返回 `web.NewBizError(40100, "未登录或登录已过期")` 并 `Abort`，Handler 不会执行。
+预期认证失败（未带/格式错的 token、token 过期/无效、用户不存在）时中间件返回 `web.NewBizError(40100, "未登录或登录已过期")` 并 `Abort`，Handler 不会执行；Provider/数据库故障或 guard 配置无效等内部错误以固定 `50000` + “系统内部错误”失败（debug 下也不回显内部细节），并在服务端日志记录原始原因（不含 token），同样 `Abort`。
 
 ## 配置
 
@@ -306,7 +306,7 @@ func DropRefreshTokensTable(ctx context.Context, s *database.Schema) error   // 
 - `Revoke`：空 token、不存在、已过期、或 `RefreshStore == nil` 都返回 nil（幂等 no-op）；否则哈希后 `RefreshStore.Delete(ctx, g.Name, hash)`；用于登出，多设备登录各自独立（只撤销当前 refresh token）。
 - `Parse`：只接受 `HS256`；校验签名、`iss` 等于 `g.Issuer`、`guard` 等于 `g.Name`、`exp` 必须存在且未过期（`g.Now`），`sub` 非空；失败返回 `ErrTokenExpired`（`errors.Is` jwt expired）/`ErrTokenInvalid`（签名/算法/issuer/guard/sub 错误）；校验通过后 `Provider.Find(ctx, sub)`，找不到返回 `ErrUserNotFound`，其他 DB 错误包装返回。**不**信任 token 里的其他字段作为用户信息（只用 `sub` 回表加载最新用户）。
 - `Authenticate(c)`：用 `Extract`（默认从 `Authorization: Bearer <token>` 取，大小写不敏感 `Bearer`，缺少/格式错返回 `ErrUnauthenticated`）取 token，再调 `Parse(c.Request.Context(), token)`。
-- `Middleware`：返回 `web.MiddlewareFunc`（用 `web.WrapMiddleware(guard.Middleware())` 挂到路由组）。认证失败：`c.Fail(web.NewBizError(40100, "未登录或登录已过期"))`、`c.Abort()`、不调用 `Next`（不向客户端暴露 token 失效原因）；认证成功：把 `*U` 存进上下文（类型 key + guard 名 key），设置 `c.Set("user_id", uint64)`（当 `AuthIdentifier()` 可解析为 uint64 时，兼容 `web.Context.UserID()`），`c.Set("auth_guard", g.Name)`，然后 `c.Next()`。
+- `Middleware`：返回 `web.MiddlewareFunc`（用 `web.WrapMiddleware(guard.Middleware())` 挂到路由组）。预期认证失败（`ErrUnauthenticated`/`ErrTokenInvalid`/`ErrTokenExpired`/`ErrUserNotFound`）：`c.Fail(web.NewBizError(40100, "未登录或登录已过期"))`、`c.Abort()`、不调用 `Next`（不向客户端暴露 token 失效原因）；其他内部错误（`Provider.Find` 的 DB/其他错误、`Validate` 配置错误）：`c.Fail(web.NewBizError(50000, "系统内部错误"))` 并把原始错误文本放进 `BizError.Cause` 的脱敏包装（日志记录原始原因、不含 token；`Cause` 上的 `context.DeadlineExceeded`/`io.EOF` 等不会触发 `web` 的 50400/40000 前缀分类），`c.Abort()`、不调用 `Next`；认证成功：把 `*U` 存进上下文（类型 key + guard 名 key），设置 `c.Set("user_id", uint64)`（当 `AuthIdentifier()` 可解析为 uint64 时，兼容 `web.Context.UserID()`），`c.Set("auth_guard", g.Name)`，然后 `c.Next()`。
 - `Extract` 自定义：返回空串视为未登录；例如从 Cookie 取 token：`Extract: func(c *web.Context) string { v, _ := c.Cookie("access_token"); return v }`（自定义函数负责去掉 `Bearer ` 前缀如果需要）。
 
 ### 当前用户与密码辅助
@@ -338,7 +338,7 @@ var (
 const CodeUnauthenticated = 40100 // web 业务码
 ```
 
-- 业务直接调 `guard.Parse/Authenticate` 时可用 `errors.Is` 判断；通过中间件时统一映射为业务码 `40100` + 通用消息。
+- 业务直接调 `guard.Parse/Authenticate` 时可用 `errors.Is` 判断；通过中间件时**预期认证失败**（`ErrUnauthenticated`/`ErrTokenInvalid`/`ErrTokenExpired`/`ErrUserNotFound`）映射为业务码 `40100` + 通用消息；Provider/数据库等内部错误与配置错误走固定 `50000`/“系统内部错误”并记录原始原因（即使原因是 `context.DeadlineExceeded`/`io.EOF` 也保持 50000；固定 `40100` 仅限预期认证失败）。
 
 ## 行为规则
 
@@ -350,7 +350,7 @@ const CodeUnauthenticated = 40100 // web 业务码
 - TTL/时钟：`Issue`/`IssuePair` 用 `Now`（默认 `time.Now`）生成 `iat`/`exp`；`Parse` 用同一时钟校验，不额外做 leeway（时钟偏差要求部署机 NTP 同步）；access token 过期后用 refresh token 换新的一对，不直接刷新 access token。
 - Token 提取：默认 `Authorization: Bearer <token>`；`Extract` 自定义时返回完整 JWT 字符串（不含 Bearer 前缀）；refresh token 不走 Authorization 头（放 body/安全 Cookie 由业务决定）。
 - 无状态 access token：服务端不存 session/黑名单；access token 无法单独吊销，到期前仍有效；登出撤销 refresh token，客户端丢弃 access token；需要全部立即失效可轮换 `JWT_SECRET`（所有已发 token 失效）。
-- 错误信息：中间件响应固定 `40100`/“未登录或登录已过期”，不区分过期/签名错误/用户不存在；服务端日志不要打印 access/refresh token 原文、Secret 或密码。
+- 错误信息：预期认证失败的中间件响应固定 `40100`/“未登录或登录已过期”，不区分过期/签名错误/用户不存在；Provider/数据库等内部错误返回固定 `50000`/“系统内部错误”（debug 下也不回显内部细节）并在服务端日志记录原因，日志不打印 access/refresh token 原文、Secret 或密码。
 
 ### Refresh Token
 
@@ -440,7 +440,8 @@ examples/auth/
 | Refresh Store | Memory store Put/Consume/Delete、过期、并发安全 `-race`；Redis store（miniredis）：key `auth:refresh:<guard>:<hash>` 带 TTL、Consume Lua 原子、Delete 幂等、不误删其他 guard/用户、Redis 错误返回；自定义 RefreshStore 实现测试 | `go test ./auth -run TestRefreshStore` |
 | 数据库 RefreshStore（T71） | `refresh_tokens` 表/helper、Put/Consume/Delete、TTL 过期、多 guard 隔离、并发 Consume 只有一个成功、db 为空/SQL 错误 fail-closed、原始 token 不落库 | `go test -count=1 -v ./auth -run '^TestDatabaseRefreshStore$'`；`go test -race -count=1 ./auth -run '^TestDatabaseRefreshStore$'` |
 | Revoke | Revoke 删除 refresh token 后 Refresh 返回 ErrInvalidRefreshToken；不存在/空串/已过期幂等返回 nil；只撤销当前 token，不影响同一用户其他登录的 refresh token；不删除 access token（仍可解析到 exp） | `go test ./auth -run TestRevoke` |
-| Middleware | 未带 token/格式错/过期/无效 token → 返回 `BizError` code 40100 固定消息、Abort、Handler 不执行；有效 token → 设置 `auth.User[U](c)`、`UserFrom`、`auth_guard`、数字 ID 时 `c.UserID()` 可读；非数字 ID 不设置 user_id；自定义 Extract 生效；`User[U]` 未认证返回 nil | `go test ./auth -run TestMiddleware` |
+| Middleware | 未带 token/格式错/过期/无效 token/用户不存在 → 返回 `BizError` code 40100 固定消息、Abort、Handler 不执行；有效 token → 设置 `auth.User[U](c)`、`UserFrom`、`auth_guard`、数字 ID 时 `c.UserID()` 可读；非数字 ID 不设置 user_id；自定义 Extract 生效；`User[U]` 未认证返回 nil | `go test ./auth -run TestMiddleware` |
+| Middleware 错误分类 | Provider 返回 DB 错误/`io.ErrUnexpectedEOF`/`context.DeadlineExceeded` → 固定 `50000` 内部消息、Abort、Handler 不执行，日志含原始原因且不含 access token；缺 token/无效 token/过期 token/用户不存在 → 固定 `40100` 消息；配置无效等非预期错误同样走 `50000` | `go test ./auth -run TestMiddlewareErrorClassification` |
 | Provider/GORM | 自定义 Provider 实现 Find；GORMProvider 在 sqlite 临时库 Find/FindByLogin 正确；未找到映射 ErrUserNotFound；DB 错误返回；非法 IDColumn/LoginColumn/DB nil 返回 ErrInvalidConfig；特殊字符 ID 通过绑定参数安全查询 | `go test ./auth -run TestProvider` |
 | 密码辅助 | HashPassword 生成 bcrypt 可被 CheckPassword 验证；错误密码/空 hash 返回 ErrInvalidCredentials；>72 字节密码报错；hash 不含明文 | `go test ./auth -run TestPassword` |
 | 并发/竞态 | 并发 Issue/Parse/Authenticate/Middleware（只读 Guard）在 `go test -race ./auth` 下无竞态 | `go test -race ./auth` |
@@ -457,7 +458,7 @@ examples/auth/
 | 用户/Provider | `Authenticatable{AuthIdentifier() string}`；`Provider[U]{Find(ctx,id)}`；可选 `LoginProvider[U]{FindByLogin(ctx,login)}`；内置 `GORMProvider[U]`（IDColumn 默认 id、LoginColumn 默认 email） |
 | Claims/校验 | sub/guard/iss/iat/exp；只接受 HS256；校验签名、iss、guard、exp（必需）、sub 非空；按 sub 调 Provider.Find 加载最新用户；不校验 nbf、无 leeway、无自定义 claims |
 | 取用户 | 中间件写入类型 key + guard 名 key；`auth.User[U](c)`、`auth.UserFrom[U](c, guard)`；`user_id` 仅当 ID 是 uint64 时写入以兼容 `web.Context.UserID()` |
-| 中间件失败 | `web.NewBizError(40100, "未登录或登录已过期")` + Abort；不区分过期/无效/用户不存在；不向客户端泄露细节 |
+| 中间件失败 | 预期认证失败（`ErrUnauthenticated`/`ErrTokenInvalid`/`ErrTokenExpired`/`ErrUserNotFound`）→ `web.NewBizError(40100, "未登录或登录已过期")` + Abort，不区分过期/无效/用户不存在、不向客户端泄露细节；内部错误（Provider DB/配置，含以 `context.DeadlineExceeded`/`io.EOF` 为 cause 的错误）→ `web.NewBizError(50000, "系统内部错误")`（`Cause` 为脱敏包装，日志记录原始原因、不含 token，不吃 `web` 的 40000/50400 前缀分类）+ Abort |
 | Token 提取 | 默认 `Authorization: Bearer <token>`；`Extract func(*web.Context) string` 可自定义（Cookie 等） |
 | 密码 | `HashPassword`/`CheckPassword`（bcrypt 默认 cost）作为登录辅助；`HasPassword{AuthPassword() string}`；不做注册/找回密码 |
 | Refresh Token | `IssuePair` 签 access+refresh；`Refresh(ctx, refreshToken)` 原子 Consume 旧 token + 轮换新 token 对 + 重新 `Provider.Find` 用户；`Revoke(ctx, refreshToken)` 幂等删除（登出）；刷新滑动续期、无绝对会话上限；单设备会话，无家族复用检测/登出全部；Redis/数据库 refresh store 内置，Memory 仅测试 |

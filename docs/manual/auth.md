@@ -195,7 +195,7 @@ userGroup.GET("/profile", func(c *web.Context) (any, error) {
 ```
 
 - `Middleware()` 默认从 `Authorization: Bearer <token>` 取 access token；可自定义 `Extract`；
-- 认证失败统一 `c.Fail(web.NewBizError(40100, "未登录或登录已过期"))` 并 Abort，Handler 不执行；认证成功写入类型 key 与 guard 名 key，`auth.User[U](c)` 取当前用户，同一类型多个 guard 时用 `auth.UserFrom[U](c, guard)`；
+- 预期认证失败（缺/格式错/过期/无效 token、用户不存在）统一 `c.Fail(web.NewBizError(40100, "未登录或登录已过期"))` 并 Abort，Handler 不执行；Provider/数据库故障或配置无效等内部错误返回固定 `50000`/“系统内部错误”并在日志记录原因（不含 token），同样 Abort；认证成功写入类型 key 与 guard 名 key，`auth.User[U](c)` 取当前用户，同一类型多个 guard 时用 `auth.UserFrom[U](c, guard)`；
 - 当 `AuthIdentifier()` 可解析为十进制 uint64 时同时设置 `c.Set("user_id", ...)`，兼容 `web.Context.UserID()`；非数字 ID 请用 `AuthIdentifier()`；
 - 多个 guard 中间件同时生效时，后认证成功的 guard 覆盖 `user_id`/`auth_guard` 与同名类型 key，按 guard 名区分请使用 `UserFrom`。
 
@@ -208,7 +208,7 @@ userGroup.GET("/profile", func(c *web.Context) (any, error) {
 - **user 的 token 能访问 admin 路由吗？** 不能；每个 token 的 `guard` claim 必须等于当前 guard 的 `Name`，即使共用同一个 `JWT_SECRET` 也不通。
 - **`auth` 会自动进入应用装配吗？** 不会；它不进入 `app.Options.Modules`，需要用户认证的项目在业务路由里手动构造并 `Validate()` Guard；没有用户概念的系统不需配置 `JWT_*`。
 - **支持 RBAC/权限码吗？** 不支持；auth 只认证身份，授权由业务中间件或权限模块实现。
-- **日志和错误会泄露 token/密码吗？** 中间件只返回通用 40100 消息；`JWT_SECRET`、access/refresh token、密码哈希与明文都不应写入日志，业务需避免打印。
+- **日志和错误会泄露 token/密码吗？** 预期认证失败只返回通用 40100 消息；内部错误返回固定 50000“系统内部错误”并在日志记录原因，不记录 token；`JWT_SECRET`、access/refresh token、密码哈希与明文都不应写入日志，业务需避免打印。
 
 ## 相关链接
 

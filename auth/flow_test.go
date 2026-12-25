@@ -1,12 +1,14 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -1178,6 +1180,148 @@ func TestMiddleware(t *testing.T) {
 		}
 		if gotUser != nil || gotFrom != nil {
 			t.Fatalf("unauthenticated accessors = %+v/%+v, want nil", gotUser, gotFrom)
+		}
+	})
+}
+
+func TestMiddlewareErrorClassification(t *testing.T) {
+	now := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	ctx := context.Background()
+
+	t.Run("provider failure returns 50000 and logs cause without token", func(t *testing.T) {
+		provider := newFlowProvider[flowUser]()
+		user := &flowUser{ID: 2001}
+		provider.put("2001", user)
+		guard := newFlowGuard("user", flowTestSecret, provider, nil, now)
+		token, err := guard.Issue(ctx, user)
+		if err != nil {
+			t.Fatalf("Issue: %v", err)
+		}
+
+		engine := newAuthTestEngine(t)
+		var logs bytes.Buffer
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		ran := false
+		group := engine.Group("/protected", web.WrapMiddleware(guard.Middleware()))
+		group.GET("/me", func(c *web.Context) (any, error) {
+			ran = true
+			return map[string]any{"ok": true}, nil
+		})
+
+		cases := []struct {
+			name string
+			err  error
+		}{
+			{"database failure", errors.New("database connection refused")},
+			{"io EOF", io.ErrUnexpectedEOF},
+			{"context deadline", context.DeadlineExceeded},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				logs.Reset()
+				ran = false
+				provider.setErr(tc.err)
+				rec, env := serveAuthRequest(t, engine, "/protected/me", map[string]string{
+					"Authorization": "Bearer " + token,
+				})
+				if rec.Code != http.StatusOK {
+					t.Fatalf("HTTP status = %d, want 200", rec.Code)
+				}
+				if env.Code != 50000 || env.Msg != "系统内部错误" || string(env.Data) != "null" {
+					t.Fatalf("envelope = %+v, want 50000 fixed internal failure", env)
+				}
+				if ran {
+					t.Fatal("handler ran despite provider failure")
+				}
+				out := logs.String()
+				if !strings.Contains(out, tc.err.Error()) {
+					t.Fatalf("logs = %q, want provider cause %q", out, tc.err.Error())
+				}
+				if strings.Contains(out, token) {
+					t.Fatalf("logs leaked access token: %q", out)
+				}
+			})
+		}
+	})
+
+	t.Run("expected authentication failures keep fixed 40100", func(t *testing.T) {
+		provider := newFlowProvider[flowUser]()
+		user := &flowUser{ID: 2002}
+		provider.put("2002", user)
+		guard := newFlowGuard("user", flowTestSecret, provider, nil, now)
+		missingUserToken, err := guard.Issue(ctx, user)
+		if err != nil {
+			t.Fatalf("Issue: %v", err)
+		}
+		oldGuard := guard
+		oldGuard.Now = flowClock(now.Add(-time.Hour))
+		expiredToken, err := oldGuard.Issue(ctx, user)
+		if err != nil {
+			t.Fatalf("Issue expired: %v", err)
+		}
+		provider.remove("2002")
+
+		engine := newAuthTestEngine(t)
+		var logs bytes.Buffer
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		ran := false
+		group := engine.Group("/protected", web.WrapMiddleware(guard.Middleware()))
+		group.GET("/me", func(c *web.Context) (any, error) {
+			ran = true
+			return map[string]any{"ok": true}, nil
+		})
+
+		cases := []struct {
+			name    string
+			headers map[string]string
+		}{
+			{"unauthenticated", nil},
+			{"invalid token", map[string]string{"Authorization": "Bearer not-a-jwt"}},
+			{"expired token", map[string]string{"Authorization": "Bearer " + expiredToken}},
+			{"user not found", map[string]string{"Authorization": "Bearer " + missingUserToken}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ran = false
+				rec, env := serveAuthRequest(t, engine, "/protected/me", tc.headers)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("HTTP status = %d, want 200", rec.Code)
+				}
+				if env.Code != CodeUnauthenticated || env.Msg != "未登录或登录已过期" || string(env.Data) != "null" {
+					t.Fatalf("envelope = %+v, want fixed 40100", env)
+				}
+				if ran {
+					t.Fatal("handler ran for expected auth failure")
+				}
+			})
+		}
+	})
+
+	t.Run("invalid guard configuration returns 50000", func(t *testing.T) {
+		provider := newFlowProvider[flowUser]()
+		badGuard := newFlowGuard("user", "short", provider, nil, now)
+		engine := newAuthTestEngine(t)
+		var logs bytes.Buffer
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		ran := false
+		group := engine.Group("/protected", web.WrapMiddleware(badGuard.Middleware()))
+		group.GET("/me", func(c *web.Context) (any, error) {
+			ran = true
+			return map[string]any{"ok": true}, nil
+		})
+
+		rec, env := serveAuthRequest(t, engine, "/protected/me", map[string]string{"Authorization": "Bearer any-token"})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("HTTP status = %d, want 200", rec.Code)
+		}
+		if env.Code != 50000 || env.Msg != "系统内部错误" || string(env.Data) != "null" {
+			t.Fatalf("envelope = %+v, want 50000 fixed internal failure", env)
+		}
+		if ran {
+			t.Fatal("handler ran despite invalid guard configuration")
+		}
+		if out := logs.String(); !strings.Contains(out, "secret must be at least") {
+			t.Fatalf("logs = %q, want secret validation cause", out)
 		}
 	})
 }

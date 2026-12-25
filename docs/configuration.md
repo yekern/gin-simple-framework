@@ -166,6 +166,8 @@ CAPTCHA_TYPE=digit
 CAPTCHA_LENGTH=4
 CAPTCHA_WIDTH=120
 CAPTCHA_HEIGHT=40
+CAPTCHA_NOISE_COUNT=0
+CAPTCHA_LINES=none
 CAPTCHA_BEHAVIOR_TYPE=slide
 CAPTCHA_TOLERANCE=5
 CAPTCHA_TTL=120s
@@ -457,11 +459,13 @@ FILESYSTEM_PATH_STYLE=false
 | `CAPTCHA_LENGTH` | int | `4` | image 模式字符数（audio 为朗读字符数）；必须大于 0 |
 | `CAPTCHA_WIDTH` | int | `120` | image 模式图片宽度（像素）；必须大于 0 |
 | `CAPTCHA_HEIGHT` | int | `40` | image 模式图片高度（像素）；必须大于 0 |
+| `CAPTCHA_NOISE_COUNT` | int | `0` | image 模式干扰字符数；`0` 关闭；必须为非负整数 |
+| `CAPTCHA_LINES` | string | `none` | image 模式干扰线：`none` \| `hollow` \| `slime` \| `sine` \| `all` |
 | `CAPTCHA_BEHAVIOR_TYPE` | string | `slide` | behavior 类型：`slide` \| `drag` \| `click` \| `rotate` |
 | `CAPTCHA_TOLERANCE` | int | `5` | behavior 校验容差（像素/角度，`rotate` 按角度）；必须大于 0 |
 | `CAPTCHA_TTL` | duration | `120s` | 挑战在 cache 中的有效期；必须大于 0 |
 
-> 枚举字符串去空白并转小写：空串取默认（不记错），非空非法值记入 `env.Err()` 并回退默认；类型化键的显式空串、解析失败或非正值记入 `env.Err()` 并回退默认。`captcha.New(cfg, cache)` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，未知枚举或负值返回含字段名的错误，全部 8 个字段都校验）。答案存于 `captcha:image:<id>`/`captcha:behavior:<id>`（自动叠加 `CACHE_PREFIX`），校验以 `cache.Pull` 原子一次性消费；任何一次校验尝试都会消耗挑战。
+> 枚举字符串去空白并转小写：空串取默认（不记错），非空非法值记入 `env.Err()` 并回退默认；类型化键的显式空串、解析失败或非正/负值记入 `env.Err()` 并回退默认（`CAPTCHA_NOISE_COUNT` 允许 `0`）。`captcha.New(cfg, cache)` 对直接构造的 `Config` 做同一套校验（空串/零值取默认，未知枚举或负值返回含字段名的错误，全部 10 个字段都校验）。答案存于 `captcha:image:<id>`/`captcha:behavior:<id>`（自动叠加 `CACHE_PREFIX`），校验以 `cache.Pull` 原子一次性消费；任何一次校验尝试都会消耗挑战。
 
 ### 3.17 API 文档 `API_DOCS_*`（可选）
 

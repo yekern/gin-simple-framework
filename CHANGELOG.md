@@ -2,6 +2,26 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.33.0 - 2026-12-25
+
+### 新增
+
+- **captcha 图片验证码可读字体（阶段 40，T205）**：`digit`/`char` 改用 `base64Captcha.DriverString`、`math` 改用 `DriverMath`，统一使用内嵌 `wqy-microhei.ttc` 字体，不再使用像素数字字体（原 `DriverDigit` 固定 0.7 倾斜、80 噪点、强制贯穿线与波浪扭曲）或装饰字体集合；默认输出清晰可读。`digit` 使用完整 `0-9` 字符集（`base64Captcha.TxtNumbers` 缺少 `5`，`"012346789"`，故不直接复用）。
+- **captcha 干扰参数（T205）**：`Config` 新增 `NoiseCount int`（`CAPTCHA_NOISE_COUNT`，默认 `0` 关闭；必须为非负整数）与 `Lines string`（`CAPTCHA_LINES`，`none`/`hollow`/`slime`/`sine`/`all`，默认 `none`）；`ConfigFromEnv` 与 `New` 校验全部 10 个字段，枚举去空白转小写、空串取默认、非法枚举与负值报错/回退。`NoiseCount` 透传为驱动文本噪声字符数，`Lines` 映射为 `ShowLineOptions`（`all` 为三者组合）。
+- `examples/captcha/.env.example` 补充 `CAPTCHA_NOISE_COUNT`、`CAPTCHA_LINES` 注释示例；`docs/captcha.md`、`docs/manual/captcha.md`、`docs/configuration.md` 同步。
+
+### 变更与升级须知
+
+- `captcha.Config` 增加 `NoiseCount` 与 `Lines` 字段（零值仍有效：`0` 与 `"none"` 均为默认，无干扰）；现有 `Config{...}` 字面量无需修改。
+- 默认图片观感较 1.32.0 明显更清晰（无噪点/干扰线、可读字体）；需要更强干扰时设置 `CAPTCHA_NOISE_COUNT` 或 `CAPTCHA_LINES`。`Captcha` 接口、`Payload`、答案协议、缓存键与行为验证码不变。
+- 不暴露像素字体的倾斜/噪点参数，不支持自定义外部字体文件。
+
+### 验证
+
+- `go test -count=1 -v ./captcha -run '^(TestConfig|TestImage)$'` 全部子测试 `PASS`；`go test -count=1 ./captcha`、`go test -race -count=1 ./captcha` 通过。
+- `go build -o /dev/null ./examples/captcha`、`go vet ./captcha ./examples/captcha` 通过；`gofmt -l captcha examples/captcha` 无输出。
+- 文档链接检查输出 `[]`；无草稿检查通过；阶段 40 任务表迁入 `docs/archive/tasks-completed.md`。
+
 ## 1.32.0 - 2026-12-25
 
 ### 新增

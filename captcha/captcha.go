@@ -21,6 +21,8 @@ const (
 	defaultLength       = 4
 	defaultWidth        = 120
 	defaultHeight       = 40
+	defaultNoiseCount   = 0
+	defaultLines        = "none"
 	defaultBehaviorType = "slide"
 	defaultTolerance    = 5
 	defaultTTL          = 120 * time.Second
@@ -29,6 +31,7 @@ const (
 var (
 	modes         = []string{"image", "behavior"}
 	imageTypes    = []string{"digit", "char", "math", "audio"}
+	lineOptions   = []string{"none", "hollow", "slime", "sine", "all"}
 	behaviorTypes = []string{"slide", "drag", "click", "rotate"}
 )
 
@@ -57,6 +60,8 @@ type Config struct {
 	Length       int           // CAPTCHA_LENGTH; default 4
 	Width        int           // CAPTCHA_WIDTH; default 120
 	Height       int           // CAPTCHA_HEIGHT; default 40
+	NoiseCount   int           // CAPTCHA_NOISE_COUNT; default 0 (no noise characters)
+	Lines        string        // CAPTCHA_LINES; default none
 	BehaviorType string        // CAPTCHA_BEHAVIOR_TYPE; default slide
 	Tolerance    int           // CAPTCHA_TOLERANCE; default 5
 	TTL          time.Duration // CAPTCHA_TTL; default 120s
@@ -70,6 +75,8 @@ func DefaultConfig() Config {
 		Length:       defaultLength,
 		Width:        defaultWidth,
 		Height:       defaultHeight,
+		NoiseCount:   defaultNoiseCount,
+		Lines:        defaultLines,
 		BehaviorType: defaultBehaviorType,
 		Tolerance:    defaultTolerance,
 		TTL:          defaultTTL,
@@ -79,8 +86,8 @@ func DefaultConfig() Config {
 // ConfigFromEnv reads CAPTCHA_* settings. Enum values are trimmed and
 // lowercased; an empty value selects the default without an error, an unknown
 // value is recorded in env.Err and falls back to the default. Typed values that
-// are empty, unparseable, or non-positive are recorded in env.Err and fall back
-// to the default.
+// are empty, unparseable, non-positive (negative for NoiseCount, where 0 means
+// off) are recorded in env.Err and fall back to the default.
 func ConfigFromEnv(env *config.Env) Config {
 	cfg := DefaultConfig()
 
@@ -89,6 +96,8 @@ func ConfigFromEnv(env *config.Env) Config {
 	cfg.Length = envPositiveInt(env, "CAPTCHA_LENGTH", defaultLength)
 	cfg.Width = envPositiveInt(env, "CAPTCHA_WIDTH", defaultWidth)
 	cfg.Height = envPositiveInt(env, "CAPTCHA_HEIGHT", defaultHeight)
+	cfg.NoiseCount = envNonNegativeInt(env, "CAPTCHA_NOISE_COUNT", defaultNoiseCount)
+	cfg.Lines = envEnum(env, "CAPTCHA_LINES", defaultLines, lineOptions)
 	cfg.BehaviorType = envEnum(env, "CAPTCHA_BEHAVIOR_TYPE", defaultBehaviorType, behaviorTypes)
 	cfg.Tolerance = envPositiveInt(env, "CAPTCHA_TOLERANCE", defaultTolerance)
 	cfg.TTL = envPositiveDuration(env, "CAPTCHA_TTL", defaultTTL)
@@ -117,6 +126,15 @@ func envPositiveInt(env *config.Env, key string, fallback int) int {
 	return value
 }
 
+func envNonNegativeInt(env *config.Env, key string, fallback int) int {
+	value := env.Int(key, fallback)
+	if value < 0 {
+		env.AddError(key, "must not be negative")
+		return fallback
+	}
+	return value
+}
+
 func envPositiveDuration(env *config.Env, key string, fallback time.Duration) time.Duration {
 	value := env.Duration(key, fallback)
 	if value <= 0 {
@@ -138,7 +156,7 @@ func inList(value string, allowed []string) bool {
 // New builds the configured mode: image (base64Captcha) or behavior
 // (go-captcha slide/drag/click/rotate). A nil cache is rejected. Empty and
 // zero fields take their defaults; unknown enum values and negative numbers
-// return errors naming the field. All eight fields are validated regardless of
+// return errors naming the field. All fields are validated regardless of
 // the selected mode.
 func New(cfg Config, c *cache.Cache) (Captcha, error) {
 	if c == nil {
@@ -173,6 +191,10 @@ func normalizeConfig(cfg Config) (Config, []error) {
 	if !inList(cfg.Type, imageTypes) {
 		add("Type", "must be one of "+strings.Join(imageTypes, ", "))
 	}
+	cfg.Lines = normalizeEnum(cfg.Lines, defaultLines)
+	if !inList(cfg.Lines, lineOptions) {
+		add("Lines", "must be one of "+strings.Join(lineOptions, ", "))
+	}
 	cfg.BehaviorType = normalizeEnum(cfg.BehaviorType, defaultBehaviorType)
 	if !inList(cfg.BehaviorType, behaviorTypes) {
 		add("BehaviorType", "must be one of "+strings.Join(behaviorTypes, ", "))
@@ -192,6 +214,9 @@ func normalizeConfig(cfg Config) (Config, []error) {
 		cfg.Height = defaults.Height
 	} else if cfg.Height < 0 {
 		add("Height", "must be positive")
+	}
+	if cfg.NoiseCount < 0 {
+		add("NoiseCount", "must not be negative")
 	}
 	if cfg.Tolerance == 0 {
 		cfg.Tolerance = defaults.Tolerance

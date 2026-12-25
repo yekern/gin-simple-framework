@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T186、T202、T203、T204）
+# 已完成任务归档（T01–T186、T202、T203、T204、T205）
 
 > 状态：已废弃｜日期：2026-12-25
-> 说明：阶段 0–39（T01–T186、T202、T203、T204）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–40（T01–T186、T202、T203、T204、T205）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–39，T01–T186、T202、T203、T204）
+（原 `docs/tasks.md` §3；阶段 0–40，T01–T186、T202、T203、T204、T205）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -57,9 +57,10 @@ API 文档装配：T157 apidoc 接入 app 装配（API_DOCS_* 配置即启用）
 路由权限码：T202 Route.Code/RouteInfo.Code 设置与读取（阶段 37）
 文档隐藏/过滤：T203 组级 Hidden + apidoc Include/ExcludePrefixes（阶段 38）
 二进制/可选请求体：T204 ResponseBinary/RequestOptional（阶段 39）
+验证码可读/干扰：T205 captcha 可读字体 + CAPTCHA_NOISE_COUNT/CAPTCHA_LINES（阶段 40）
 ```
 
-## 历史任务清单（阶段 0–39）
+## 历史任务清单（阶段 0–40）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -586,8 +587,19 @@ link_check() {
 |---|---|---|---|---|---|
 | T204 | apidoc 二进制响应与可选请求体：① `Route.ResponseBinary(description, mediaType)` 设置 `RouteResponseDoc.MediaType`（空串默认 `application/octet-stream`），`Route.Response` 清除 `MediaType`；② `Route.RequestOptional(model)` 设置 `RouteDocs.RequestOptional`，`Route.Request` 清除，零值保持必填；③ 生成器对非空 `MediaType` 输出单媒体类型 `{"type":"string","format":"binary"}` 200 响应（无信封、忽略 Body）；`requestBody.required` 由 `RequestOptional` 决定；④ `examples/apidoc` 新增导出 CSV 端点（`ResponseBinary`）与搜索端点（`RequestOptional`）；⑤ `docs/apidoc.md`、`docs/routing.md` 与手册同步 | `routing/docs.go`、`routing/docs_test.go`、`apidoc/internal/openapi/openapi.go`、`apidoc/apidoc_test.go`、`examples/apidoc/main.go`、`docs/apidoc.md`、`docs/routing.md`、`docs/manual/apidoc.md`、`docs/manual/routing.md` | 无 | `go test -count=1 -v ./apidoc -run '^TestGenerateBinaryAndOptionalRequest$'` 与 `go test -count=1 -v ./routing -run '^TestRouteDocs$'` 出现 `=== RUN` + `PASS`；`go build -o /dev/null ./examples/apidoc` 通过 | 已完成 |
 
+### 阶段 40：captcha 图片验证码可读字体与干扰参数（T205，已完成）
+
+> 设计依据：[`docs/captcha.md`](../captcha.md)「配置（已确认）」「图片模式（image）」
+> 范围原则：只优化图片验证码默认字体与干扰并增加干扰配置（`NoiseCount`/`Lines`），不改变 `Captcha` 接口、答案协议、缓存键、行为模式；不暴露像素字体倾斜/噪点参数、不支持自定义外部字体。
+> 状态：T205 已完成并归档（2026-12-25），本阶段无后续任务。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T205 | captcha 图片验证码可读字体与干扰参数：① `digit`/`char` 改用 `DriverString`（digit 使用完整 `0-9` 字符集，避开缺少 `5` 的 `base64Captcha.TxtNumbers`）、`math` 用 `DriverMath`，统一使用内嵌 `wqy-microhei.ttc` 字体；② `Config` 新增 `NoiseCount`（`CAPTCHA_NOISE_COUNT`，默认 0、非负）与 `Lines`（`CAPTCHA_LINES`，`none`/`hollow`/`slime`/`sine`/`all`，默认 `none`），`ConfigFromEnv` 与 `New` 校验全部 10 个字段；③ `examples/captcha/.env.example` 补充新键；④ `docs/captcha.md`、手册与 `docs/configuration.md` 同步 | `captcha/captcha.go`、`captcha/image.go`、`captcha/captcha_test.go`、`examples/captcha/.env.example`、`docs/captcha.md`、`docs/manual/captcha.md`、`docs/configuration.md` | 无 | `go test -count=1 -v ./captcha -run '^(TestConfig\|TestImage)$'` 出现 `=== RUN` + `PASS`；`go build -o /dev/null ./examples/captcha` 通过 | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- 验证码可读字体与干扰参数（阶段 40，T205 已完成并归档）：`digit`/`char`/`math` 改用内嵌 `wqy-microhei.ttc` 字体（digit 使用完整 `0-9` 字符集，避开缺少 `5` 的 `base64Captcha.TxtNumbers`），去除像素字体、80 噪点与强制贯穿线；`Config` 新增 `NoiseCount`（`CAPTCHA_NOISE_COUNT`，默认 0、非负）与 `Lines`（`CAPTCHA_LINES`，默认 none，`hollow`/`slime`/`sine`/`all`），校验字段 8→10；`examples/captcha/.env.example`、`docs/captcha.md`、`docs/manual/captcha.md`、`docs/configuration.md` 同步；CHANGELOG 1.33.0。
 - 二进制响应与可选请求体（阶段 39，T204 已完成并归档）：routing 新增 `Route.ResponseBinary(description, mediaType)` 与 `RouteResponseDoc.MediaType`（空串默认 `application/octet-stream`、`Response` 清除）；新增 `Route.RequestOptional(model)` 与 `RouteDocs.RequestOptional`（`Request` 清除）；apidoc 生成单媒体类型 `{"type":"string","format":"binary"}` 200 响应（无信封、忽略 Body）与 `requestBody.required:false`；`examples/apidoc` 新增 CSV 导出与可选搜索请求示例；`docs/apidoc.md`、`docs/routing.md` 与手册同步；CHANGELOG 1.32.0。
 - 文档隐藏与路由过滤（阶段 38，T203 已完成并归档）：routing 新增 `RouterGroup.Hidden()`/`Engine.Hidden()`（派生组、子组继承，`Routes()` 在副本上合并进 `RouteInfo.Docs.Hidden`，`.Doc` 整体替换不清除）；apidoc `Options` 新增 `IncludePrefixes`/`ExcludePrefixes`（静态前缀规范化、段边界匹配、Exclude 优先、先于 operationId 预留与元数据校验）；`examples/apidoc` 演示三种排除；`docs/apidoc.md`、`docs/routing.md` 与手册同步；CHANGELOG 1.31.0。
 - 路由权限码（阶段 37，T202 已完成并归档）：routing 新增 `Route.Code(code string) *Route` 与 `RouteInfo.Code`（`Routes()` 暴露，Build 前后一致）；空串清除、不拼组 `Name` 前缀、不校验格式/不要求唯一、不实现授权；`examples/routing` 设置并输出 Code；`docs/routing.md`、`docs/manual/routing.md` 同步；CHANGELOG 1.30.0。

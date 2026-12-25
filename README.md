@@ -279,7 +279,7 @@ gsf build --version v1.2.3 -o dist/myapp    # 显式版本与输出路径（-o �
 | [`docs/scaffold.md`](docs/scaffold.md) | `gsf new` 双模板、文件计数与生成规则 |
 | [`docs/make.md`](docs/make.md) | `gsf make` 11 类生成器、子包路径与注册提示 |
 | [`docs/build.md`](docs/build.md) | `gsf build` 参数、产物命名、版本注入与错误契约 |
-| [`docs/archive/tasks-completed.md`](docs/archive/tasks-completed.md) | 阶段 0–39（T01–T186、T202、T203、T204）已完成任务归档 |
+| [`docs/archive/tasks-completed.md`](docs/archive/tasks-completed.md) | 阶段 0–40（T01–T186、T202、T203、T204、T205）已完成任务归档 |
 
 ## 开源组件与许可证
 

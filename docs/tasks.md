@@ -1,14 +1,14 @@
 # 分片实现任务计划
 
 > 状态：已确认｜日期：2026-12-25
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–39 模块均为 `已实现`，含 `manual.md`）
-> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T186、T202、T203、T204，阶段 0–39，只读）
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–40 模块均为 `已实现`，含 `manual.md`）
+> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T186、T202、T203、T204、T205，阶段 0–40，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
 > websocket 规划审查：[`reviews/2026-12-24-websocket-plan/review.md`](reviews/2026-12-24-websocket-plan/review.md)
 > captcha/apidoc 规划审查：[`reviews/2026-12-24-captcha-apidoc-plan/review.md`](reviews/2026-12-24-captcha-apidoc-plan/review.md)
 > policy 规划审查：[`reviews/2026-12-25-policy-plan/review.md`](reviews/2026-12-25-policy-plan/review.md)
 > 生产就绪复核：[`reviews/2026-12-25-production-readiness-recheck/review.md`](reviews/2026-12-25-production-readiness-recheck/review.md)
-> 当前阶段：无进行中/待开始阶段；阶段 0–39（T01–T186、T202、T203、T204）已全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：无进行中/待开始阶段；阶段 0–40（T01–T186、T202、T203、T204、T205）已全部完成并归档；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > websocket 审查整改：T136–T146 已完成并迁入归档；P1-1、P2-1～P2-3 已修复
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
@@ -48,9 +48,9 @@
 
 ## 3. 阶段总览
 
-已完成阶段：阶段 0–39（T01–T186、T202、T203、T204），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+已完成阶段：阶段 0–40（T01–T186、T202、T203、T204、T205），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
-已完成阶段记录：阶段 0–36（T01–T186）生产就绪整改等全部历史阶段；阶段 37 routing 路由权限码（T202，2026-12-25）；阶段 38 routing 组级文档隐藏与 apidoc 路由过滤（T203，2026-12-25）；阶段 39 apidoc 二进制响应与可选请求体（T204，2026-12-25）。
+已完成阶段记录：阶段 0–36（T01–T186）生产就绪整改等全部历史阶段；阶段 37 routing 路由权限码（T202，2026-12-25）；阶段 38 routing 组级文档隐藏与 apidoc 路由过滤（T203，2026-12-25）；阶段 39 apidoc 二进制响应与可选请求体（T204，2026-12-25）；阶段 40 captcha 图片验证码可读字体与干扰参数（T205，2026-12-25）。
 
 当前无进行中/待开始阶段；后续新需求先确认设计文档，再追加到 §4（完成后整段迁入归档）。
 
@@ -148,6 +148,7 @@ go test -count=1 ./examples/...
 
 ## 7. 当前进度
 
+- 阶段 40 captcha 图片验证码可读字体与干扰参数（T205）已完成并归档（2026-12-25）：`digit`/`char`/`math` 改用内嵌 `wqy-microhei.ttc` 字体（digit 使用完整 `0-9` 字符集，避开缺少 `5` 的 `base64Captcha.TxtNumbers`；去除像素字体、80 噪点与强制贯穿线）；`Config` 新增 `NoiseCount`（`CAPTCHA_NOISE_COUNT`，默认 0）与 `Lines`（`CAPTCHA_LINES`，默认 none）；`examples/captcha/.env.example`、`docs/captcha.md`、`docs/manual/captcha.md`、`docs/configuration.md` 同步；验收 `TestConfig`、`TestImage` 与示例构建通过；任务表迁入 `docs/archive/tasks-completed.md`，`CHANGELOG.md` 1.33.0。
 - 阶段 39 apidoc 二进制响应与可选请求体（T204）已完成并归档（2026-12-25）：`Route.ResponseBinary`/`RouteResponseDoc.MediaType` 生成原始二进制 200 响应；`Route.RequestOptional`/`RouteDocs.RequestOptional` 生成可选 JSON 请求体；`examples/apidoc` 新增 CSV 导出与可选搜索请求示例；`docs/apidoc.md`、`docs/routing.md` 与手册同步；验收 `TestGenerateBinaryAndOptionalRequest`、`TestRouteDocs` 与示例构建通过；任务表迁入 `docs/archive/tasks-completed.md`，`CHANGELOG.md` 1.32.0。
 - 阶段 38 routing 组级文档隐藏与 apidoc 路由过滤（T203）已完成并归档（2026-12-25）：`RouterGroup.Hidden()`/`Engine.Hidden()` 派生组、子组继承，`Routes()` 合并进 `RouteInfo.Docs.Hidden`；`apidoc.Options` 新增 `IncludePrefixes`/`ExcludePrefixes`（静态前缀规范化、段边界匹配、Exclude 优先、先于 operationId 预留/元数据校验）；`examples/apidoc` 演示三种排除；`docs/apidoc.md`、`docs/routing.md` 与手册同步；验收 `TestGenerateRouteFilters`、`TestGroupHidden` 与示例构建通过；任务表迁入 `docs/archive/tasks-completed.md`，`CHANGELOG.md` 1.31.0。
 - 阶段 37 routing 路由权限码（T202）已完成并归档（2026-12-25）：`Route.Code(code string) *Route` 设置权限码、`RouteInfo.Code` 由 `Routes()` 暴露（`routing/route.go`、`routing/engine.go`）；原样保存、空串清除、不拼组 `Name` 前缀、不校验格式/唯一性、不实现授权；`examples/routing/main.go` 设置并输出 Code；`docs/routing.md`、`docs/manual/routing.md` 同步；验收 `TestRouteCode` 与 `examples/routing` 构建通过；任务表迁入 `docs/archive/tasks-completed.md`，`CHANGELOG.md` 1.30.0。

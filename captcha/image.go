@@ -14,6 +14,15 @@ import (
 
 const imageKeyPrefix = "captcha:image:"
 
+// imageFonts keeps generated characters readable: the embedded wqy-microhei
+// font renders digits and letters cleanly, unlike base64Captcha's decorative
+// font set and pixel-digit font.
+var imageFonts = []string{"wqy-microhei.ttc"}
+
+// digitSource is the full 0-9 set. base64Captcha.TxtNumbers omits "5"
+// ("012346789"), which would silently remove 5 from digit answers.
+const digitSource = "0123456789"
+
 // imageCaptcha implements image mode by generating through a base64Captcha
 // driver directly and storing the answer in the framework cache.
 type imageCaptcha struct {
@@ -32,18 +41,37 @@ func newImage(cfg Config, c *cache.Cache) (*imageCaptcha, error) {
 
 // imageDriver maps the configured image type to a base64Captcha driver.
 func imageDriver(cfg Config) (base64Captcha.Driver, error) {
+	lines := showLineOptions(cfg.Lines)
 	switch cfg.Type {
 	case "digit":
-		return base64Captcha.NewDriverDigit(cfg.Height, cfg.Width, cfg.Length, 0.7, 80), nil
+		return base64Captcha.NewDriverString(cfg.Height, cfg.Width, cfg.NoiseCount, lines, cfg.Length, digitSource, nil, nil, imageFonts), nil
 	case "char":
 		source := base64Captcha.TxtNumbers + base64Captcha.TxtAlphabet
-		return base64Captcha.NewDriverString(cfg.Height, cfg.Width, 0, 0, cfg.Length, source, nil, nil, nil), nil
+		return base64Captcha.NewDriverString(cfg.Height, cfg.Width, cfg.NoiseCount, lines, cfg.Length, source, nil, nil, imageFonts), nil
 	case "math":
-		return base64Captcha.NewDriverMath(cfg.Height, cfg.Width, 0, 0, nil, nil, nil), nil
+		return base64Captcha.NewDriverMath(cfg.Height, cfg.Width, cfg.NoiseCount, lines, nil, nil, imageFonts), nil
 	case "audio":
 		return base64Captcha.NewDriverAudio(cfg.Length, "en"), nil
 	default:
 		return nil, fmt.Errorf("captcha: Type: must be one of %s", strings.Join(imageTypes, ", "))
+	}
+}
+
+// showLineOptions maps the configured Lines value to base64Captcha's bit
+// flags. "none" (and any unknown value, already rejected by validation)
+// disables all interference lines.
+func showLineOptions(lines string) int {
+	switch lines {
+	case "hollow":
+		return base64Captcha.OptionShowHollowLine
+	case "slime":
+		return base64Captcha.OptionShowSlimeLine
+	case "sine":
+		return base64Captcha.OptionShowSineLine
+	case "all":
+		return base64Captcha.OptionShowHollowLine | base64Captcha.OptionShowSlimeLine | base64Captcha.OptionShowSineLine
+	default:
+		return 0
 	}
 }
 

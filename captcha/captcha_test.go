@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mojocn/base64Captcha"
+
 	"github.com/yekern/gin-simple-framework/cache"
 	"github.com/yekern/gin-simple-framework/config"
 )
@@ -20,6 +22,8 @@ var captchaEnvKeys = []string{
 	"CAPTCHA_LENGTH",
 	"CAPTCHA_WIDTH",
 	"CAPTCHA_HEIGHT",
+	"CAPTCHA_NOISE_COUNT",
+	"CAPTCHA_LINES",
 	"CAPTCHA_BEHAVIOR_TYPE",
 	"CAPTCHA_TOLERANCE",
 	"CAPTCHA_TTL",
@@ -62,8 +66,8 @@ func TestConfig(t *testing.T) {
 			t.Fatalf("ConfigFromEnv = %+v, want %+v", cfg, want)
 		}
 		if want.Mode != "image" || want.Type != "digit" || want.Length != 4 ||
-			want.Width != 120 || want.Height != 40 || want.BehaviorType != "slide" ||
-			want.Tolerance != 5 || want.TTL != 120*time.Second {
+			want.Width != 120 || want.Height != 40 || want.NoiseCount != 0 || want.Lines != "none" ||
+			want.BehaviorType != "slide" || want.Tolerance != 5 || want.TTL != 120*time.Second {
 			t.Fatalf("unexpected defaults: %+v", want)
 		}
 	})
@@ -75,6 +79,8 @@ func TestConfig(t *testing.T) {
 			"CAPTCHA_LENGTH":        "6",
 			"CAPTCHA_WIDTH":         "200",
 			"CAPTCHA_HEIGHT":        "60",
+			"CAPTCHA_NOISE_COUNT":   "3",
+			"CAPTCHA_LINES":         " SINE ",
 			"CAPTCHA_BEHAVIOR_TYPE": "DRAG",
 			"CAPTCHA_TOLERANCE":     "8",
 			"CAPTCHA_TTL":           "30s",
@@ -84,8 +90,8 @@ func TestConfig(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if cfg.Mode != "behavior" || cfg.Type != "char" || cfg.Length != 6 ||
-			cfg.Width != 200 || cfg.Height != 60 || cfg.BehaviorType != "drag" ||
-			cfg.Tolerance != 8 || cfg.TTL != 30*time.Second {
+			cfg.Width != 200 || cfg.Height != 60 || cfg.NoiseCount != 3 || cfg.Lines != "sine" ||
+			cfg.BehaviorType != "drag" || cfg.Tolerance != 8 || cfg.TTL != 30*time.Second {
 			t.Fatalf("unexpected config: %+v", cfg)
 		}
 	})
@@ -94,13 +100,14 @@ func TestConfig(t *testing.T) {
 		env := captchaTestEnv(t, map[string]string{
 			"CAPTCHA_MODE":          "",
 			"CAPTCHA_TYPE":          "   ",
+			"CAPTCHA_LINES":         "  ",
 			"CAPTCHA_BEHAVIOR_TYPE": "",
 		})
 		cfg := ConfigFromEnv(env)
 		if err := env.Err(); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if cfg.Mode != "image" || cfg.Type != "digit" || cfg.BehaviorType != "slide" {
+		if cfg.Mode != "image" || cfg.Type != "digit" || cfg.Lines != "none" || cfg.BehaviorType != "slide" {
 			t.Fatalf("unexpected config: %+v", cfg)
 		}
 	})
@@ -109,6 +116,7 @@ func TestConfig(t *testing.T) {
 		env := captchaTestEnv(t, map[string]string{
 			"CAPTCHA_MODE":          "nope",
 			"CAPTCHA_TYPE":          "nope",
+			"CAPTCHA_LINES":         "nope",
 			"CAPTCHA_BEHAVIOR_TYPE": "nope",
 		})
 		cfg := ConfigFromEnv(env)
@@ -116,35 +124,36 @@ func TestConfig(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected env error")
 		}
-		for _, key := range []string{"CAPTCHA_MODE", "CAPTCHA_TYPE", "CAPTCHA_BEHAVIOR_TYPE"} {
+		for _, key := range []string{"CAPTCHA_MODE", "CAPTCHA_TYPE", "CAPTCHA_LINES", "CAPTCHA_BEHAVIOR_TYPE"} {
 			if !strings.Contains(err.Error(), key) {
 				t.Fatalf("error %q does not mention %s", err, key)
 			}
 		}
-		if cfg.Mode != "image" || cfg.Type != "digit" || cfg.BehaviorType != "slide" {
+		if cfg.Mode != "image" || cfg.Type != "digit" || cfg.Lines != "none" || cfg.BehaviorType != "slide" {
 			t.Fatalf("unexpected fallback config: %+v", cfg)
 		}
 	})
 
 	t.Run("invalid typed values fall back", func(t *testing.T) {
 		env := captchaTestEnv(t, map[string]string{
-			"CAPTCHA_LENGTH":    "",
-			"CAPTCHA_WIDTH":     "abc",
-			"CAPTCHA_HEIGHT":    "0",
-			"CAPTCHA_TOLERANCE": "-2",
-			"CAPTCHA_TTL":       "0s",
+			"CAPTCHA_LENGTH":      "",
+			"CAPTCHA_WIDTH":       "abc",
+			"CAPTCHA_HEIGHT":      "0",
+			"CAPTCHA_NOISE_COUNT": "-1",
+			"CAPTCHA_TOLERANCE":   "-2",
+			"CAPTCHA_TTL":         "0s",
 		})
 		cfg := ConfigFromEnv(env)
 		err := env.Err()
 		if err == nil {
 			t.Fatal("expected env error")
 		}
-		for _, key := range []string{"CAPTCHA_LENGTH", "CAPTCHA_WIDTH", "CAPTCHA_HEIGHT", "CAPTCHA_TOLERANCE", "CAPTCHA_TTL"} {
+		for _, key := range []string{"CAPTCHA_LENGTH", "CAPTCHA_WIDTH", "CAPTCHA_HEIGHT", "CAPTCHA_NOISE_COUNT", "CAPTCHA_TOLERANCE", "CAPTCHA_TTL"} {
 			if !strings.Contains(err.Error(), key) {
 				t.Fatalf("error %q does not mention %s", err, key)
 			}
 		}
-		if cfg.Length != 4 || cfg.Width != 120 || cfg.Height != 40 || cfg.Tolerance != 5 || cfg.TTL != 120*time.Second {
+		if cfg.Length != 4 || cfg.Width != 120 || cfg.Height != 40 || cfg.NoiseCount != 0 || cfg.Tolerance != 5 || cfg.TTL != 120*time.Second {
 			t.Fatalf("unexpected fallback config: %+v", cfg)
 		}
 	})
@@ -180,6 +189,8 @@ func TestConfig(t *testing.T) {
 			{"negative length", Config{Length: -1}, "Length"},
 			{"negative width", Config{Width: -1}, "Width"},
 			{"negative height", Config{Height: -1}, "Height"},
+			{"negative noise count", Config{NoiseCount: -1}, "NoiseCount"},
+			{"unknown lines", Config{Lines: "nope"}, "Lines"},
 			{"negative tolerance", Config{Tolerance: -1}, "Tolerance"},
 			{"negative ttl", Config{TTL: -time.Second}, "TTL"},
 		}
@@ -211,8 +222,19 @@ func TestConfig(t *testing.T) {
 	})
 
 	t.Run("new trims enum values", func(t *testing.T) {
-		if _, err := New(Config{Mode: " IMAGE ", Type: " Digit "}, newMemoryCache()); err != nil {
+		if _, err := New(Config{Mode: " IMAGE ", Type: " Digit ", Lines: " ALL "}, newMemoryCache()); err != nil {
 			t.Fatalf("New normalized config: %v", err)
+		}
+	})
+
+	t.Run("noise count zero means off and is allowed", func(t *testing.T) {
+		env := captchaTestEnv(t, map[string]string{"CAPTCHA_NOISE_COUNT": "0", "CAPTCHA_LINES": "none"})
+		cfg := ConfigFromEnv(env)
+		if err := env.Err(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.NoiseCount != 0 || cfg.Lines != "none" {
+			t.Fatalf("unexpected config: %+v", cfg)
 		}
 	})
 }
@@ -297,6 +319,59 @@ func TestImage(t *testing.T) {
 		}
 		if cp.Verify(ctx, "", answer) {
 			t.Fatal("empty id accepted")
+		}
+	})
+
+	t.Run("readable font and adjustable noise", func(t *testing.T) {
+		digit, err := imageDriver(DefaultConfig())
+		if err != nil {
+			t.Fatalf("imageDriver(digit): %v", err)
+		}
+		ds, ok := digit.(*base64Captcha.DriverString)
+		if !ok {
+			t.Fatalf("digit driver = %T, want *base64Captcha.DriverString", digit)
+		}
+		if ds.Source != "0123456789" || ds.Length != 4 || ds.NoiseCount != 0 || ds.ShowLineOptions != 0 {
+			t.Fatalf("digit driver = %+v", ds)
+		}
+		if len(ds.Fonts) != 1 || ds.Fonts[0] != "wqy-microhei.ttc" {
+			t.Fatalf("digit fonts = %v", ds.Fonts)
+		}
+
+		char, err := imageDriver(Config{Type: "char", Width: 200, Height: 60, Length: 6, NoiseCount: 3, Lines: "sine"})
+		if err != nil {
+			t.Fatalf("imageDriver(char): %v", err)
+		}
+		cs := char.(*base64Captcha.DriverString)
+		if cs.Width != 200 || cs.Height != 60 || cs.Length != 6 || cs.NoiseCount != 3 || cs.ShowLineOptions != base64Captcha.OptionShowSineLine {
+			t.Fatalf("char driver = %+v", cs)
+		}
+		if cs.Source != base64Captcha.TxtNumbers+base64Captcha.TxtAlphabet {
+			t.Fatalf("char source = %q", cs.Source)
+		}
+
+		math, err := imageDriver(Config{Type: "math", NoiseCount: 2, Lines: "all"})
+		if err != nil {
+			t.Fatalf("imageDriver(math): %v", err)
+		}
+		ms := math.(*base64Captcha.DriverMath)
+		if ms.NoiseCount != 2 || ms.ShowLineOptions != base64Captcha.OptionShowHollowLine|base64Captcha.OptionShowSlimeLine|base64Captcha.OptionShowSineLine {
+			t.Fatalf("math driver = %+v", ms)
+		}
+		if len(ms.Fonts) != 1 || ms.Fonts[0] != "wqy-microhei.ttc" {
+			t.Fatalf("math fonts = %v", ms.Fonts)
+		}
+
+		for line, want := range map[string]int{
+			"none":   0,
+			"hollow": base64Captcha.OptionShowHollowLine,
+			"slime":  base64Captcha.OptionShowSlimeLine,
+			"sine":   base64Captcha.OptionShowSineLine,
+			"all":    base64Captcha.OptionShowHollowLine | base64Captcha.OptionShowSlimeLine | base64Captcha.OptionShowSineLine,
+		} {
+			if got := showLineOptions(line); got != want {
+				t.Fatalf("showLineOptions(%q) = %d, want %d", line, got, want)
+			}
 		}
 	})
 

@@ -1,6 +1,6 @@
 # captcha 使用手册
 
-> 状态：已实现｜日期：2026-12-24
+> 状态：已实现｜日期：2026-12-25
 > 示例：`examples/captcha/`
 > 设计文档：[docs/captcha.md](../captcha.md)｜[docs/cache.md](../cache.md)｜配置参考：[configuration.md](../configuration.md)
 
@@ -9,7 +9,7 @@
 - 用统一 `Captcha` 接口提供两种一次性人机验证挑战：`image`（base64Captcha：digit/char/math/audio 图片或音频）与 `behavior`（go-captcha：slide/drag/click/rotate）；
 - `Generate` 返回挑战 `id` 与 `Payload`（图片/音频或行为验证码的 data URI），答案存入框架 `cache` 并设置 TTL；
 - `Verify` 用 `cache.Pull` 原子取出并删除挑战：任何一次校验尝试（正确/错误/畸形/过期）都会消耗挑战，同一 `id` 不能重放；
-- 通过 `CAPTCHA_*` 配置模式、类型、尺寸、容差与 TTL；不进入 `app` 装配，由业务手动构造并挂到路由。
+- 通过 `CAPTCHA_*` 配置模式、类型、尺寸、干扰、容差与 TTL；不进入 `app` 装配，由业务手动构造并挂到路由。
 
 完整配置键、答案格式与边界见 [docs/captcha.md](../captcha.md)，本页不重复维护配置表。
 
@@ -112,10 +112,17 @@ r.POST("/api/login", func(ctx *web.Context) (any, error) {
 
 - `CAPTCHA_MODE`：`image`（默认）/`behavior`；
 - image：`CAPTCHA_TYPE`（`digit`/`char`/`math`/`audio`）、`CAPTCHA_LENGTH`、`CAPTCHA_WIDTH`、`CAPTCHA_HEIGHT`；
+- image 干扰：`CAPTCHA_NOISE_COUNT`（干扰字符数，默认 `0` 关闭，必须非负）、`CAPTCHA_LINES`（`none`/`hollow`/`slime`/`sine`/`all`，默认 `none`）；
 - behavior：`CAPTCHA_BEHAVIOR_TYPE`（`slide`/`drag`/`click`/`rotate`）、`CAPTCHA_TOLERANCE`；
 - `CAPTCHA_TTL`：挑战有效期（默认 120s，必须 > 0）。
 
-`ConfigFromEnv` 与 `captcha.New` 都会校验全部 8 个字段：枚举非法、类型化字段显式空串/解析失败/非正都会记录错误并回退默认（`ConfigFromEnv` 记入 `env.Err()`，直接构造 `Config` 时 `New` 返回含字段名的错误）。完整键与默认值见 [docs/captcha.md](../captcha.md)。
+两个入口都会校验全部 10 个字段：`ConfigFromEnv` 对枚举非法、类型化字段显式空串/解析失败/非正值（`CAPTCHA_NOISE_COUNT` 允许 `0`，负数非法）记入 `env.Err()` 并回退默认；直接构造 `Config` 时 `New` 把空串/零值当作默认值，仅对未知枚举或负值返回含字段名的错误（`NoiseCount: 0` 合法）。完整键与默认值见 [docs/captcha.md](../captcha.md)。
+
+```dotenv
+# 默认最清晰；需要更强干扰时按需调大
+CAPTCHA_NOISE_COUNT=0     # 干扰字符数
+CAPTCHA_LINES=none        # none | hollow | slime | sine | all
+```
 
 ## 常见问题
 
@@ -126,6 +133,7 @@ r.POST("/api/login", func(ctx *web.Context) (any, error) {
 - **行为验证码答案格式是什么？** `slide` 为 `x` 或 `x,y`，`drag` 为 `x,y`，`click` 为按顺序的 `x0,y0,x1,y1,...`，`rotate` 为整数角度；容差默认 5（`CAPTCHA_TOLERANCE`）。
 - **支持限流/防刷吗？** 不支持；可在路由上叠加限流中间件或业务风控。
 - **支持多种图片类型和行为类型吗？** 支持；通过 `CAPTCHA_MODE` + `CAPTCHA_TYPE`/`CAPTCHA_BEHAVIOR_TYPE` 切换，无需改代码。
+- **图片验证码太花/看不清怎么调？** 默认使用可读字体 `wqy-microhei` 且关闭干扰（`CAPTCHA_NOISE_COUNT=0`、`CAPTCHA_LINES=none`）；需要更强干扰时调大 `CAPTCHA_NOISE_COUNT` 或把 `CAPTCHA_LINES` 设为 `hollow`/`slime`/`sine`/`all`。
 - **`captcha` 会进入 `app` 装配吗？** 不会；没有 `App.Captcha`，业务手动 `captcha.New` 并注册路由；`CAPTCHA_*` 只在 `ConfigFromEnv` 读取。
 
 ## 相关链接

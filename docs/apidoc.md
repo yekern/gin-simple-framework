@@ -9,7 +9,7 @@
 
 ## 一句话
 
-`apidoc` 是**可选的 OpenAPI 3.0.3 文档包**：路由链上的文档元数据（`routing.Route` 的 `.Summary/.Tags/.Query/.Request/.Response/.Error/...`）是唯一事实源，DTO struct 通过反射生成 JSON Schema（复用 `json`/`query`/`form`/`binding`/`doc`/`example` tag），输出标准 OpenAPI 3.0.3 JSON；运行时可选挂载 `/openapi.json` 与 Scalar UI `/docs`，CLI 用 `docs:generate` 导出文件；`app.Options.Modules.APIDoc` 非 nil 时由 `app` 装配（读取 `API_DOCS_*`、挂载端点并注册命令）。不解析注释注解、不引入第三方 OpenAPI 库、不支持 YAML。
+`apidoc` 是**可选的 OpenAPI 3.0.3 文档包**：路由链上的文档元数据（`routing.Route` 的 `.Summary/.Tags/.Query/.Request/.RequestOptional/.Response/.ResponseBinary/.Error/...`）是唯一事实源，DTO struct 通过反射生成 JSON Schema（复用 `json`/`query`/`form`/`binding`/`doc`/`example` tag），输出标准 OpenAPI 3.0.3 JSON；运行时可选挂载 `/openapi.json` 与 Scalar UI `/docs`，CLI 用 `docs:generate` 导出文件；`app.Options.Modules.APIDoc` 非 nil 时由 `app` 装配（读取 `API_DOCS_*`、挂载端点并注册命令）。不解析注释注解、不引入第三方 OpenAPI 库、不支持 YAML。
 
 ## 怎么用
 
@@ -63,8 +63,10 @@ api.POST("/users", createUser).
 | `.Deprecated()` | 标记接口废弃 | JSON `deprecated:true` |
 | `.Hidden()` | 从文档排除 | 与 `Raw` 路由、ANY 路由一起被生成器跳过；也可在组上 `.Hidden()` 整组排除 |
 | `.Query(model)` | query 参数模型（struct 零值） | 字段名 `query` > `form` > `json` > Go 字段名；`binding` 推导 required 与约束；`nil` 清除 query 元数据 |
-| `.Request(model)` | JSON 请求体模型（struct 零值） | 固定生成 `application/json`，`required:true`；`nil` 清除请求体元数据 |
-| `.Response(description, body)` | 成功响应文档 | `body` 为响应 `data` 的 DTO 零值；`body` 为 nil 时 `data` 为通用空 schema；多次调用后者覆盖（仅一个 200 成功响应） |
+| `.Request(model)` | JSON 请求体模型（struct 零值） | 生成 `application/json`，`required:true`；`nil` 清除请求体元数据；与 `.RequestOptional` 共用槽位，调用后取消可选标记 |
+| `.RequestOptional(model)` | 可选 JSON 请求体模型（struct 零值） | 生成 `application/json`，`required:false`（JSON 中省略 `required`）；`nil` 清除请求体元数据与可选标记 |
+| `.Response(description, body)` | JSON 信封成功响应文档 | `body` 为响应 `data` 的 DTO 零值；`body` 为 nil 时 `data` 为通用空 schema；多次调用后者覆盖（仅一个 200 成功响应）；会清除同槽位的二进制媒体类型 |
+| `.ResponseBinary(description, mediaType)` | 原始二进制/文件成功响应文档 | 生成 `200` 响应，`content[mediaType].schema` 为 `{"type":"string","format":"binary"}`（无 JSON 信封）；`mediaType` 去空白，空串默认 `application/octet-stream`；与 `.Response` 共用成功响应槽位，后调用覆盖前者；description 为空时默认 `"OK"` |
 | `.Error(code, description)` | 业务错误码说明 | 可多次调用；生成 `x-error-codes: [{"code":40000,"description":"..."}]`，`description` 去空白、为空时省略；`code` 必须为正整数 |
 | `.Security(name)` | 要求安全方案 | 生成 `security: [{"<name>": []}]`；`name` 必须在 `apidoc.Options.SecuritySchemes` 中定义 |
 | `.SecurityOptional(name)` | 可选安全方案 | 生成 `security: [{"<name>": []}, {}]`（允许匿名）；与 `.Security` 共用同一槽位，同一路由多次调用最后一次生效 |
@@ -257,6 +259,7 @@ type RouteDocs struct {
     Hidden           bool
     Query            any
     Request          any
+    RequestOptional  bool // Request 为可选 JSON 请求体；零值=false（必填）
     Response         *RouteResponseDoc
     ErrorCodes       []RouteErrorDoc
     Security         string
@@ -266,6 +269,7 @@ type RouteDocs struct {
 type RouteResponseDoc struct {
     Description string
     Body        any
+    MediaType   string // 非空时声明原始二进制响应（忽略 Body）；仅由 ResponseBinary 或 Doc 设置
 }
 
 type RouteErrorDoc struct {
@@ -287,7 +291,7 @@ type RouteInfo struct {
 
 当前 `web` 封套是：成功与失败都返回 **HTTP 200**，`{"code":0,"msg":"success","data":...}`，失败为 `{"code":<非0>,"msg":"...","data":null}`；业务错误码见 [web.md](web.md)（40000/41300/42200/50400/50000 与 `BizError` 自定义码）。因此文档不生成 4xx/5xx 状态响应，而是：
 
-- 每个 operation 只有一个 `200` 响应；默认 `description: "OK"`，`schema` 为成功封套：
+- 每个 operation 只有一个 `200` 响应；默认 `description: "OK"`，`schema` 为成功封套（`.ResponseBinary` 声明的二进制响应除外）：
   ```json
   {
     "type": "object",
@@ -300,6 +304,8 @@ type RouteInfo struct {
   }
   ```
   `.Response(desc, body)` 的 `body` 反射为 `data`；未声明 `body` 时 `data` 为 `{}`（任意类型）。
+- `.ResponseBinary(desc, mediaType)` 生成原始二进制响应：`content` 只有 `mediaType` 一个键，`schema` 固定为 `{"type":"string","format":"binary"}`，不生成成功封套、也不为 `RouteResponseDoc.Body` 注册 DTO schema；`RouteResponseDoc.MediaType` 非空时优先于 `Body`。文件下载/导出等直接写响应的路由用 routing 方法注册（handler 返回 `(nil, nil)`）；`r.Handle` 原始路由仍整体跳过。
+- 请求体：`.Request(model)` 生成 `required:true` 的 `application/json`；`.RequestOptional(model)` 生成 `required:false`（`required` 在 JSON 中省略）；`nil` 清除请求体；`.Request` 清除可选标记。也可通过 `.Doc(RouteDocs{Request: model, RequestOptional: true})` 批量设置。
 - 失败封套固定为组件 `ErrorEnvelope`（始终注册到 `components.schemas`）：
   ```json
   {
@@ -400,7 +406,7 @@ apidoc/
 - 不自动推导认证/权限/CSRF（本仓库中间件不携带路由级元数据）；需要标注时显式 `.Security`/`.SecurityOptional` 并在 `Options.SecuritySchemes` 定义方案。
 - 不生成 header/cookie 参数、多 content-type 请求体或文件上传 schema；query 只支持 struct 反射。
 - 不内置 Scalar JS 资源（默认 pinned CDN；可配站内路径）；不提供静态 HTML 导出（`docs:generate` 只输出 JSON）。
-- 不自动识别文件下载/流式/WebSocket 路由（需 `.Hidden()`；`r.Handle` 原始路由自动跳过）。
+- 不自动识别文件下载/流式/WebSocket 路由：文件下载/导出用 `.ResponseBinary(desc, mediaType)` 显式声明，其余不想生成的用 `.Hidden()`；`r.Handle` 原始路由自动跳过。
 - 不做 `APP_ENV=production` 自动拒绝；生产环境是否暴露由业务控制。
 - 不做多文档/版本化 spec 管理；不支持按分组标签/身份筛选（同前缀不同分组需分别用组级 `Hidden()`）；前缀过滤不读环境变量。
 
@@ -409,8 +415,9 @@ apidoc/
 | 场景 | 预期 | 证据 |
 |---|---|---|
 | 配置与构造 | `DefaultConfig` 默认值；`ConfigFromEnv` 读取 4 个 `API_DOCS_*` 键：空串取默认，非空非法 UI/路径/JS URL 记 `env.Err()` 回退；无论 `UI` 取值都校验全部键；`Mount` 拒绝 nil 引擎、非法路径（不以 `/` 开头/含空白）、`PATH==SPEC_PATH`、未知 UI、非法 `ScalarJSURL`（`//`、反斜杠、空白、非 http(s)；空串取默认值） | `go test -count=1 -v ./apidoc -run '^(TestConfig|TestMount)$'` |
-| 路由文档元数据 | `routing.Route` 链式 `.Summary/.Description/.Tags/.Deprecated/.Hidden/.Query/.Request/.Response/.Error/.Security/.SecurityOptional/.Doc` 可链式；`Routes()` 暴露 `Docs` 与 `Raw`（`Handle` 路由）；返回的 `Docs` 拷贝 slice、`Response` 指针与 `ErrorCodes`，改返回值不影响引擎；`.Security`/`.SecurityOptional` 互相覆盖（最后调用生效） | `go test -count=1 -v ./routing -run '^TestRouteDocs$'` |
+| 路由文档元数据 | `routing.Route` 链式 `.Summary/.Description/.Tags/.Deprecated/.Hidden/.Query/.Request/.RequestOptional/.Response/.ResponseBinary/.Error/.Security/.SecurityOptional/.Doc` 可链式；`RequestOptional` 设置可选标记、`Request` 清除、`nil` 清除请求体；`ResponseBinary` 设置 `MediaType`（空串默认 `application/octet-stream`）、`Response` 清除 `MediaType`；`Routes()` 暴露 `Docs` 与 `Raw`（`Handle` 路由）；返回的 `Docs` 拷贝 slice、`Response` 指针与 `ErrorCodes`，改返回值不影响引擎；`.Security`/`.SecurityOptional` 互相覆盖（最后调用生效） | `go test -count=1 -v ./routing -run '^TestRouteDocs$'` |
 | 文档生成 | info/servers/tags/paths/components 正确；path 参数转换；query 参数与 required；requestBody `application/json`；成功封套 `data` 引用 DTO；`ErrorEnvelope` 组件；`x-error-codes` 顺序与空描述省略；`.Security`/`.SecurityOptional` 生效、scheme 定义（只输出被引用方案）；`.Query(nil)`/`.Request(nil)` 清除元数据；`.Tags` 去空白/去重；Raw/Hidden/ANY 路由跳过；重复 `method+path`、重复显式 operationId、未知 scheme、`Error(<=0)` 报错；空路由生成有效文档 | `go test -count=1 -v ./apidoc -run '^(TestGenerate|TestOperationID)$'` |
+| 二进制响应与可选请求体 | `RouteResponseDoc.MediaType` 非空时 200 响应只有该媒体类型，schema 为 `{"type":"string","format":"binary"}`、不生成信封与 Body schema；媒体类型去空白；description 为空默认 `"OK"`；`RequestOptional` 生成 `requestBody` 且 `required` 为 false/JSON 省略，`Request` 必填 `required:true`；`RequestOptional` 且 `Request` 为 nil 不生成 `requestBody` | `go test -count=1 -v ./apidoc -run '^TestGenerateBinaryAndOptionalRequest$'` |
 | 路由过滤 | 无过滤生成全部；`IncludePrefixes` 仅保留命中前缀；`ExcludePrefixes` 排除精确路径与子路径但不误伤相似前缀（`/admin` vs `/administrator`）；Exclude 优先于 Include；`/` 根前缀全保留/全排除；空白项忽略且空白列表不过滤；前缀去空白/补前导 `/`/去尾 `/`；被过滤路由不占 operationId、不校验元数据且不进入 tags/schemas；含 `:`/`*` 前缀报错；`Mount`/`docs:generate` 共用 `Options` | `go test -count=1 -v ./apidoc -run '^TestGenerateRouteFilters$'` |
 | Schema 推导 | 基本类型/指针/时间/`[]byte`/slice/array/map/TextMarshaler；嵌入字段提升与消歧；匿名 struct 内联；命名 struct 递归 `$ref`、递归命名 slice/array/map/pointer 报错；未导出匿名非 struct 字段跳过；重名消歧；`json:"-"`；`doc`/`example`；`binding` 规则映射（required/min/max/len/gte/lte/gt/lt/oneof/email/url/uuid/alpha/alphanum/numeric）；query tag 优先级；保留名 `ErrorEnvelope` 不被覆盖；非法 query 模型与不支持类型报错 | `go test -count=1 -v ./apidoc/internal/schema -run '^TestSchema$'` |
 | operationId | 命名单方法用 Name；多方法 `Name_method`；未命名 `method_sanitizedPath`；碰撞追加 `_2`；显式名预留避让未命名；重复显式名报错 | `go test -count=1 -v ./apidoc -run '^TestOperationID$'` |
@@ -422,13 +429,13 @@ apidoc/
 
 ## 默认决策（已确认）
 
-按默认决策确认（Q-01～Q-10 全部采用默认值）。
+按默认决策确认（Q-01～Q-11 全部采用默认值）。
 
 | ID | 默认决策 |
 |---|---|
 | Q-01 | 独立 `apidoc` 包 + `routing` 文档元数据；OpenAPI 3.0.3 强类型 struct 自研生成，不引入第三方 OpenAPI 库、不解析注释（非 swag）；JSON 为唯一 canonical 输出 |
-| Q-02 | 元数据挂在路由链上（唯一事实源）：`.Summary/.Description/.Tags/.Deprecated/.Hidden/.Query/.Request/.Response(description, body)/.Error(code, description)/.Security(name)/.SecurityOptional(name)/.Doc(RouteDocs)`；`RouteInfo` 增加 `Raw`/`Docs` |
-| Q-03 | 响应适配当前封套：每个 operation 只有 HTTP 200；成功封套 `{code:0,msg,data:<DTO>}`；失败封套组件 `ErrorEnvelope`；业务错误码用 `x-error-codes`（`.Error` 声明）；不生成 4xx/5xx 状态响应、不内置分页/游标组件 |
+| Q-02 | 元数据挂在路由链上（唯一事实源）：`.Summary/.Description/.Tags/.Deprecated/.Hidden/.Query/.Request/.RequestOptional/.Response(description, body)/.ResponseBinary(description, mediaType)/.Error(code, description)/.Security(name)/.SecurityOptional(name)/.Doc(RouteDocs)`；`RouteInfo` 增加 `Raw`/`Docs` |
+| Q-03 | 响应适配当前封套：每个 operation 只有 HTTP 200；成功封套 `{code:0,msg,data:<DTO>}`（`.ResponseBinary` 声明时改为单媒体类型 `{type:string,format:binary}` 原始响应）；失败封套组件 `ErrorEnvelope`；业务错误码用 `x-error-codes`（`.Error` 声明）；不生成 4xx/5xx 状态响应、不内置分页/游标组件 |
 | Q-04 | Schema 反射复用 axon 思路；tag 为 `json`/`query`/`form`/`binding`/`doc`/`example`；映射 required、min/max/len/gte/lte/gt/lt/oneof、email/url/uuid、alpha/alphanum/numeric；未知规则（含 `mobile`/`id_card`）忽略不报错 |
 | Q-05 | operationId：单方法命名用 `Name`，多方法用 `Name_<method>`，未命名 `method_sanitizedPath` 且冲突追加 `_2...`；重复 `method+path`/重复显式名/未知安全方案报错；`Raw`、`Hidden`、方法 `*` 路由跳过 |
 | Q-06 | Security 显式声明：`Options.SecuritySchemes` 定义（http bearer/basic、apiKey header/query/cookie），`.Security`/`.SecurityOptional` 引用；不自动推导认证/权限/CSRF；不自动识别 WebSocket/流式路由 |
@@ -436,3 +443,4 @@ apidoc/
 | Q-08 | CLI：`apidoc.Command(r, opts)`（在 `apidoc` 包内，不放入 `console/commands`），命令名 `docs:generate`，`--out`（自动建目录）与 `--format json`；`app.Options.Modules.APIDoc` 非 nil 时由 `app` 自动注册；非 `app` 装配通过 `app.Options.Commands` 或不使用 `app` 时手动注册 |
 | Q-09 | `app.Options.Modules.APIDoc` 非 nil 时进入 `app` 装配（显式装配；仅配置 `API_DOCS_*` 不启用）；不修改 scaffold 模板；无新增第三方依赖；不内置 Scalar JS（固定版本 CDN 默认，可配站内路径）；不做 YAML/静态 HTML 导出、header/cookie 参数、多版本 spec 管理 |
 | Q-10 | 路由过滤：`Options.IncludePrefixes`/`ExcludePrefixes` 按静态路径前缀做段边界匹配；规范化去空白、补前导 `/`、去尾 `/`；空项忽略；`/` 表示全部；Exclude 优先于 Include；含 `:`/`*` 报错；过滤在 operationId 预留与元数据校验前；配置只经 `Options`（不读 env）；组级排除用 `routing.RouterGroup.Hidden()`（派生组、子组继承、`.Doc` 不清除），不做分组标签/身份筛选 |
+| Q-11 | 非信封响应与请求体：`ResponseBinary(description, mediaType)` 写 `RouteResponseDoc.MediaType`（空串默认 `application/octet-stream`），生成单媒体类型 `{"type":"string","format":"binary"}` 200 响应、忽略 Body；`.Response` 与 `.ResponseBinary` 共用槽位后者覆盖；`RequestOptional(model)` 写 `RouteDocs.RequestOptional` 生成 `required:false`；`.Request` 清除可选标记；不校验媒体类型格式、不生成 `Content-Disposition` 响应头、不支持多成功响应 |

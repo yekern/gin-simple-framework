@@ -2,6 +2,28 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.32.0 - 2026-12-25
+
+### 新增
+
+- **routing 二进制响应文档（阶段 39，T204）**：新增 `Route.ResponseBinary(description, mediaType string) *Route`，写入 `RouteResponseDoc.MediaType`（去空白，空串默认 `application/octet-stream`）；`Route.Response` 仍为 JSON 信封成功响应并清除 `MediaType`，两者共用同一成功响应槽位（后调用覆盖）。
+- **routing 可选请求体文档（T204）**：新增 `Route.RequestOptional(model any) *Route`，写入 `RouteDocs.RequestOptional=true`；`Route.Request` 清除可选标记并保持必填；`nil` 清除请求体（`RequestOptional(nil)` 同时清除可选标记）。零值 `RequestOptional=false` 保持原有必填行为。
+- **apidoc 生成**：`RouteResponseDoc.MediaType` 非空时生成 `200` 响应，`content` 仅包含该媒体类型，schema 为 `{"type":"string","format":"binary"}`，不生成 JSON 成功封套、忽略 `Body` 且不为 `Body` 注册 DTO schema；`RouteDocs.RequestOptional` 为 true 时 `requestBody.required` 为 false（JSON 省略 `required`）。
+- `examples/apidoc` 新增 `GET /api/v1/users/export`（`ResponseBinary("导出用户 CSV 文件", "text/csv")`，handler 真实写 `Content-Disposition` 与 CSV、返回 `(nil, nil)`）与 `POST /api/v1/users/search`（`RequestOptional(searchUsersRequest{})`）。`docs/apidoc.md`、`docs/routing.md` 与手册同步，新增 `.Doc(RouteDocs{RequestOptional: true})` / `.Doc(RouteDocs{Response: &RouteResponseDoc{MediaType: ...}})` 批量配置说明。
+
+### 变更与升级须知
+
+- `routing.RouteDocs` 增加 `RequestOptional bool` 字段（零值 = 必填），`routing.RouteResponseDoc` 增加 `MediaType string` 字段（非空 = 原始二进制响应）；现有 `.Request`/`.Response` 行为不变。
+- 文件下载/导出端点可用 `.ResponseBinary` 显式声明；未声明的普通路由仍按 JSON 信封生成。`r.Handle` 注册的原始 `http.Handler` 路由仍整体跳过文档，导出端点需用 routing 方法注册并返回 `(nil, nil)`。
+- 媒体类型不校验格式、不生成 `Content-Disposition` 响应头、不支持多成功响应；这些为显式非目标。
+
+### 验证
+
+- `go test -count=1 -v ./apidoc -run '^TestGenerateBinaryAndOptionalRequest$'` 出现 `=== RUN` + `PASS`；`go test -count=1 -v ./routing -run '^TestRouteDocs$'` 全部子测试 `PASS`。
+- `go test -count=1 ./routing ./apidoc`、`go build -o /dev/null ./examples/apidoc`、`go vet ./routing ./apidoc ./examples/apidoc` 通过；`gofmt -l routing apidoc examples/apidoc` 无输出。
+- 示例 `APP_DEBUG=false go run . docs:generate` 生成：`/api/v1/users/export` 的 200 为 `content["text/csv"].schema = {"type":"string","format":"binary"}`；`/api/v1/users/search` 的 `requestBody` 无 required 且 schema 引用 `searchUsersRequest`；原有 `/api/v1/users` 的 `requestBody.required` 仍为 true。
+- 文档链接检查输出 `[]`；无草稿检查通过；阶段 39 任务表迁入 `docs/archive/tasks-completed.md`。
+
 ## 1.31.0 - 2026-12-25
 
 ### 新增

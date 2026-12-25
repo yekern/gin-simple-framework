@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -42,6 +43,10 @@ type listUsersResponse struct {
 	Items []userResponse `json:"items"`
 }
 
+type searchUsersRequest struct {
+	Keyword string `json:"keyword" doc:"可选关键字，不传则返回全部"`
+}
+
 func listUsers(c *web.Context) (any, error) {
 	// 示例返回空列表；query 参数在业务中通过 c.Query 读取
 	return listUsersResponse{Items: []userResponse{}}, nil
@@ -57,6 +62,16 @@ func adminStats(c *web.Context) (any, error) {
 
 func internalJobs(c *web.Context) (any, error) {
 	return []string{}, nil
+}
+
+func exportUsers(c *web.Context) (any, error) {
+	c.Header("Content-Disposition", `attachment; filename="users.csv"`)
+	c.Data(http.StatusOK, "text/csv; charset=utf-8", []byte("id,name\n"))
+	return nil, nil
+}
+
+func searchUsers(c *web.Context) (any, error) {
+	return listUsersResponse{Items: []userResponse{}}, nil
 }
 
 func createUser(c *web.Context) (any, error) {
@@ -118,6 +133,21 @@ func main() {
 		Response("创建成功", userResponse{}).
 		Error(40000, "请求参数格式错误").
 		Error(42200, "参数校验失败")
+
+	// 二进制下载：ResponseBinary 声明非 JSON 信封的原始流响应
+	api.GET("/users/export", exportUsers).
+		Name("users.export").
+		Summary("导出用户").
+		Tags("users").
+		ResponseBinary("导出用户 CSV 文件", "text/csv")
+
+	// 可选 JSON 请求体：RequestOptional 生成 required:false 的 requestBody
+	api.POST("/users/search", searchUsers).
+		Name("users.search").
+		Summary("搜索用户").
+		Tags("users").
+		RequestOptional(searchUsersRequest{}).
+		Response("用户列表", listUsersResponse{})
 
 	// 前缀白名单：IncludePrefixes 只保留 /api/v1 下的路由；/health 不进入文档
 	r.GET("/health", health).

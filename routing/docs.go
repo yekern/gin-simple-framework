@@ -15,6 +15,7 @@ type RouteDocs struct {
 	Hidden           bool
 	Query            any
 	Request          any
+	RequestOptional  bool
 	Response         *RouteResponseDoc
 	ErrorCodes       []RouteErrorDoc
 	Security         string
@@ -23,10 +24,12 @@ type RouteDocs struct {
 
 // RouteResponseDoc describes the single documented success response. Body is a
 // zero value of the response data DTO; nil means the data field accepts any
-// value.
+// value. A non-empty MediaType documents a raw (non-envelope) binary response
+// with that media type instead of the JSON envelope.
 type RouteResponseDoc struct {
 	Description string
 	Body        any
+	MediaType   string
 }
 
 // RouteErrorDoc documents one business error code in the response envelope.
@@ -108,22 +111,50 @@ func (r *Route) Query(model any) *Route {
 	return r
 }
 
-// Request sets a zero value of the struct describing the JSON request body;
-// nil clears the metadata.
+// Request sets a zero value of the struct describing the required JSON request
+// body; nil clears the metadata.
 func (r *Route) Request(model any) *Route {
 	if r == nil {
 		return r
 	}
 	r.docs.Request = model
+	r.docs.RequestOptional = false
 	return r
 }
 
-// Response sets the documented success response, replacing any earlier one.
+// RequestOptional sets a zero value of the struct describing an optional JSON
+// request body; nil clears the metadata.
+func (r *Route) RequestOptional(model any) *Route {
+	if r == nil {
+		return r
+	}
+	r.docs.Request = model
+	r.docs.RequestOptional = model != nil
+	return r
+}
+
+// Response sets the documented JSON-envelope success response, replacing any
+// earlier one.
 func (r *Route) Response(description string, body any) *Route {
 	if r == nil {
 		return r
 	}
 	r.docs.Response = &RouteResponseDoc{Description: description, Body: body}
+	return r
+}
+
+// ResponseBinary sets a raw (non-envelope) binary success response with the
+// given media type, replacing any earlier response. An empty media type
+// defaults to application/octet-stream.
+func (r *Route) ResponseBinary(description, mediaType string) *Route {
+	if r == nil {
+		return r
+	}
+	mediaType = strings.TrimSpace(mediaType)
+	if mediaType == "" {
+		mediaType = "application/octet-stream"
+	}
+	r.docs.Response = &RouteResponseDoc{Description: description, MediaType: mediaType}
 	return r
 }
 

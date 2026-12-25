@@ -6,9 +6,9 @@
 
 ## 能做什么
 
-- 在路由链上声明文档元数据（摘要、说明、标签、Query/Request/Response DTO、错误码等），路由定义即文档唯一事实源；
+- 在路由链上声明文档元数据（摘要、说明、标签、Query/Request/RequestOptional/Response/ResponseBinary/错误码等），路由定义即文档唯一事实源；
 - 通过反射 DTO 的 `json`/`query`/`form`/`binding`/`doc`/`example` tag 生成 JSON Schema；
-- 生成 OpenAPI 3.0.3 JSON（统一 `{code,msg,data}` 封套与 `x-error-codes` 业务错误码）；
+- 生成 OpenAPI 3.0.3 JSON（成功响应默认使用 `{code,msg,data}` 封套，`.ResponseBinary` 声明的原始二进制响应除外；业务错误码写入 `x-error-codes`）；
 - 运行时挂载 OpenAPI JSON 端点与 Scalar UI 页面；
 - 用 `docs:generate` 命令把文档导出到 stdout 或文件；在 `app` 装配中由 `Options.Modules.APIDoc` 自动挂载并注册命令；
 - 按路径前缀排除或只生成指定前缀（`Options.IncludePrefixes`/`ExcludePrefixes`），或用组级 `.Hidden()` 整组排除出文档（路由仍正常服务）。
@@ -89,7 +89,32 @@ type createUserRequest struct {
 
 - Query 参数字段名优先级 `query` > `form` > `json` > Go 字段名；`binding:"required"` 决定 required，`min/max/len/gte/lte/gt/lt/oneof/email/url/uuid` 等映射到 schema 约束；
 - 其它链式文档方法：`.Deprecated()`、`.Hidden()`、`.Security(name)`、`.SecurityOptional(name)`、`.Doc(routing.RouteDocs{...})`；安全方案需在 `apidoc.Options.SecuritySchemes` 定义；
-- `.Hidden()`、`Handle` 原始路由与 ANY 路由不会出现在生成的文档中；成功响应使用统一封套 schema，失败用 `ErrorEnvelope` 组件，业务错误码写入 `x-error-codes`。
+- `.Hidden()`、`Handle` 原始路由与 ANY 路由不会出现在生成的文档中；成功响应默认使用统一封套 schema（`.ResponseBinary` 声明的原始二进制响应除外），失败用 `ErrorEnvelope` 组件，业务错误码写入 `x-error-codes`。
+
+## 功能：二进制响应与可选请求体
+
+导出/下载端点用 `.ResponseBinary` 声明原始流响应；可选 JSON 请求体（如忽略请求体的 logout）用 `.RequestOptional`：
+
+```go
+type searchUsersRequest struct {
+	Keyword string `json:"keyword" doc:"可选关键字，不传则返回全部"`
+}
+
+api.GET("/users/export", exportUsers).
+	Summary("导出用户").
+	ResponseBinary("导出用户 CSV 文件", "text/csv") // mediaType 为空默认 application/octet-stream
+
+api.POST("/users/search", searchUsers).
+	Summary("搜索用户").
+	RequestOptional(searchUsersRequest{}). // requestBody.required=false
+	Response("用户列表", listUsersResponse{})
+```
+
+- `.ResponseBinary(description, mediaType)` 生成 `200` 的 `content[mediaType].schema = {"type":"string","format":"binary"}`，不套 JSON 信封，也不为 `Body` 生成 DTO schema；
+- 导出/下载端点的 handler 直接写响应并返回 `(nil, nil)`（示例用 `c.Header` + `c.Data` 写 CSV）；`r.Handle` 注册的原始 `http.Handler` 路由仍会被文档整体跳过；
+- `.RequestOptional(model)` 生成 `application/json` 且 `required:false`（JSON 中省略 `required`）；`.Request(model)` 仍为必填，并会清除可选标记；传 `nil` 清除请求体；
+- `.Response`/`.ResponseBinary` 共用成功响应槽位，后调用覆盖前者（`.Response` 清除媒体类型）；`.Request`/`.RequestOptional` 同理；
+- 完整语义与 `.Doc(RouteDocs{...})` 字段（`RequestOptional`、`Response.MediaType`）见 [docs/apidoc.md](../apidoc.md)「响应与封套」和 [docs/routing.md](../routing.md)「请求体与响应文档」。
 
 ## 功能：按分组或前缀过滤文档
 

@@ -90,8 +90,10 @@ func (r *Route) Tags(tags ...string) *Route // 追加；去空白、忽略空串
 func (r *Route) Deprecated() *Route
 func (r *Route) Hidden() *Route
 func (r *Route) Query(model any) *Route    // struct 零值；nil 清除
-func (r *Route) Request(model any) *Route  // struct 零值；nil 清除
-func (r *Route) Response(description string, body any) *Route // 仅一个成功响应；后者覆盖
+func (r *Route) Request(model any) *Route  // 必填 JSON 请求体；struct 零值；nil 清除并取消可选标记
+func (r *Route) RequestOptional(model any) *Route // 可选 JSON 请求体；struct 零值；nil 清除请求体与可选标记
+func (r *Route) Response(description string, body any) *Route // JSON 信封成功响应；仅一个成功响应槽位；后者覆盖并清除 MediaType
+func (r *Route) ResponseBinary(description, mediaType string) *Route // 原始二进制成功响应；mediaType 空串默认 application/octet-stream
 func (r *Route) Error(code int, description string) *Route    // 追加业务错误码
 func (r *Route) Security(name string) *Route         // 要求安全方案
 func (r *Route) SecurityOptional(name string) *Route // 可选安全方案（与 Security 共用槽位，最后调用生效）
@@ -136,6 +138,7 @@ type RouteDocs struct {
     Hidden           bool
     Query            any
     Request          any
+    RequestOptional  bool // Request 为可选 JSON 请求体；零值=false（必填）
     Response         *RouteResponseDoc
     ErrorCodes       []RouteErrorDoc
     Security         string
@@ -145,6 +148,7 @@ type RouteDocs struct {
 type RouteResponseDoc struct {
     Description string
     Body        any
+    MediaType   string // 非空时声明原始二进制响应（忽略 Body）；仅由 ResponseBinary 或 Doc 设置
 }
 
 type RouteErrorDoc struct {
@@ -158,6 +162,12 @@ type RouteErrorDoc struct {
 #### 组级文档隐藏
 
 - 组级 `Hidden()` 作用于该组及所有子组/路由：`Hidden()` 返回派生组（原组及其他派生组不受影响），需在注册路由前调用；`Routes()` 在副本上合并 `route.docs.Hidden || 祖先组 Hidden`，因此 `.Doc(RouteDocs{...})` 整体替换文档元数据后仍保持隐藏；只影响文档，路由注册、中间件与运行时响应不变。
+
+#### 请求体与响应文档
+
+- 请求体：`Request(model)` 为必填 JSON 请求体（`RouteDocs.RequestOptional=false`）；`RequestOptional(model)` 为可选 JSON 请求体（`RequestOptional=true`）；两者共用 `RouteDocs.Request`，后调用覆盖；`nil` 清除请求体，`Request` 总是清除可选标记。
+- 响应：`Response(description, body)` 为 JSON 信封成功响应；`ResponseBinary(description, mediaType)` 为原始二进制响应（`RouteResponseDoc.MediaType`，空串默认 `application/octet-stream`，忽略 Body）；两者共用同一成功响应槽位，后调用覆盖，`Response` 清除 `MediaType`。
+- `routing` 只定义数据，不 import `apidoc`；OpenAPI 生成行为见 [apidoc.md](apidoc.md)。
 
 #### 注册、Build 与兼容
 
@@ -329,7 +339,7 @@ routing/
 | 中间件注册顺序 | 根 `Use`/`UseNamed` 在路由或 fallback 注册后、`Build` 前调用仍对其生效；同组后续 `Use`/`UseNamed` 对已注册路由（含派生组与子组路由）生效；自定义 fallback 执行根+组最终链且根中间件只执行一次（路径/名称/约束/超时快照由 `TestRouteChain`/`TestConstraints`/`TestTimeout` 覆盖） | `go test ./routing -run TestMiddlewareRegistrationOrder` |
 | 超时 | 组 Timeout 与路由覆盖（路由 > 最近组）；handler 等 ctx 返回 DeadlineExceeded → 50400；handler 超过 deadline 且未写响应 → Timeout 中间件补 50400；已写响应不改写；`Timeout(0)` 无超时 | `go test ./routing -run TestTimeout` |
 | Build 校验与启动 | 重复方法+路径、重复路由名、非法约束、gin 参数冲突等在 Build 返回 error；`web.Server.Run/Serve` 与 `Engine.Run` 等监听入口在监听前调用 Build、失败不监听；`Engine.ServeHTTP` 惰性 Build 失败返回 50000 | `go test ./routing -run TestBuild`；`go test ./routing -run TestEngineRunBuildsRoutes` |
-| 路由文档元数据 | `Route` 链式文档方法可链式并写入 `RouteInfo.Docs`；`Tags` 去空白/去空/去重；`Query(nil)`/`Request(nil)` 清除；`Response` 后者覆盖；`Security`/`SecurityOptional` 共用槽位；`Doc` 整体替换并拷贝输入；`Routes()` 返回隔离拷贝；`Handle` 路由 `Raw=true` | `go test ./routing -run TestRouteDocs` |
+| 路由文档元数据 | `Route` 链式文档方法可链式并写入 `RouteInfo.Docs`；`Tags` 去空白/去空/去重；`Query(nil)`/`Request(nil)`/`RequestOptional(nil)` 清除；`RequestOptional` 设置可选标记、`Request` 清除；`ResponseBinary` 设置 `MediaType`（空串默认 `application/octet-stream`）、`Response` 清除 `MediaType` 并覆盖后者；`Security`/`SecurityOptional` 共用槽位；`Doc` 整体替换并拷贝输入；`Routes()` 返回隔离拷贝；`Handle` 路由 `Raw=true` | `go test ./routing -run TestRouteDocs` |
 | 组级文档隐藏 | `RouterGroup.Hidden()`/`Engine.Hidden()` 返回派生组；整组及子组路由 `RouteInfo.Docs.Hidden=true`；`.Doc` 整体替换后仍隐藏；原组不受影响；仅影响文档不影响路由运行 | `go test ./routing -run TestGroupHidden` |
 | 配置与调试 | `New(cfg)` 校验代理；空代理传 `nil` 给 gin（XFF 不改变 ClientIP）；`cfg.Validator` nil/传入实例均被 InstallGin；`cfg.Debug` 映射 gin Debug/Release 并影响未知错误回显；`cfg.Logger` 进入 Recovery/404/405/Wrap 日志；`ConfigFromEnv` 在 `web` 包 | `go test ./routing -run TestConfigDebug` |
 
@@ -342,6 +352,7 @@ routing/
 | 路由名称 | 组 `Name(prefix)` 累加 + 路由 `.Name(name)`；非空名称必须唯一；空名不设置 |
 | 路由权限码 | 路由 `.Code(code)` 原样保存并由 `Routes()` 的 `RouteInfo.Code` 暴露；空串清除；不拼组前缀、不校验格式、不要求唯一；不实现权限判定 |
 | 文档隐藏 | 路由 `.Hidden()` 与组级 `Hidden()` 均通过 `RouteInfo.Docs.Hidden` 暴露；组级为派生组且子组继承；`.Doc` 整体替换不清除组隐藏；只影响文档 |
+| 请求体与响应文档 | `.Request(model)` 必填 JSON 请求体；`.RequestOptional(model)` 可选（`RouteDocs.RequestOptional=true`）；`nil` 清除；`.Response(description, body)` JSON 信封响应；`.ResponseBinary(description, mediaType)` 原始二进制响应（`RouteResponseDoc.MediaType`，空串默认 `application/octet-stream`）；两对共用槽位，后调用覆盖；不 import `apidoc` |
 | 约束不匹配 | `40400` 封套（HTTP 200），不进入 handler；约束在中间件链之后检查 |
 | 资源路由 | `Resource{Index, Store, Show, Update, Destroy}` 5 个动作；`Update` PUT/PATCH；`Parameter` 默认 `id` |
 | 404/405 | 统一封套：`40400` 路由不存在、`40500` 方法不允许并带 `Allow`；默认无 fallback 时使用内置响应 |

@@ -361,7 +361,7 @@ func (g *generator) operation(rt routing.RouteInfo, methods []string, method str
 		op.Parameters = append(op.Parameters, params...)
 	}
 	if rt.Docs.Request != nil {
-		body, err := g.requestBody(rt.Docs.Request)
+		body, err := g.requestBody(rt.Docs.Request, !rt.Docs.RequestOptional)
 		if err != nil {
 			return nil, fmt.Errorf("request: %w", err)
 		}
@@ -411,13 +411,13 @@ func (g *generator) queryParameters(model any) ([]Parameter, error) {
 	return params, nil
 }
 
-func (g *generator) requestBody(model any) (*RequestBody, error) {
+func (g *generator) requestBody(model any, required bool) (*RequestBody, error) {
 	s, err := g.schema.ModelSchema(model)
 	if err != nil {
 		return nil, err
 	}
 	return &RequestBody{
-		Required: true,
+		Required: required,
 		Content:  map[string]MediaType{"application/json": {Schema: s}},
 	}, nil
 }
@@ -428,6 +428,15 @@ func (g *generator) fillResponses(rt routing.RouteInfo, op *Operation) error {
 	if rd := rt.Docs.Response; rd != nil {
 		if trimmed := strings.TrimSpace(rd.Description); trimmed != "" {
 			desc = trimmed
+		}
+		if mediaType := strings.TrimSpace(rd.MediaType); mediaType != "" {
+			op.Responses["200"] = Response{
+				Description: desc,
+				Content: map[string]MediaType{
+					mediaType: {Schema: map[string]any{"type": "string", "format": "binary"}},
+				},
+			}
+			return nil
 		}
 		if rd.Body != nil {
 			s, err := g.schema.ModelSchema(rd.Body)

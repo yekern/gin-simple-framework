@@ -13,7 +13,8 @@
 - 用 `UseNamed` + `Without` 排除个别路由的命名中间件；
 - 统一处理 `40400`/`40500` 封套与全局/前缀 `Fallback`；
 - 用 `Build()` 在启动前校验并注册到 gin，用 `Routes()` 输出路由元数据，或通过 `route:list` 命令查看；
-- 用组级 `.Hidden()` 把整组及子组路由排除出 API 文档生成（路由仍正常服务）。
+- 用组级 `.Hidden()` 把整组及子组路由排除出 API 文档生成（路由仍正常服务）；
+- 用 `.RequestOptional()` 声明可选 JSON 请求体、用 `.ResponseBinary()` 声明原始二进制响应文档（文件下载/导出）。
 
 完整约束集合、Build 校验项与边界见 [docs/routing.md](../routing.md)，本页不重复维护契约。
 
@@ -177,6 +178,21 @@ for _, ri := range r.Routes() {
 - `Build` 结果缓存，重复调用幂等；`Build` 后继续注册会被忽略并在下一次 `Build` 返回错误；
 - `web.Server.Run`/`Serve` 会在监听前自动调用 `Build`；测试可显式 `r.Build()`；
 - `r.Routes()` 返回注册顺序的路由元数据（Build 前后均可读），`route:list` 命令基于它输出。
+
+## 功能：请求体与响应文档
+
+```go
+api.GET("/users/export", exportUsers).
+	ResponseBinary("导出用户 CSV 文件", "text/csv") // 空串默认 application/octet-stream
+
+api.POST("/users/search", searchUsers).
+	RequestOptional(searchUsersRequest{}). // 可选 JSON 请求体
+	Response("用户列表", listUsersResponse{})
+```
+
+- `.Request(model)` 必填 JSON 请求体；`.RequestOptional(model)` 可选（`RouteInfo.Docs.RequestOptional=true`）；`nil` 清除请求体；两者共用槽位，后调用覆盖；
+- `.Response(description, body)` JSON 信封成功响应；`.ResponseBinary(description, mediaType)` 原始二进制响应（`RouteInfo.Docs.Response.MediaType`）；两者共用成功响应槽位，后调用覆盖（`.Response` 清除 `MediaType`）；
+- 二进制端点 handler 直接写响应并返回 `(nil, nil)`；OpenAPI 生成语义见 [docs/apidoc.md](../apidoc.md)。
 
 ## 功能：组级文档隐藏
 

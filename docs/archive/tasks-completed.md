@@ -1,11 +1,11 @@
-# 已完成任务归档（T01–T186、T202、T203）
+# 已完成任务归档（T01–T186、T202、T203、T204）
 
 > 状态：已废弃｜日期：2026-12-25
-> 说明：阶段 0–38（T01–T186、T202、T203）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
+> 说明：阶段 0–39（T01–T186、T202、T203、T204）全部任务完成后从 [`docs/tasks.md`](../tasks.md) 原样冻结迁入，只读不改；进行中/待开始的任务计划只在 `docs/tasks.md`，新阶段完成后整段追加到本文件。
 
 ## 历史阶段总览
 
-（原 `docs/tasks.md` §3；阶段 0–38，T01–T186、T202、T203）
+（原 `docs/tasks.md` §3；阶段 0–39，T01–T186、T202、T203、T204）
 
 ```text
 基础：     T01 config → T02 config.App → T03–T05 logging → T06 i18n → T07–T08 validation
@@ -56,9 +56,10 @@ API 文档装配：T157 apidoc 接入 app 装配（API_DOCS_* 配置即启用）
 生产就绪整改：T173 HTTP 默认防护 → T174 schedule Exec → T175 worker 停机 → T176 WebSocket 停机 → T177–T178 routing 入口/中间件 → T179 auth → T180 httpclient → T181 session → T182 queue → T183 CORS → T184 seeder → T185 规则/门禁 → T186 收尾（阶段 36）
 路由权限码：T202 Route.Code/RouteInfo.Code 设置与读取（阶段 37）
 文档隐藏/过滤：T203 组级 Hidden + apidoc Include/ExcludePrefixes（阶段 38）
+二进制/可选请求体：T204 ResponseBinary/RequestOptional（阶段 39）
 ```
 
-## 历史任务清单（阶段 0–38）
+## 历史任务清单（阶段 0–39）
 
 ### 阶段 0：基础包（config / logging / i18n / validation）
 
@@ -575,8 +576,19 @@ link_check() {
 |---|---|---|---|---|---|
 | T203 | routing 组级文档隐藏 + apidoc 前缀过滤：① `RouterGroup.Hidden()`/`Engine.Hidden()` 派生组、子组继承；`Routes()` 将祖先组隐藏合并进 `RouteInfo.Docs.Hidden`（`.Doc` 整体替换不清除）；② `apidoc.Options` 新增 `IncludePrefixes`/`ExcludePrefixes`，静态前缀规范化（去空白/补前导 `/`/去尾 `/`、空项忽略、`/` 匹配全部）与路径段边界匹配，Include 后 Exclude（Exclude 优先），在 operationId 预留与元数据校验前过滤，含 `:`/`*` 报错；③ `examples/apidoc` 展示白名单、前缀排除与组级隐藏；④ `docs/apidoc.md`、`docs/routing.md` 与手册同步 | `routing/group.go`、`routing/engine.go`、`routing/docs_test.go`、`apidoc/internal/openapi/openapi.go`、`apidoc/apidoc_test.go`、`examples/apidoc/main.go`、`docs/apidoc.md`、`docs/routing.md`、`docs/manual/apidoc.md`、`docs/manual/routing.md` | 无 | `go test -count=1 -v ./apidoc -run '^TestGenerateRouteFilters$'` 与 `go test -count=1 -v ./routing -run '^TestGroupHidden$'` 出现 `=== RUN` + `PASS`；`go build -o /dev/null ./examples/apidoc` 通过 | 已完成 |
 
+### 阶段 39：apidoc 二进制响应与可选请求体（T204，已完成）
+
+> 设计依据：[`docs/routing.md`](../routing.md)「请求体与响应文档」与 [`docs/apidoc.md`](../apidoc.md)「响应与封套」「Schema 推导」相关章节
+> 范围原则：只给路由文档元数据增加二进制成功响应与可选 JSON 请求体的声明/读取能力；不实现运行时响应式样、不生成 `Content-Disposition` 头、不校验媒体类型格式、不支持多成功响应；权限/运行时行为不变。
+> 状态：T204 已完成并归档（2026-12-25），本阶段无后续任务。
+
+| ID | 行为切片 | 主要文件 | 依赖 | 验收线（必须实际运行） | 状态 |
+|---|---|---|---|---|---|
+| T204 | apidoc 二进制响应与可选请求体：① `Route.ResponseBinary(description, mediaType)` 设置 `RouteResponseDoc.MediaType`（空串默认 `application/octet-stream`），`Route.Response` 清除 `MediaType`；② `Route.RequestOptional(model)` 设置 `RouteDocs.RequestOptional`，`Route.Request` 清除，零值保持必填；③ 生成器对非空 `MediaType` 输出单媒体类型 `{"type":"string","format":"binary"}` 200 响应（无信封、忽略 Body）；`requestBody.required` 由 `RequestOptional` 决定；④ `examples/apidoc` 新增导出 CSV 端点（`ResponseBinary`）与搜索端点（`RequestOptional`）；⑤ `docs/apidoc.md`、`docs/routing.md` 与手册同步 | `routing/docs.go`、`routing/docs_test.go`、`apidoc/internal/openapi/openapi.go`、`apidoc/apidoc_test.go`、`examples/apidoc/main.go`、`docs/apidoc.md`、`docs/routing.md`、`docs/manual/apidoc.md`、`docs/manual/routing.md` | 无 | `go test -count=1 -v ./apidoc -run '^TestGenerateBinaryAndOptionalRequest$'` 与 `go test -count=1 -v ./routing -run '^TestRouteDocs$'` 出现 `=== RUN` + `PASS`；`go build -o /dev/null ./examples/apidoc` 通过 | 已完成 |
+
 ## 附录：历史进度记录（原 tasks.md §7）
 
+- 二进制响应与可选请求体（阶段 39，T204 已完成并归档）：routing 新增 `Route.ResponseBinary(description, mediaType)` 与 `RouteResponseDoc.MediaType`（空串默认 `application/octet-stream`、`Response` 清除）；新增 `Route.RequestOptional(model)` 与 `RouteDocs.RequestOptional`（`Request` 清除）；apidoc 生成单媒体类型 `{"type":"string","format":"binary"}` 200 响应（无信封、忽略 Body）与 `requestBody.required:false`；`examples/apidoc` 新增 CSV 导出与可选搜索请求示例；`docs/apidoc.md`、`docs/routing.md` 与手册同步；CHANGELOG 1.32.0。
 - 文档隐藏与路由过滤（阶段 38，T203 已完成并归档）：routing 新增 `RouterGroup.Hidden()`/`Engine.Hidden()`（派生组、子组继承，`Routes()` 在副本上合并进 `RouteInfo.Docs.Hidden`，`.Doc` 整体替换不清除）；apidoc `Options` 新增 `IncludePrefixes`/`ExcludePrefixes`（静态前缀规范化、段边界匹配、Exclude 优先、先于 operationId 预留与元数据校验）；`examples/apidoc` 演示三种排除；`docs/apidoc.md`、`docs/routing.md` 与手册同步；CHANGELOG 1.31.0。
 - 路由权限码（阶段 37，T202 已完成并归档）：routing 新增 `Route.Code(code string) *Route` 与 `RouteInfo.Code`（`Routes()` 暴露，Build 前后一致）；空串清除、不拼组 `Name` 前缀、不校验格式/不要求唯一、不实现授权；`examples/routing` 设置并输出 Code；`docs/routing.md`、`docs/manual/routing.md` 同步；CHANGELOG 1.30.0。
 - 生产就绪整改（阶段 36，T173–T186 已完成并归档）：HTTP 默认防护（`HTTP_READ_TIMEOUT` 30s、`HTTP_BODY_LIMIT` 1 MiB 默认挂载、四个超时键 0/负值启动失败）；schedule Exec 进程组取消 + WaitDelay + 流式/4 KiB 输出上限；queue worker 取消不中止在途 job、取消后不再 Reserve、job timeout 仍取消；WebSocket `WEBSOCKET_SHUTDOWN_TIMEOUT` + `Hub.Close` 等待 handler + App 先关 Hub；routing 监听入口先 Build、中间件 Build 时按最终作用域解析；auth 预期 40100 vs 内部 50000；httpclient 非法 URL 脱敏；session Redis key SHA-256；queue Redis 过期租约每轮最多回收 100；CORS 语义错误进 `env.Err` 并前置失败；示例/模板 seeder 幂等；`AGENTS.md`/§6 门禁同步；T186 文档一致性、`CHANGELOG.md` 1.29.0 与全量最终验收；阶段表整段迁入本归档。

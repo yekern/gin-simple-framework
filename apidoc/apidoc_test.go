@@ -483,6 +483,117 @@ func TestGenerate(t *testing.T) {
 	})
 }
 
+func TestGenerateBinaryAndOptionalRequest(t *testing.T) {
+	type logoutRequest struct {
+		Reason string `json:"reason,omitempty"`
+	}
+	type exportBody struct {
+		ID int `json:"id"`
+	}
+	routes := []routing.RouteInfo{
+		{
+			Methods: []string{"GET"},
+			Path:    "/users/export",
+			Name:    "users.export",
+			Docs: routing.RouteDocs{
+				Response: &routing.RouteResponseDoc{Description: " 导出文件 ", MediaType: " text/csv "},
+			},
+		},
+		{
+			Methods: []string{"GET"},
+			Path:    "/download",
+			Name:    "download",
+			Docs: routing.RouteDocs{
+				// MediaType takes precedence over Body for raw responses.
+				Response: &routing.RouteResponseDoc{MediaType: "application/pdf", Body: exportBody{}},
+			},
+		},
+		{
+			Methods: []string{"POST"},
+			Path:    "/logout",
+			Name:    "logout",
+			Docs: routing.RouteDocs{
+				Request:         logoutRequest{},
+				RequestOptional: true,
+			},
+		},
+		{
+			Methods: []string{"POST"},
+			Path:    "/login",
+			Name:    "login",
+			Docs: routing.RouteDocs{
+				Request: logoutRequest{},
+			},
+		},
+		{
+			Methods: []string{"POST"},
+			Path:    "/no-body",
+			Name:    "no-body",
+			Docs: routing.RouteDocs{
+				RequestOptional: true,
+			},
+		},
+	}
+	doc, err := Generate(routes, Options{})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+
+	exportOp := mustOperation(t, doc, "/users/export", "get")
+	exportResp := exportOp.Responses["200"]
+	if exportResp.Description != "导出文件" || len(exportResp.Content) != 1 {
+		t.Fatalf("export response = %+v", exportResp)
+	}
+	exportMedia, ok := exportResp.Content["text/csv"]
+	if !ok {
+		t.Fatalf("export content = %#v", exportResp.Content)
+	}
+	if got, want := exportMedia.Schema, map[string]any{"type": "string", "format": "binary"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("export schema = %#v, want %#v", got, want)
+	}
+
+	downloadOp := mustOperation(t, doc, "/download", "get")
+	downloadResp := downloadOp.Responses["200"]
+	if downloadResp.Description != "OK" || len(downloadResp.Content) != 1 {
+		t.Fatalf("download response = %+v", downloadResp)
+	}
+	downloadMedia, ok := downloadResp.Content["application/pdf"]
+	if !ok {
+		t.Fatalf("download content = %#v", downloadResp.Content)
+	}
+	if got, want := downloadMedia.Schema, map[string]any{"type": "string", "format": "binary"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("download schema = %#v, want %#v", got, want)
+	}
+	if _, ok := doc.Components.Schemas["exportBody"]; ok {
+		t.Fatal("binary response body schema should not be generated")
+	}
+
+	logoutOp := mustOperation(t, doc, "/logout", "post")
+	if logoutOp.RequestBody == nil || logoutOp.RequestBody.Required {
+		t.Fatalf("logout requestBody = %+v", logoutOp.RequestBody)
+	}
+	if got, want := logoutOp.RequestBody.Content["application/json"].Schema, map[string]any{"$ref": "#/components/schemas/logoutRequest"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("logout request schema = %#v, want %#v", got, want)
+	}
+	bodyJSON, err := json.Marshal(logoutOp.RequestBody)
+	if err != nil {
+		t.Fatalf("marshal logout requestBody: %v", err)
+	}
+	if strings.Contains(string(bodyJSON), `"required"`) {
+		t.Fatalf("optional requestBody JSON includes required: %s", bodyJSON)
+	}
+
+	loginOp := mustOperation(t, doc, "/login", "post")
+	if loginOp.RequestBody == nil || !loginOp.RequestBody.Required {
+		t.Fatalf("login requestBody = %+v", loginOp.RequestBody)
+	}
+
+	noBodyOp := mustOperation(t, doc, "/no-body", "post")
+	if noBodyOp.RequestBody != nil {
+		t.Fatalf("no-body requestBody = %+v", noBodyOp.RequestBody)
+	}
+}
+
 func TestGenerateRouteFilters(t *testing.T) {
 	baseRoutes := []routing.RouteInfo{
 		{Methods: []string{"GET"}, Path: "/api/v1/users", Name: "users"},

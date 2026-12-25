@@ -158,6 +158,47 @@ func TestRouteDocs(t *testing.T) {
 		}
 	})
 
+	t.Run("binary response and optional request metadata", func(t *testing.T) {
+		r, err := New(web.Config{Logger: logger})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		route := r.GET("/export", func(c *web.Context) (any, error) { return nil, nil }).
+			RequestOptional(createRequest{}).
+			ResponseBinary("导出文件", " text/csv ")
+		docs := r.Routes()[0].Docs
+		if docs.Request == nil || !docs.RequestOptional {
+			t.Fatalf("Request=%#v optional=%v", docs.Request, docs.RequestOptional)
+		}
+		if docs.Response == nil || docs.Response.Description != "导出文件" || docs.Response.MediaType != "text/csv" || docs.Response.Body != nil {
+			t.Fatalf("Response = %+v", docs.Response)
+		}
+
+		route.ResponseBinary("", "  ")
+		docs = r.Routes()[0].Docs
+		if docs.Response == nil || docs.Response.MediaType != "application/octet-stream" || docs.Response.Description != "" {
+			t.Fatalf("default binary Response = %+v", docs.Response)
+		}
+
+		route.Request(createRequest{})
+		docs = r.Routes()[0].Docs
+		if docs.Request == nil || docs.RequestOptional {
+			t.Fatalf("Request after required reset = %#v optional=%v", docs.Request, docs.RequestOptional)
+		}
+
+		route.Response("ok", responseBody{})
+		docs = r.Routes()[0].Docs
+		if docs.Response == nil || docs.Response.MediaType != "" || docs.Response.Body == nil {
+			t.Fatalf("Response after JSON reset = %+v", docs.Response)
+		}
+
+		route.RequestOptional(nil)
+		docs = r.Routes()[0].Docs
+		if docs.Request != nil || docs.RequestOptional {
+			t.Fatalf("RequestOptional(nil) = %#v optional=%v", docs.Request, docs.RequestOptional)
+		}
+	})
+
 	t.Run("Doc replaces metadata and clones inputs", func(t *testing.T) {
 		r, err := New(web.Config{Logger: logger})
 		if err != nil {
@@ -246,7 +287,8 @@ func TestRouteDocs(t *testing.T) {
 		var route *Route
 		if route.Summary("x") != nil || route.Description("x") != nil || route.Tags("x") != nil ||
 			route.Deprecated() != nil || route.Hidden() != nil || route.Query(nil) != nil ||
-			route.Request(nil) != nil || route.Response("", nil) != nil || route.Error(1, "") != nil ||
+			route.Request(nil) != nil || route.RequestOptional(nil) != nil ||
+			route.Response("", nil) != nil || route.ResponseBinary("", "") != nil || route.Error(1, "") != nil ||
 			route.Security("x") != nil || route.SecurityOptional("x") != nil || route.Doc(RouteDocs{}) != nil {
 			t.Fatal("nil route chain returned non-nil")
 		}

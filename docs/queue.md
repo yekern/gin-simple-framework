@@ -471,10 +471,10 @@ func RegisterDriver(name string, factory DriverFactory) error
   | `queues:{name}:attempts` | hash | job ID → 领取次数 |
 
   若该 Redis 连接配了 `REDIS_<NAME>_PREFIX`，redis 客户端会在这些 key 前再统一加前缀（默认空）。
-- 全部状态变更用 Lua 脚本（经 `redis.Client.RunScript`）：`Push`（使用 Queue 传入的 ID 作为 payloads/available key，不生成 ID；`delay>0` 进 delayed，否则 rpush）、`Reserve`（把到期的 delayed 每次最多 100 个迁到 available；回收租约过期的 reserved 并重入 available；从 available 取一个、`HINCRBY attempts`、在 reserved 记录 `now+Lease`；返回 id/attempts/payload）、`Renew`/`Delete`/`Release`（先校验 attempts 与 reserved 仍属当前租约，再更新，返回 1/0）、`Clear`（删除该队列全部 key 并返回数量）、批量 Push（`PushBulk` 使用每个 `PushItem.ID`）、Sizes。
+- 全部状态变更用 Lua 脚本（经 `redis.Client.RunScript`）：`Push`（使用 Queue 传入的 ID 作为 payloads/available key，不生成 ID；`delay>0` 进 delayed，否则 rpush）、`Reserve`（把到期的 delayed 每次最多 100 个迁到 available；回收租约过期的 reserved 每次最多 100 个并重入 available，积压租约由后续 `Reserve` 分批清掉；从 available 取一个、`HINCRBY attempts`、在 reserved 记录 `now+Lease`；返回 id/attempts/payload）、`Renew`/`Delete`/`Release`（先校验 attempts 与 reserved 仍属当前租约，再更新，返回 1/0）、`Clear`（删除该队列全部 key 并返回数量）、批量 Push（`PushBulk` 使用每个 `PushItem.ID`）、Sizes。
 - `BulkPusher`：每批最多 1000 个 payload 用 Lua 一次写入；`Sizer`：`Pending` = available + 已到期 delayed + 已过期 reserved，`Delayed` = 未到期 delayed，`Reserved` = 未过期 reserved。
 - 不支持阻塞弹出（v1），worker 通过 `PollInterval` 轮询；`Reserve` 在 ctx 取消时返回。
-- 作业在 Redis 中按至少一次语义存储；租约到期由下一次 `Reserve` 回收。
+- 作业在 Redis 中按至少一次语义存储；租约到期由下一次 `Reserve` 回收，单次最多回收 100 条过期租约（积压超过 100 条时由多轮 `Reserve` 分批清掉，避免单次脚本 O(N) 阻塞 Redis）。
 - Redis 连接生命周期由 `redis.Manager.Close()` 负责，Queue/Driver 不关闭 client。
 
 ### Database 驱动（内置）
@@ -610,6 +610,7 @@ examples/queue/
 | 优雅停机与取消 | worker 取消不中止在途 handler（保留 value/logger，按自身 timeout 完成并 settle）；取消后无新 Reserve；job timeout 仍取消 handler 并按失败重试；settle 不受取消影响 | `go test ./queue -run '^(TestWorkerCancellation\|TestWorkerGracefulShutdown)$'` |
 | WorkerOptions | `WithOptions` 返回副本不改原 worker；优先级 WorkerOptions > JobOptions > Config 对 MaxAttempts/Timeout/Backoff 均生效；PollInterval 覆盖只影响该 worker；负值返回错误；两个 worker 不同 MaxAttempts/Timeout 互不影响 | `go test ./queue -run TestWorkerOptions` |
 | Redis 驱动 | 用 miniredis + `redis.Manager` 命名连接（`queue` DB 隔离）可测；Push/Reserve 取回 payload；delay 到期后才能领取；租约过期后可被重新领取且 attempts 递增；Renew/Delete/Release 过期后返回 false；多 worker 并发 Reserve 同一任务只被一个领取；Clear 清理队列、不影响其他队列；Sizes 正确；Bulk 每批 1000；Lua 无 KEYS 全量扫描；Redis 连接 prefix 场景 | `go test ./queue -run TestRedisDriver` |
+| Redis 过期租约分批回收 | 单次 `Reserve` 最多把 100 条过期 reserved 迁回 available（延迟分支仍每次最多 100）；多轮 `Reserve` 后 250 条积压租约全部回收并逐一领取，attempts 递增且无重复/遗留 | `go test -count=1 -v ./queue -run '^TestRedisReserveExpiredLeaseBatch$'` |
 | Database 驱动 | sqlite 临时库 + `database.Manager` 可测：CreateTable/DropTable（三种方言 SQL 生成）；Push/Reserve/Attempts/Payload 正确；delay 到期后才能领取；租约过期后可重新领取且 attempts 递增；Renew/Delete/Release 过期后返回 false；多 goroutine/多 Worker 并发 Reserve 同一任务只被一个领取；Clear 不影响其他队列；Sizes 正确；Bulk 事务分批；表名非法被拒绝；MySQL/Postgres 通过 schema 生成的 SQL 做方言断言 | `go test ./queue -run TestDatabaseDriver` |
 | 日志与上下文 | worker 日志 `component=queue`，含 job/id/queue/attempt；重试 warn、最终失败 error；`logging.From(ctx)` 在 Handle 中带 job 字段；日志不含 payload 数据（除 error 文本外） | `go test ./queue -run TestLogging` |
 | 事件回调 | `OnSuccess/OnFailure/OnRetry/OnDeadLetter` 返回副本不改原 q；成功只触发 OnSuccess；失败每次触发 OnFailure，随后按结果触发 OnRetry 或 OnDeadLetter（死信关闭/写死信失败不触发 DeadLettered）；Release/Delete 返回 false 时不触发对应成功/重试事件；回调顺序符合规则；多个回调按注册顺序执行；回调 panic 被 recover 且不影响其他回调和 worker；回调 ctx 无取消且带 job logger；与 Redis/database 驱动场景均覆盖 | `go test ./queue -run TestEvents` |

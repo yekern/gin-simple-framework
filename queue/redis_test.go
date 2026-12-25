@@ -439,6 +439,89 @@ func TestRedisDriver(t *testing.T) {
 	})
 }
 
+func TestRedisReserveExpiredLeaseBatch(t *testing.T) {
+	ctx := context.Background()
+	driver, client, _ := newRedisQueueTestDriver(t, "")
+	queue := "emails"
+	keys := redisKeys(queue)
+
+	const total = 250
+	for i := range total {
+		id := fmt.Sprintf("job-%03d", i)
+		if err := driver.Push(ctx, queue, id, []byte("payload-"+id), 0); err != nil {
+			t.Fatalf("Push(%s): %v", id, err)
+		}
+	}
+	for i := range total {
+		reserved, err := driver.Reserve(ctx, []string{queue})
+		if err != nil || reserved == nil {
+			t.Fatalf("initial Reserve %d = %v, %v", i, reserved, err)
+		}
+	}
+	if n := rawZCard(t, client, keys.reserved); n != total {
+		t.Fatalf("reserved after leasing = %d, want %d", n, total)
+	}
+
+	members, err := client.Raw().ZRange(ctx, keys.reserved, 0, -1).Result()
+	if err != nil {
+		t.Fatalf("ZRange: %v", err)
+	}
+	expiredAt := time.Now().Add(-time.Minute).UnixMilli()
+	for _, id := range members {
+		setZScore(t, client, keys.reserved, id, float64(expiredAt))
+	}
+
+	first, err := driver.Reserve(ctx, []string{queue})
+	if err != nil || first == nil {
+		t.Fatalf("Reserve after expiry = %v, %v", first, err)
+	}
+	if got := rawZCard(t, client, keys.reserved); got != total-100+1 {
+		t.Fatalf("reserved after first batch = %d, want %d (only 100 recycled)", got, total-100+1)
+	}
+	if got := len(rawList(t, client, keys.available)); got != 99 {
+		t.Fatalf("available after first batch = %d, want 99", got)
+	}
+
+	seen := make(map[string]bool, total)
+	record := func(reserved Reserved) {
+		t.Helper()
+		if reserved.Attempts() != 2 {
+			t.Fatalf("attempts = %d, want 2", reserved.Attempts())
+		}
+		payload := string(reserved.Payload())
+		if !strings.HasPrefix(payload, "payload-job-") {
+			t.Fatalf("payload = %q", payload)
+		}
+		if seen[payload] {
+			t.Fatalf("duplicate payload %q", payload)
+		}
+		seen[payload] = true
+		if ok, err := reserved.Delete(ctx); err != nil || !ok {
+			t.Fatalf("Delete: %v, %v", ok, err)
+		}
+	}
+	record(first)
+	for {
+		reserved, err := driver.Reserve(ctx, []string{queue})
+		if err != nil {
+			t.Fatalf("Reserve: %v", err)
+		}
+		if reserved == nil {
+			break
+		}
+		record(reserved)
+	}
+	if len(seen) != total {
+		t.Fatalf("reserved %d distinct jobs, want %d", len(seen), total)
+	}
+	if n := rawZCard(t, client, keys.reserved); n != 0 {
+		t.Fatalf("reserved left = %d, want 0", n)
+	}
+	if got := len(rawList(t, client, keys.available)); got != 0 {
+		t.Fatalf("available left = %d, want 0", got)
+	}
+}
+
 func TestDriverLease(t *testing.T) {
 	ctx := context.Background()
 

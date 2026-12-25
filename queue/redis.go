@@ -52,7 +52,7 @@ for i = 1, #due do
 	redis.call("ZREM", KEYS[2], id)
 	redis.call("RPUSH", KEYS[1], id)
 end
-local expired = redis.call("ZRANGEBYSCORE", KEYS[3], "-inf", tostring(now))
+local expired = redis.call("ZRANGEBYSCORE", KEYS[3], "-inf", tostring(now), "LIMIT", "0", "100")
 for i = 1, #expired do
 	local id = expired[i]
 	redis.call("ZREM", KEYS[3], id)

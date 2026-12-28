@@ -85,7 +85,7 @@ go test -count=1 ./examples/...
   - Before a module's first task, confirm its `docs/<module>.md` status to `已确认`; set `已实现` when the module is done. Design docs own defaults, env keys, file layouts, and acceptance names; if implementation conflicts with a design doc, fix/confirm the doc first.
   - Flip a task row to `已完成` only after the exact acceptance command passes. Statuses: `待开始` / `进行中` / `已完成` / `阻塞` / `取消`.
   - Do not commit, push, create/delete branches, or run destructive git commands unless explicitly asked. Do not refactor unrelated code or upgrade deps inside a task.
-- **Docs**: design docs start with `> 状态：草稿|评审中|已确认|已实现|已废弃｜日期：YYYY-MM-DD`; filenames lowercase kebab-case, no numeric prefixes; new docs must be linked in `docs/README.md`; one fact in one place (open task status only in `docs/tasks.md`; completed phases move as a block to `docs/archive/tasks-completed.md`; config keys/defaults in module docs). `CHANGELOG.md` records only landed work, with a version bump at closeout tasks; the current version is the latest entry in `CHANGELOG.md` (1.34.0).
+- **Docs**: design docs start with `> 状态：草稿|评审中|已确认|已实现|已废弃｜日期：YYYY-MM-DD`; filenames lowercase kebab-case, no numeric prefixes; new docs must be linked in `docs/README.md`; one fact in one place (open task status only in `docs/tasks.md`; completed phases move as a block to `docs/archive/tasks-completed.md`; config keys/defaults in module docs). `CHANGELOG.md` records only landed work, with a version bump at closeout tasks; the current version is the latest entry in `CHANGELOG.md` (1.34.1).
 
 ## Important Files
 

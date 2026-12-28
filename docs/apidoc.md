@@ -538,6 +538,7 @@ type RouteInfo struct {
 | `string` / `bool` / int / uint / float | `type:string` / `boolean` / `integer`（int32/int64）/ `number`（float/double）；uint 带 `minimum:0` |
 | `time.Time` / `[]byte` | `string` + `format:date-time` / `format:byte`（base64） |
 | `encoding.TextMarshaler` | `string` |
+| `json.RawMessage` / `jsontext.Value` | 任意 JSON（空 schema，不限定类型）；指针另加 `nullable:true`；DTO 的 `example` tag 按 JSON 解析（非法 JSON 时保留原字符串，数字按字面量保留，`null` 输出为 `example: null`）；query 参数保持原字符串示例 |
 | `[]T` / `[N]T` / `map[string]T` | `array` + `items` / `object` + `additionalProperties` |
 | 命名 struct | `$ref: #/components/schemas/<Type>`；递归/自引用安全终止；重名追加包名/序号；匿名 struct 内联 |
 | 指针 | `nullable:true`（`$ref` 用 `allOf` 包裹） |

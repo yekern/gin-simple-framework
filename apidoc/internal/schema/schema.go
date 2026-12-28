@@ -3,7 +3,9 @@ package schema
 
 import (
 	"encoding"
+	"encoding/json"
 	"fmt"
+	"io"
 	"path"
 	"reflect"
 	"sort"
@@ -11,6 +13,20 @@ import (
 	"strings"
 	"time"
 )
+
+var (
+	jsonNumberType     = reflect.TypeOf(json.Number(""))
+	jsonRawMessageType = reflect.TypeOf(json.RawMessage{})
+)
+
+// isJSONRawMessage reports whether t is a raw JSON value container:
+// encoding/json.RawMessage or its Go 1.27+ jsonv2 underlying type
+// encoding/json/jsontext.Value. Both marshal an arbitrary JSON value, so the
+// schema stays unconstrained instead of falling through to []byte/string.
+func isJSONRawMessage(t reflect.Type) bool {
+	return t == jsonRawMessageType ||
+		(t.PkgPath() == "encoding/json/jsontext" && t.Name() == "Value")
+}
 
 type fieldInfo struct {
 	Name        string
@@ -92,10 +108,10 @@ func (b *Builder) TypeSchema(t reflect.Type) (map[string]any, error) {
 		if elem == timeType {
 			return nullableSchema(map[string]any{"type": "string", "format": "date-time"}), nil
 		}
-		if elem.PkgPath() == "encoding/json" && elem.Name() == "Number" {
+		if elem == jsonNumberType {
 			return nullableSchema(map[string]any{"type": "number"}), nil
 		}
-		if elem.PkgPath() == "encoding/json" && elem.Name() == "RawMessage" {
+		if isJSONRawMessage(elem) {
 			return nullableSchema(map[string]any{}), nil
 		}
 		// json.Marshal/encoding/json checks whether the pointer type itself
@@ -110,10 +126,10 @@ func (b *Builder) TypeSchema(t reflect.Type) (map[string]any, error) {
 		}
 		return nullableSchema(s), nil
 	}
-	if t.PkgPath() == "encoding/json" && t.Name() == "Number" {
+	if t == jsonNumberType {
 		return map[string]any{"type": "number"}, nil
 	}
-	if t.PkgPath() == "encoding/json" && t.Name() == "RawMessage" {
+	if isJSONRawMessage(t) {
 		return map[string]any{}, nil
 	}
 	if t.Implements(textMarshaler) {
@@ -276,7 +292,7 @@ func (b *Builder) structFields(t reflect.Type) ([]fieldInfo, error) {
 			desc := strings.TrimSpace(sf.Tag.Get("doc"))
 			var example any
 			if ex := strings.TrimSpace(sf.Tag.Get("example")); ex != "" {
-				example = exampleValue(fieldType, ex)
+				example = exampleValue(fieldType, ex, true)
 			}
 			schema = annotateSchema(schema, desc, example)
 			_ = opts
@@ -408,7 +424,7 @@ func (b *Builder) structFieldsForQuery(t reflect.Type) ([]fieldInfo, error) {
 			desc := strings.TrimSpace(sf.Tag.Get("doc"))
 			var example any
 			if ex := strings.TrimSpace(sf.Tag.Get("example")); ex != "" {
-				example = exampleValue(sf.Type, ex)
+				example = exampleValue(sf.Type, ex, false)
 			}
 			schema = annotateSchema(schema, desc, example)
 			if seen[name] {
@@ -515,9 +531,29 @@ func sanitizeName(name string) string {
 	return out
 }
 
-func exampleValue(t reflect.Type, raw string) any {
+// exampleValue converts an example tag string to the JSON value matching the
+// field type. With parseRawJSON, raw JSON fields parse the tag as JSON
+// (keeping number literals exact and preserving an explicit null) and fall
+// back to the raw string when it is not valid JSON; query parameters pass
+// false because their wire values are strings.
+func exampleValue(t reflect.Type, raw string, parseRawJSON bool) any {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
+	}
+	if parseRawJSON && isJSONRawMessage(t) {
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.UseNumber()
+		var v any
+		if err := dec.Decode(&v); err == nil {
+			var extra any
+			if err := dec.Decode(&extra); err == io.EOF {
+				if v == nil {
+					return json.RawMessage("null")
+				}
+				return v
+			}
+		}
+		return raw
 	}
 	switch t.Kind() {
 	case reflect.Bool:

@@ -2,6 +2,16 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.34.1 - 2026-12-28
+
+### 修复
+
+- **apidoc DTO Schema 识别 `json.RawMessage`（Go 1.27 jsonv2）**：Go 1.27 中 `encoding/json.RawMessage` 是 `jsontext.Value` 的别名，反射包路径/名称为 `encoding/json/jsontext.Value`，原实现按 `encoding/json.RawMessage` 匹配失败并落入 `[]byte` 分支输出 `string`/`byte`。现改为与 `json.RawMessage` 类型直接比较，并同时识别 `jsontext.Value`；`json.Number` 同样改为直接类型比较。DTO 中 `json.RawMessage`/`jsontext.Value` 字段的 `example` tag 按 JSON 解析为对应 JSON 值（如对象/数组，数字保留字面量，`example:"null"` 输出显式 `example: null`），非法 JSON 回退原字符串；query 参数的 `example` 保持原字符串（查询值按字符串传输）。`docs/apidoc.md` Schema 表补充该类型及 `example` 行为。
+
+### 验证
+
+- `go test -count=1 -v ./apidoc/internal/schema -run '^TestSchema$'` 通过；`go test -count=1 ./apidoc/internal/schema ./apidoc` 通过；`GOEXPERIMENT=nojsonv2 go test -count=1 ./apidoc/internal/schema` 通过。
+
 ## 1.34.0 - 2026-12-25
 
 ### 新增

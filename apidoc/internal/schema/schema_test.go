@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"encoding/json"
 	neturl "net/url"
 	"reflect"
 	"strings"
@@ -612,6 +613,82 @@ func TestSchema(t *testing.T) {
 		}
 		if _, err := NewBuilder().QueryParameters(schemaTree{}); err == nil || !strings.Contains(err.Error(), "query model must be a struct") {
 			t.Fatalf("recursive slice query model error = %v", err)
+		}
+
+		type rawQueryModel struct {
+			Query json.RawMessage `query:"qraw" example:"{\"id\":1}"`
+			Form  json.RawMessage `form:"fraw" example:"[1,2]"`
+			JSON  json.RawMessage `json:"jraw" example:"x"`
+			Null  json.RawMessage `query:"nraw" example:"null"`
+		}
+		rawParams, err := NewBuilder().QueryParameters(rawQueryModel{})
+		if err != nil {
+			t.Fatalf("QueryParameters raw: %v", err)
+		}
+		wantRaw := map[string]string{"qraw": `{"id":1}`, "fraw": "[1,2]", "jraw": "x", "nraw": "null"}
+		if len(rawParams) != len(wantRaw) {
+			t.Fatalf("raw params = %#v", rawParams)
+		}
+		for _, p := range rawParams {
+			want, ok := wantRaw[p.Name]
+			if !ok {
+				t.Fatalf("unexpected raw param %q", p.Name)
+			}
+			if got := mustObject(t, p.Schema); !reflect.DeepEqual(got, map[string]any{"example": want}) {
+				t.Errorf("raw param %s schema = %#v, want raw string example %q", p.Name, got, want)
+			}
+		}
+	})
+
+	t.Run("json raw message stays open", func(t *testing.T) {
+		type model struct {
+			Raw      json.RawMessage  `json:"raw" example:"{\"id\":1,\"ok\":true}"`
+			RawPtr   *json.RawMessage `json:"raw_ptr" example:"[1,\"x\"]"`
+			Bad      json.RawMessage  `json:"bad" example:"{not json"`
+			Null     json.RawMessage  `json:"null" example:"null"`
+			Trailing json.RawMessage  `json:"trailing" example:"1 2"`
+			Num      json.Number      `json:"num"`
+		}
+		b := NewBuilder()
+		if _, err := b.ModelSchema(model{}); err != nil {
+			t.Fatalf("ModelSchema: %v", err)
+		}
+		component := mustObject(t, b.Schemas["model"])
+		for _, tc := range []struct {
+			field string
+			want  map[string]any
+		}{
+			{"raw", map[string]any{"example": map[string]any{"id": json.Number("1"), "ok": true}}},
+			{"raw_ptr", map[string]any{"nullable": true, "example": []any{json.Number("1"), "x"}}},
+			{"bad", map[string]any{"example": "{not json"}},
+			{"null", map[string]any{"example": json.RawMessage("null")}},
+			{"trailing", map[string]any{"example": "1 2"}},
+			{"num", map[string]any{"type": "number"}},
+		} {
+			if got := fieldSchema(t, component, tc.field); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("%s = %#v, want %#v", tc.field, got, tc.want)
+			}
+		}
+		encoded, err := json.Marshal(component)
+		if err != nil {
+			t.Fatalf("Marshal component: %v", err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatalf("Unmarshal component: %v", err)
+		}
+		nullField := mustObject(t, mustObject(t, decoded["properties"])["null"])
+		if ex, ok := nullField["example"]; !ok || ex != nil {
+			t.Errorf("null example = %#v (present=%v), want explicit JSON null", ex, ok)
+		}
+		for _, model := range []any{json.RawMessage{}, (*json.RawMessage)(nil)} {
+			got, err := NewBuilder().ModelSchema(model)
+			if err != nil {
+				t.Fatalf("ModelSchema(%T): %v", model, err)
+			}
+			if schema := mustObject(t, got); len(schema) != 0 {
+				t.Errorf("ModelSchema(%T) = %#v, want open schema", model, schema)
+			}
 		}
 	})
 

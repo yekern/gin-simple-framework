@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	minuteField = iota
+	secondField = iota
+	minuteField
 	hourField
 	dayField
 	monthField
@@ -112,7 +113,7 @@ type Task struct {
 	args    []string
 	queue   string
 
-	fields   [5]string
+	fields   [6]string
 	problems []error
 
 	windows      []window
@@ -134,7 +135,7 @@ func newTask(kind taskKind, defaultName string) *Task {
 	return &Task{
 		kind:        kind,
 		defaultName: defaultName,
-		fields:      [5]string{"*", "*", "*", "*", "*"},
+		fields:      [6]string{"0", "*", "*", "*", "*", "*"},
 	}
 }
 
@@ -166,7 +167,9 @@ func (t *Task) Name(name string) *Task {
 	return t
 }
 
-// Cron replaces the task's five-field cron expression (minute hour day month weekday).
+// Cron replaces the task's cron expression. A six-field expression starts with
+// seconds (second minute hour day month weekday); a five-field expression is
+// accepted for compatibility and runs at second 0 of the matched minute.
 func (t *Task) Cron(expr string) *Task {
 	fields, err := splitCronFields(expr)
 	if err != nil {
@@ -176,27 +179,49 @@ func (t *Task) Cron(expr string) *Task {
 	return t
 }
 
-// EveryMinute runs the task every minute.
-func (t *Task) EveryMinute() *Task { return t.setField(minuteField, "*") }
+// EverySecond runs the task every second.
+func (t *Task) EverySecond() *Task { return t.setField(secondField, "*") }
 
-// EveryFiveMinutes runs the task every five minutes.
-func (t *Task) EveryFiveMinutes() *Task { return t.setField(minuteField, "*/5") }
+// EverySeconds runs the task at every second divisible by n (1-59) within the
+// minute, e.g. EverySeconds(5) runs at seconds 0, 5, 10, ..., 55.
+func (t *Task) EverySeconds(n int) *Task {
+	if n < 1 || n > 59 {
+		return t.addProblem(fmt.Errorf("second step must be from 1 to 59, got %d", n))
+	}
+	return t.setField(secondField, "*/"+strconv.Itoa(n))
+}
 
-// EveryTenMinutes runs the task every ten minutes.
-func (t *Task) EveryTenMinutes() *Task { return t.setField(minuteField, "*/10") }
+// EveryMinute runs the task every minute at second 0.
+func (t *Task) EveryMinute() *Task {
+	return t.setField(secondField, "0").setField(minuteField, "*")
+}
 
-// EveryFifteenMinutes runs the task every fifteen minutes.
-func (t *Task) EveryFifteenMinutes() *Task { return t.setField(minuteField, "*/15") }
+// EveryFiveMinutes runs the task every five minutes at second 0.
+func (t *Task) EveryFiveMinutes() *Task {
+	return t.setField(secondField, "0").setField(minuteField, "*/5")
+}
 
-// EveryThirtyMinutes runs the task every thirty minutes.
-func (t *Task) EveryThirtyMinutes() *Task { return t.setField(minuteField, "*/30") }
+// EveryTenMinutes runs the task every ten minutes at second 0.
+func (t *Task) EveryTenMinutes() *Task {
+	return t.setField(secondField, "0").setField(minuteField, "*/10")
+}
+
+// EveryFifteenMinutes runs the task every fifteen minutes at second 0.
+func (t *Task) EveryFifteenMinutes() *Task {
+	return t.setField(secondField, "0").setField(minuteField, "*/15")
+}
+
+// EveryThirtyMinutes runs the task every thirty minutes at second 0.
+func (t *Task) EveryThirtyMinutes() *Task {
+	return t.setField(secondField, "0").setField(minuteField, "*/30")
+}
 
 // Hourly runs the task at the start of every hour.
 func (t *Task) Hourly() *Task { return t.HourlyAt(0) }
 
-// HourlyAt runs the task every hour at the given minute (0-59).
+// HourlyAt runs the task every hour at the given minute (0-59) and second 0.
 func (t *Task) HourlyAt(minute int) *Task {
-	return t.setField(minuteField, strconv.Itoa(minute)).setField(hourField, "*")
+	return t.setField(secondField, "0").setField(minuteField, strconv.Itoa(minute)).setField(hourField, "*")
 }
 
 // Daily runs the task every day at 00:00.
@@ -205,13 +230,15 @@ func (t *Task) Daily() *Task { return t.At("00:00") }
 // DailyAt runs the task every day at HH:MM.
 func (t *Task) DailyAt(at string) *Task { return t.At(at) }
 
-// At sets the hour and minute while preserving the other cron fields.
+// At sets the hour and minute (and second 0) while preserving the day, month
+// and weekday fields.
 func (t *Task) At(at string) *Task {
 	minutes, err := parseTimeOfDay(at)
 	if err != nil {
 		return t.addProblem(err)
 	}
-	return t.setField(minuteField, strconv.Itoa(minutes%60)).
+	return t.setField(secondField, "0").
+		setField(minuteField, strconv.Itoa(minutes%60)).
 		setField(hourField, strconv.Itoa(minutes/60))
 }
 

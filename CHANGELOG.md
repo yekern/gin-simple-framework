@@ -2,6 +2,30 @@
 
 本项目的所有重要变更记录于此。
 
+## 1.35.0 - 2026-12-30
+
+### 新增
+
+- **schedule 秒级调度（阶段 42，T210–T213）**：
+  - `Task.Cron` 支持 6 段 cron `second minute hour day-of-month month day-of-week`（秒 0–59 在最前，每段支持 `*`/`*/n`/`a-b`/`a-b/n`/`a,b,c`）；5 段写法继续可用并等价于在最前补 `0`（即每分钟第 0 秒触发）；`TaskInfo.Expression` 输出归一后的 6 段表达式；默认频率 `0 * * * * *`。
+  - 新增 `Task.EverySecond()` 与 `Task.EverySeconds(n int)`（1–59，秒数能被 n 整除时触发；非法 n 在 `Check` 报错）；已有分钟级频率方法与 `At("HH:MM")` 固定秒=0；`At`/`DailyAt`/`WeeklyOn`/`MonthlyOn`/`Between`/`UnlessBetween` 仍为 `HH:MM` 分钟精度。
+  - `Schedule.RunAt` 按秒精确匹配（秒字段参与 cron 求值）；多实例抢占锁改为 `<LockPrefix>:second:<taskName>:<UTC YYYYMMDDHHMMSS>`、TTL 2s 不释放（替换原 `:minute:` key，fail-closed 与钩子语义不变）。
+  - `Console` 命令：`schedule:work` 改为按整秒循环（对齐每个整秒调用 `Run`，秒级任务的长驻运行器；单 tick 任务/钩子错误记录 error 日志后继续下一整秒，启动 `Check` 失败或 `ctx` 取消才退出），`schedule:run` 执行当前秒到期任务（任务失败返回非 0 退出码）。
+  - 示例与模板：`examples/schedule` 新增 `EverySeconds(5)` 秒级任务并以 `RunAt(ctx, time.Now().Truncate(time.Minute))` 触发；`examples/app` 与完整模板的 heartbeat 改为 `EverySecond()`；mini 模板注释同步。
+
+### 变更与升级须知
+
+- 5 段 cron 现在等价于 `0 ...`（仅在第 0 秒触发）：外部 crontab 需在每分钟第 0 秒触发 `schedule:run`（标准 `* * * * *` 即可）；不再存在“整分钟内任意秒都命中”的行为，手动在任意秒调用 `Run`/`schedule:run` 时需使用 6 段表达式。进程启动/环境加载延迟跨过第 0 秒时该分钟任务会跳过且不补跑，分钟级调度需保证及时进入第 0 秒或改用 `schedule:work`。
+- 分布式抢占锁 key 从 `<prefix>:minute:<task>:<YYYYMMDDHHMM>`（TTL 2 分钟）变为 `<prefix>:second:<task>:<YYYYMMDDHHMMSS>`（TTL 2 秒）。多实例调度升级时需同步切换所有调度实例，避免新旧版本同时运行造成重复执行；秒级任务的跨实例时钟偏差由 `WithoutOverlapping*` 兜底，建议启用 NTP。
+- `schedule:work` 不再是“仅本地开发”的分钟循环，而是按整秒循环的秒级任务运行器（多实例防重依赖共享 `Locker`）；单 tick 任务错误记录日志后继续下一整秒，不再因单个任务失败退出进程；分钟级任务仍可用 crontab + `schedule:run`。
+- 不支持亚秒粒度；`At`/`DailyAt`/`WeeklyOn`/`MonthlyOn`/`Between`/`UnlessBetween` 不提供秒级精度，精确秒使用 6 段 `Cron`。
+- `docs/tasks.md` §6 最终验收全部通过；阶段 42 任务表已迁入 `docs/archive/tasks-completed.md`。
+
+### 验证
+
+- `go test -count=1 ./...`、`go test -race -count=1 ./logging ./i18n ./redis ./cache ./queue ./schedule ./auth ./validation ./database ./scaffold ./app ./session ./view ./notification ./event ./websocket ./captcha ./httpclient ./policy`、`CGO_ENABLED=0 go test -count=1 ./database ./queue ./auth ./cache ./session ./console/commands ./scaffold` 全部通过。
+- `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./...`、`go vet ./...`、`gofmt -l .`（空）、`go build ./examples/...`、`go test -count=1 ./examples/...`、文档链接检查（`[]`）、无草稿检查、`test -s CHANGELOG.md` 全部通过。
+
 ## 1.34.1 - 2026-12-28
 
 ### 修复

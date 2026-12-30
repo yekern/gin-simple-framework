@@ -41,13 +41,13 @@ func safely(fn func() error) (err error) {
 	return fn()
 }
 
-// Run executes tasks due in the current minute using Config.Now.
+// Run executes tasks due in the current second using Config.Now.
 func (s *Schedule) Run(ctx context.Context) error {
 	return s.RunAt(ctx, s.now())
 }
 
-// RunAt executes tasks due at now, waits for all started tasks and their hooks
-// to finish, and returns every failure joined together.
+// RunAt executes tasks due at now (second precision), waits for all started
+// tasks and their hooks to finish, and returns every failure joined together.
 func (s *Schedule) RunAt(ctx context.Context, now time.Time) error {
 	if err := s.Check(); err != nil {
 		return err
@@ -109,7 +109,7 @@ func (s *Schedule) executeTask(ctx context.Context, task *Task, now time.Time) e
 	}
 
 	if s.cfg.Locker != nil {
-		if _, ok, err := s.cfg.Locker.Acquire(taskCtx, s.minuteClaimKey(info.Name, now), minuteClaimTTL); err != nil {
+		if _, ok, err := s.cfg.Locker.Acquire(taskCtx, s.claimKey(info.Name, now), claimTTL); err != nil {
 			return s.finishTask(task, taskLogger, hookCtx, Result{
 				Task:      info,
 				StartedAt: time.Now(),

@@ -40,12 +40,16 @@ func TestSchedule(t *testing.T) {
 		}
 	})
 
-	t.Run("run executes due tasks", func(t *testing.T) {
+	t.Run("run executes due second tasks", func(t *testing.T) {
 		now := time.Date(2026, 12, 22, 10, 0, 30, 0, time.UTC)
 		s := newCommandSchedule(t, func() time.Time { return now })
-		var ran int
-		s.Call("increment", func(context.Context) error {
-			ran++
+		var secondRuns, minuteRuns int
+		s.Call("second-task", func(context.Context) error {
+			secondRuns++
+			return nil
+		}).EverySecond()
+		s.Call("minute-task", func(context.Context) error {
+			minuteRuns++
 			return nil
 		}).EveryMinute()
 
@@ -53,8 +57,11 @@ func TestSchedule(t *testing.T) {
 		if code != 0 || errBuf != "" {
 			t.Fatalf("code=%d stderr=%q", code, errBuf)
 		}
-		if ran != 1 {
-			t.Fatalf("task ran %d times, want 1", ran)
+		if secondRuns != 1 {
+			t.Fatalf("second task ran %d times, want 1", secondRuns)
+		}
+		if minuteRuns != 0 {
+			t.Fatalf("minute task ran %d times at second 30, want 0", minuteRuns)
 		}
 		if out != "" {
 			t.Fatalf("stdout = %q, want quiet", out)
@@ -90,7 +97,7 @@ func TestSchedule(t *testing.T) {
 		s := newCommandSchedule(t, func() time.Time { return now })
 		s.Call("boom", func(context.Context) error {
 			return errors.New("task boom")
-		}).EveryMinute()
+		}).EverySecond()
 
 		code, out, errBuf := runDBCommand(t, ScheduleRun(s))
 		if code != 1 {
@@ -122,9 +129,9 @@ func TestSchedule(t *testing.T) {
 		}
 	})
 
-	t.Run("work aligns to whole minutes and stops on cancel", func(t *testing.T) {
+	t.Run("work aligns to whole seconds and stops on cancel", func(t *testing.T) {
 		base := time.Date(2026, 12, 22, 10, 0, 30, 500_000_000, time.UTC)
-		wantTarget := time.Date(2026, 12, 22, 10, 1, 0, 0, time.UTC)
+		wantTarget := time.Date(2026, 12, 22, 10, 0, 31, 0, time.UTC)
 		runTime := wantTarget
 
 		oldNow, oldWait := scheduleWorkNow, scheduleWorkWait
@@ -136,7 +143,7 @@ func TestSchedule(t *testing.T) {
 		defer cancel()
 		waitCalls := 0
 		var targets []time.Time
-		scheduleWorkNow = func() time.Time { return base }
+		scheduleWorkNow = func() time.Time { return base.Add(time.Duration(waitCalls) * time.Second) }
 		scheduleWorkWait = func(ctx context.Context, target time.Time) bool {
 			waitCalls++
 			targets = append(targets, target)
@@ -152,7 +159,7 @@ func TestSchedule(t *testing.T) {
 		s.Call("tick", func(context.Context) error {
 			ran++
 			return nil
-		}).EveryMinute()
+		}).EverySecond()
 
 		app, out, errBuf := newCommandsApp(t, ScheduleWork(s))
 		code := app.Run(ctx, []string{"schedule:work"})
@@ -166,8 +173,9 @@ func TestSchedule(t *testing.T) {
 			t.Fatalf("wait calls = %d, want 3", waitCalls)
 		}
 		for i, target := range targets {
-			if !target.Equal(wantTarget) {
-				t.Fatalf("wait target[%d] = %s, want %s", i, target, wantTarget)
+			want := wantTarget.Add(time.Duration(i) * time.Second)
+			if !target.Equal(want) {
+				t.Fatalf("wait target[%d] = %s, want %s", i, target, want)
 			}
 		}
 		if out.Len() != 0 || errBuf.Len() != 0 {
@@ -175,7 +183,7 @@ func TestSchedule(t *testing.T) {
 		}
 	})
 
-	t.Run("work returns task error", func(t *testing.T) {
+	t.Run("work continues after task error", func(t *testing.T) {
 		base := time.Date(2026, 12, 22, 10, 0, 30, 0, time.UTC)
 		runTime := time.Date(2026, 12, 22, 10, 1, 0, 0, time.UTC)
 		oldNow, oldWait := scheduleWorkNow, scheduleWorkWait
@@ -186,27 +194,45 @@ func TestSchedule(t *testing.T) {
 		waitCalls := 0
 		scheduleWorkWait = func(context.Context, time.Time) bool {
 			waitCalls++
-			return true
+			return waitCalls < 2
 		}
 
 		s := newCommandSchedule(t, func() time.Time { return runTime })
+		runs := 0
 		s.Call("boom", func(context.Context) error {
+			runs++
 			return errors.New("task boom")
-		}).EveryMinute()
+		}).EverySecond()
 
 		app, out, errBuf := newCommandsApp(t, ScheduleWork(s))
 		code := app.Run(context.Background(), []string{"schedule:work"})
-		if code != 1 {
-			t.Fatalf("exit code = %d, want 1", code)
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0; stderr=%q", code, errBuf.String())
 		}
-		if waitCalls != 1 {
-			t.Fatalf("wait calls = %d, want 1", waitCalls)
+		if waitCalls != 2 {
+			t.Fatalf("wait calls = %d, want 2", waitCalls)
 		}
-		if out.Len() != 0 {
-			t.Fatalf("stdout = %q", out.String())
+		if runs != 1 {
+			t.Fatalf("task ran %d times, want 1", runs)
 		}
-		if !strings.Contains(errBuf.String(), "error:") || !strings.Contains(errBuf.String(), "task boom") {
-			t.Fatalf("stderr = %q", errBuf.String())
+		if out.Len() != 0 || errBuf.Len() != 0 {
+			t.Fatalf("unexpected output: out=%q err=%q", out.String(), errBuf.String())
+		}
+	})
+
+	t.Run("waitUntilNextSecond waits for target or cancel", func(t *testing.T) {
+		target := time.Now().Add(20 * time.Millisecond)
+		if !waitUntilNextSecond(context.Background(), target) {
+			t.Fatal("waitUntilNextSecond returned false without cancel")
+		}
+		if time.Now().Before(target) {
+			t.Fatal("waitUntilNextSecond returned before target")
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if waitUntilNextSecond(ctx, time.Now().Add(time.Hour)) {
+			t.Fatal("waitUntilNextSecond returned true for canceled context")
 		}
 	})
 

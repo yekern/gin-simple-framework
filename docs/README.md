@@ -1,7 +1,7 @@
 # 文档索引
 
-> 当前阶段：阶段 0–41（T01–T186、T202、T203、T204、T205、T206–T209）已完成并归档，包括阶段 33 用户开发者使用手册（[`manual.md`](manual.md)，T159–T165，内容见 [`manual/README.md`](manual/README.md)）、阶段 34 轻量出站 HTTP 客户端（[`httpclient.md`](httpclient.md)，T166–T169）、阶段 35 资源级授权（[`policy.md`](policy.md)，T170–T172）、阶段 36 生产就绪整改（T173–T186）、阶段 37 routing 路由权限码（T202）、阶段 38 routing 组级文档隐藏与 apidoc 路由过滤（T203）、阶段 39 apidoc 二进制响应与可选请求体（T204）、阶段 40 captcha 图片验证码可读字体与干扰参数（T205）与阶段 41 apidoc 多文档（T206–T209，设计见 [`apidoc.md`](apidoc.md)「多文档」）。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
-> 任务状态来源：未完成任务/预留事项在 [`tasks.md`](tasks.md)；已完成阶段（0–41，T01–T186、T202、T203、T204、T205、T206–T209）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
+> 当前阶段：阶段 0–42（T01–T186、T202–T209、T210–T213）已完成并归档，包括阶段 33 用户开发者使用手册（[`manual.md`](manual.md)，T159–T165，内容见 [`manual/README.md`](manual/README.md)）、阶段 34 轻量出站 HTTP 客户端（[`httpclient.md`](httpclient.md)，T166–T169）、阶段 35 资源级授权（[`policy.md`](policy.md)，T170–T172）、阶段 36 生产就绪整改（T173–T186）、阶段 37 routing 路由权限码（T202）、阶段 38 routing 组级文档隐藏与 apidoc 路由过滤（T203）、阶段 39 apidoc 二进制响应与可选请求体（T204）、阶段 40 captcha 图片验证码可读字体与干扰参数（T205）、阶段 41 apidoc 多文档（T206–T209，设计见 [`apidoc.md`](apidoc.md)「多文档」）与阶段 42 schedule 秒级调度（T210–T213，设计见 [`schedule.md`](schedule.md)「Cron 表达式与频率」）。任务状态见 [`tasks.md`](tasks.md)，已完成阶段归档见 [`archive/tasks-completed.md`](archive/tasks-completed.md)
+> 任务状态来源：未完成任务/预留事项在 [`tasks.md`](tasks.md)；已完成阶段（0–42，T01–T186、T202–T209、T210–T213）在 [`archive/tasks-completed.md`](archive/tasks-completed.md)（只读）
 
 ## 设计文档
 
@@ -23,7 +23,7 @@
 | [cache.md](cache.md) | Memory/Redis/File/Database 缓存驱动与驱动注册表 |
 | [captcha.md](captcha.md) | 一次性人机验证：图片验证码（可读字体、可调干扰字符/干扰线）与行为验证码，答案存 cache（已实现） |
 | [queue.md](queue.md) | Redis/Database 队列、Worker、重试、DLQ、事件回调 |
-| [schedule.md](schedule.md) | cron 定时任务、Call/Job/Exec、分布式锁、同步/异步 |
+| [schedule.md](schedule.md) | cron 定时任务（6/5 段，秒级/分钟级）、Call/Job/Exec、分布式锁、同步/异步 |
 | [auth.md](auth.md) | 可选 JWT Guard、Provider、Refresh Token、多 Guards（含数据库 `refresh_tokens` RefreshStore） |
 | [policy.md](policy.md) | 可选资源级授权：`Policy` 策略 + `Gate` 判定、`Before` 全局钩子、HTTP `Require`/`RequireType` 中间件（已实现，阶段 35，T170–T172） |
 | [cookie.md](cookie.md) | Cookie 普通/签名/加密读写、安全属性默认值、密钥轮换与服务端过期校验（已实现） |
@@ -57,8 +57,8 @@
 
 | 文档 | 用途 |
 |---|---|
-| [tasks.md](tasks.md) | 任务计划：执行规则、预留事项与最终验收门禁（阶段 0–41，T01–T186、T202、T203、T204、T205、T206–T209 已全部归档；当前无待开始/进行中任务） |
-| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–41，T01–T186、T202、T203、T204、T205、T206–T209）的阶段总览、任务表与历史进度记录（只读） |
+| [tasks.md](tasks.md) | 任务计划：执行规则、预留事项与最终验收门禁（阶段 0–42，T01–T186、T202–T209、T210–T213 已全部归档；当前无待开始/进行中任务） |
+| [archive/tasks-completed.md](archive/tasks-completed.md) | 已完成阶段（0–42，T01–T186、T202–T209、T210–T213）的阶段总览、任务表与历史进度记录（只读） |
 | [reviews/2026-12-22-tasks-review/review.md](reviews/2026-12-22-tasks-review/review.md) | `tasks.md` 任务规划、依赖链、周期与验收审查（只读快照） |
 | [reviews/2026-12-24-websocket-plan/review.md](reviews/2026-12-24-websocket-plan/review.md) | websocket 模块设计与阶段 27 任务规划审查（只读快照） |
 | [reviews/2026-12-24-websocket-review-fixes/review.md](reviews/2026-12-24-websocket-review-fixes/review.md) | 阶段 28 websocket 审查整改（T136–T146）修复结果复审（只读快照） |

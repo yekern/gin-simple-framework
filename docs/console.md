@@ -239,10 +239,10 @@ func Usagef(format string, args ...any) error
 | `DBMigrateStatus(db *gorm.DB)` | `db:migrate:status` | 调 `database.MigrateStatus(ctx, db)`，用 `Table` 输出列 `ID / STATUS / BATCH / APPLIED_AT`；已执行为 `STATUS=applied`、`BATCH=<n>`、`APPLIED_AT=RFC3339`；未执行为 `STATUS=pending`、`BATCH=-`、`APPLIED_AT=-` |
 | `DBSeed(db *gorm.DB, seeders ...database.Seeder)` | `db:seed [name]` | 无位置参数：`database.Seed(ctx, db, seeders...)` 全部执行，成功 stdout 输出 `seed: ok (<len(seeders)>)\n`；一个参数：按 `Name()` 找到 seeder 只执行它（成功 `seed: ok (1)\n`，找不到返回 error）；多于一个参数：`Usagef` |
 | `QueueWork(q *queue.Queue, defaultQueues ...string)` | `queue:work` | flags：`--queue=high,default`（逗号分隔且去空项；不传用 `defaultQueues`，再空用 `q.Worker()` 默认队列）、`--once`（`Worker.Work(ctx)` 最多一个；stdout 固定输出 `processed=<true|false> id=<ID或-> job=<Job或-> queue=<Queue或-> attempts=<N> outcome=<Outcome或-> err=<Err.Error()或->\n`，Work 的 error 非 nil 时命令返回 error；Processed=false 时仍返回 nil）、`--tries=N`（`MaxAttempts`，0 继承）、`--timeout=30s`、`--backoff=10s`、`--sleep=1s`；覆盖的数值必须 >0（0 继承），负数/非法 duration 返回用法错误；非 once 时调 `Worker.Run(ctx)` |
-| `ScheduleRun(s *schedule.Schedule)` | `schedule:run` | 调 `s.Check()` 后 `s.Run(ctx)`，执行当前分钟到期任务；错误原样返回 |
-| `ScheduleWork(s *schedule.Schedule)` | `schedule:work` | 本地开发循环：对齐到每个整分钟执行一次 `s.Run(ctx)`，直到 `ctx` 取消；生产用 cron + `schedule:run`，不用它 |
+| `ScheduleRun(s *schedule.Schedule)` | `schedule:run` | 调 `s.Check()` 后 `s.Run(ctx)`，执行当前秒到期任务；错误原样返回 |
+| `ScheduleWork(s *schedule.Schedule)` | `schedule:work` | 按整秒循环：对齐到每个整秒执行一次 `s.Run(ctx)`，直到 `ctx` 取消；单 tick 的任务/钩子错误记录日志后继续下一整秒（启动 `Check` 失败直接退出）；秒级任务的长驻运行器（多实例防重由 schedule 模块 Locker 负责），分钟级任务也可用外部 cron + `schedule:run` |
 
-`HTTPServe` 让单二进制应用可以用 `./app serve` 或直接 `./app`（应用层把空参数映射为 `serve`）启动 HTTP，不再需要单独的 HTTP 入口二进制；`serve` 仍是普通命令，不改变 console 的解析规则。`RouteList` 只读 `routing.Engine` 元数据，不启动监听；`r.Build()` 的参数约束/冲突错误会原样作为命令错误返回（退出码 1）。`DBSeed` 的单独执行不自动跑依赖 seeder（与 database.md 一致）；`QueueWork` 的 `--queue` 列表顺序即优先级；`schedule:run` 的命令输出保持安静（执行日志由 schedule 模块写 logger，任务本身输出按 schedule 模块行为），`schedule:work` 只用于本地调试。
+`HTTPServe` 让单二进制应用可以用 `./app serve` 或直接 `./app`（应用层把空参数映射为 `serve`）启动 HTTP，不再需要单独的 HTTP 入口二进制；`serve` 仍是普通命令，不改变 console 的解析规则。`RouteList` 只读 `routing.Engine` 元数据，不启动监听；`r.Build()` 的参数约束/冲突错误会原样作为命令错误返回（退出码 1）。`DBSeed` 的单独执行不自动跑依赖 seeder（与 database.md 一致）；`QueueWork` 的 `--queue` 列表顺序即优先级；`schedule:run` 的命令输出保持安静（执行日志由 schedule 模块写 logger，任务本身输出按 schedule 模块行为）；`schedule:work` 按整秒循环执行到期的 `schedule` 任务（单 tick 任务失败记录 error 日志并继续下一整秒，`Check` 失败或 `ctx` 取消退出），用于秒级任务或本地调试。
 
 可选命令 `apidoc.Command(r *routing.Engine, opts apidoc.Options)` 提供 `docs:generate`，实现位于 `apidoc` 包而非 `console/commands`：`app.Options.Modules.APIDoc` 非 nil 的 `app` 装配会自动注册该命令（同一 `apidoc.Options` 定制信息），无需手动添加；非 `app` 装配或未启用 `Modules.APIDoc` 时由业务在 `app.Options.Commands` 或 `main` 中显式注册。执行时先调 `r.Build()`（失败原样返回），再用 `apidoc.MarshalJSON` 输出 OpenAPI 3.0.3 JSON：单文档经 `apidoc.Generate`；多文档（`Options.Docs` 非空）逐份生成，带 `--doc` 只输出该份。flags：`--out=path`（单文档或带 `--doc` 时为文件路径并自动创建父目录；多文档不带 `--doc` 时为目录，先全部生成后写 `<dir>/<slug>.json`，失败不产生部分文件；不传时默认 stdout）、`--doc=slug`（仅多文档，选择单份）、`--format=json`（仅支持 json，其他值报错）；nil 引擎报错。详见 [apidoc.md](apidoc.md)。
 
@@ -306,7 +306,7 @@ console/commands/
 - 不做 flag 简写别名、子命令嵌套（用 `模块:动作` 命名，如 `db:migrate:status`）、flag 自动从 env 读取、shell 自动补全；
 - `serve` 命令只转发 `web.Server.Run`，不内建第二个 HTTP 服务器，也不处理端口/flags 以外的服务器配置（配置来自 `HTTP_*` 环境变量）；默认命令由应用层把空参数映射为 `serve`，console 自身仍不提供默认命令；
 - console 不读取 `.env`、不创建 logger；由 `main` 先调用 `config.NewEnv` / `logging.New` 再构造 `Application`；
-- 不做 `schedule:work` 的多实例防重（锁在 `schedule` 模块，`schedule:work` 只用于本地）；不提供 cron 安装/守护进程管理；
+- `schedule:work` 自身只负责按整秒循环调用 `Schedule.Run`：单 tick 错误只记录日志并继续下一整秒，启动 `Check` 失败或 `ctx` 取消退出；不做独立去重（同一秒多实例防重由 `schedule` 模块的 `Locker` 抢占负责）；不提供 cron 安装/守护进程管理；
 - 不给所有模块自动生成命令；`console/commands` 只提供上表所列命令，其他模块命令由业务按 `Command` 接口自行编写；
 - 不提供 i18n、不解析 shell 引号（参数由操作系统传入，`os.Args` 原样使用）。
 
@@ -321,7 +321,7 @@ console/commands/
 | Context 与日志 | 命令 `ctx` 带 `component=console`、`command=<name>` logger；`logging.From(ctx)` 可用；`SetIO` 后所有输出/帮助/错误写到自定义 buffer；命令不调用 logger 时也能正常输出 | `go test ./console -run TestContext` |
 | 自定义命令 | 示例 `greet`（`examples/console/commands/greet.go` 的目标用法）：默认名、`--times`、`--upper`、多余参数 `Usagef`、`--times 0` `Usagef`，输出与退出码正确 | `go test ./console -run TestCommandExample` |
 | `console/commands` 数据库命令 | `DBMigrate`/`DBRollback`/`DBMigrateStatus` 调用 database 对应函数并输出状态表；`DBSeed` 无参数跑全部、带名字只跑匹配项、未知名字报错、多于一个参数 `Usagef` | `go test ./console/commands -run TestDB` |
-| `console/commands` 队列/定时命令 | `QueueWork` flags 映射 `WorkerOptions`（`--queue`、`--tries`、`--timeout`、`--backoff`、`--sleep`），`--once` 调 `Work` 一次并输出结果；`ScheduleRun` 调 `Check`+`Run`；`ScheduleWork` 按分钟循环且 `ctx` 取消后退出 | `go test ./console/commands -run TestQueue`、`TestSchedule` |
+| `console/commands` 队列/定时命令 | `QueueWork` flags 映射 `WorkerOptions`（`--queue`、`--tries`、`--timeout`、`--backoff`、`--sleep`），`--once` 调 `Work` 一次并输出结果；`ScheduleRun` 调 `Check`+`Run`；`ScheduleWork` 按整秒循环，单 tick 任务错误记录日志后继续下一整秒，`Check` 失败或 `ctx` 取消后退出 | `go test ./console/commands -run TestQueue`、`TestSchedule` |
 | `console/commands` serve | `HTTPServe(srv)` 调 `srv.Run(ctx)`；`ctx` 取消后优雅停机返回 nil；`web.Server` 的监听/信号/停机行为已在 web 包测试覆盖 | `go test ./console/commands -run TestServe` |
 | `console/commands` 输出格式 | DBMigrate 成功输出 `migrate: ok`；DBRollback `rollback: ok`；DBSeed 输出 `seed: ok (<N>)`；DBMigrateStatus 表头 `ID STATUS BATCH APPLIED_AT`，pending `pending - -`、applied 为 RFC3339；QueueWork --once 单行 `processed=... id=... job=... queue=... attempts=... outcome=... err=...`；RouteList 表头 `METHOD PATH NAME MIDDLEWARE`，ANY `*`、空值 `-`，过滤规则一致；Table 左对齐两空格分隔 | `go test ./console/commands -run "Test(DB|Queue|RouteList|Table)"` |
 

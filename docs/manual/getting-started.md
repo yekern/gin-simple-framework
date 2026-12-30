@@ -181,8 +181,8 @@ rm .env
 |---|---|---|
 | HTTP 服务 | `./myapp` 或 `./myapp serve` | 不带参数默认启动 HTTP 服务，收到 `SIGINT`/`SIGTERM` 优雅停机 |
 | 队列 Worker | `./myapp queue:work --queue=high,default` | 支持 `--once`、`--tries`、`--timeout`、`--backoff`、`--sleep` |
-| 定时任务（生产） | `./myapp schedule:run` | 由 crontab 每分钟启动一次进程 |
-| 定时任务（本地） | `./myapp schedule:work` | 按分钟循环，仅开发使用 |
+| 定时任务（分钟级） | `./myapp schedule:run` | 由 crontab 每分钟第 0 秒启动一次进程 |
+| 定时任务（秒级/本地） | `./myapp schedule:work` | 按整秒循环；秒级任务的长驻运行器，也可本地开发使用 |
 | 数据库迁移 | `./myapp db:migrate`、`db:migrate:rollback`、`db:migrate:status` | 发布步骤执行，不随 HTTP 自动执行 |
 | 数据填充 | `./myapp db:seed`、`./myapp db:seed users` | 按注册顺序或指定名称执行 |
 | 业务命令 | `./myapp user:count` | `Options.Commands` 注册的自定义命令 |

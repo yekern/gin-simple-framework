@@ -27,57 +27,80 @@ func TestFrequencies(t *testing.T) {
 		configure func(*Task)
 		want      string
 	}{
-		{"default every minute", func(*Task) {}, "* * * * *"},
-		{"every minute", func(t *Task) { t.EveryMinute() }, "* * * * *"},
-		{"every five minutes", func(t *Task) { t.EveryFiveMinutes() }, "*/5 * * * *"},
-		{"every ten minutes", func(t *Task) { t.EveryTenMinutes() }, "*/10 * * * *"},
-		{"every fifteen minutes", func(t *Task) { t.EveryFifteenMinutes() }, "*/15 * * * *"},
-		{"every thirty minutes", func(t *Task) { t.EveryThirtyMinutes() }, "*/30 * * * *"},
-		{"hourly", func(t *Task) { t.Hourly() }, "0 * * * *"},
-		{"hourly at", func(t *Task) { t.HourlyAt(17) }, "17 * * * *"},
-		{"daily", func(t *Task) { t.Daily() }, "0 0 * * *"},
-		{"daily at", func(t *Task) { t.DailyAt("03:00") }, "0 3 * * *"},
+		{"default every minute", func(*Task) {}, "0 * * * * *"},
+		{"every second", func(t *Task) { t.EverySecond() }, "* * * * * *"},
+		{"every five seconds", func(t *Task) { t.EverySeconds(5) }, "*/5 * * * * *"},
+		{"every minute", func(t *Task) { t.EveryMinute() }, "0 * * * * *"},
+		{"every minute after every second resets seconds", func(t *Task) { t.EverySecond().EveryMinute() }, "0 * * * * *"},
+		{"every five minutes", func(t *Task) { t.EveryFiveMinutes() }, "0 */5 * * * *"},
+		{"every ten minutes", func(t *Task) { t.EveryTenMinutes() }, "0 */10 * * * *"},
+		{"every fifteen minutes", func(t *Task) { t.EveryFifteenMinutes() }, "0 */15 * * * *"},
+		{"every thirty minutes", func(t *Task) { t.EveryThirtyMinutes() }, "0 */30 * * * *"},
+		{"hourly", func(t *Task) { t.Hourly() }, "0 0 * * * *"},
+		{"hourly at", func(t *Task) { t.HourlyAt(17) }, "0 17 * * * *"},
+		{"daily", func(t *Task) { t.Daily() }, "0 0 0 * * *"},
+		{"daily at", func(t *Task) { t.DailyAt("03:00") }, "0 0 3 * * *"},
 		{
 			"at preserves other fields",
 			func(t *Task) { t.Cron("10 5 15 6 2").At("23:59") },
-			"59 23 15 6 2",
+			"0 59 23 15 6 2",
 		},
 		{
 			"daily at preserves other fields",
 			func(t *Task) { t.Cron("10 5 15 6 2").DailyAt("03:00") },
-			"0 3 15 6 2",
+			"0 0 3 15 6 2",
 		},
 		{
 			"days",
 			func(t *Task) { t.Days(time.Monday, time.Wednesday) },
-			"* * * * 1,3",
+			"0 * * * * 1,3",
 		},
-		{"weekdays", func(t *Task) { t.Weekdays() }, "* * * * 1-5"},
-		{"weekends", func(t *Task) { t.Weekends() }, "* * * * 0,6"},
+		{"weekdays", func(t *Task) { t.Weekdays() }, "0 * * * * 1-5"},
+		{"weekends", func(t *Task) { t.Weekends() }, "0 * * * * 0,6"},
 		{
 			"weekly on",
 			func(t *Task) { t.WeeklyOn(time.Monday, "08:00") },
-			"0 8 * * 1",
+			"0 0 8 * * 1",
 		},
 		{
 			"monthly on",
 			func(t *Task) { t.MonthlyOn(4, "15:00") },
-			"0 15 4 * *",
+			"0 0 15 4 * *",
 		},
 		{
-			"cron replaces expression",
+			"cron replaces expression with five fields",
 			func(t *Task) { t.Cron("*/10 8-17 * * MON-FRI") },
-			"*/10 8-17 * * MON-FRI",
+			"0 */10 8-17 * * MON-FRI",
+		},
+		{
+			"cron replaces expression with six fields",
+			func(t *Task) { t.Cron("30 */10 8-17 * * MON-FRI") },
+			"30 */10 8-17 * * MON-FRI",
 		},
 		{
 			"frequency changes only its field",
 			func(t *Task) { t.Cron("5 4 3 2 1").EveryFiveMinutes() },
-			"*/5 4 3 2 1",
+			"0 */5 4 3 2 1",
+		},
+		{
+			"every five minutes resets non-zero seconds",
+			func(t *Task) { t.Cron("30 5 4 3 2 1").EveryFiveMinutes() },
+			"0 */5 4 3 2 1",
+		},
+		{
+			"at resets non-zero seconds",
+			func(t *Task) { t.Cron("30 10 5 15 6 2").At("23:59") },
+			"0 59 23 15 6 2",
 		},
 		{
 			"chain frequency and weekday",
 			func(t *Task) { t.EveryFiveMinutes().Weekdays() },
-			"*/5 * * * 1-5",
+			"0 */5 * * * 1-5",
+		},
+		{
+			"weekdays preserves seconds",
+			func(t *Task) { t.Cron("30 * * * * *").Weekdays() },
+			"30 * * * * 1-5",
 		},
 	}
 	for _, tc := range cases {
@@ -391,7 +414,7 @@ func TestCheck(t *testing.T) {
 		if len(infos) != 4 {
 			t.Fatalf("len(Tasks) = %d, want 4", len(infos))
 		}
-		if infos[0].Name != "prune" || infos[0].Kind != "call" || infos[0].Expression != "0 3 * * *" ||
+		if infos[0].Name != "prune" || infos[0].Kind != "call" || infos[0].Expression != "0 0 3 * * *" ||
 			infos[0].Timezone != "Asia/Shanghai" || infos[0].Timeout != time.Minute ||
 			infos[0].Mode != "async" || infos[0].Queue != "" {
 			t.Fatalf("call info = %+v", infos[0])
@@ -399,7 +422,7 @@ func TestCheck(t *testing.T) {
 		if len(infos[0].Environments) != 2 || infos[0].Environments[0] != "production" {
 			t.Fatalf("call environments = %v", infos[0].Environments)
 		}
-		if infos[1].Name != "echo" || infos[1].Kind != "exec" || infos[1].Expression != "*/5 * * * *" ||
+		if infos[1].Name != "echo" || infos[1].Kind != "exec" || infos[1].Expression != "0 */5 * * * *" ||
 			infos[1].Timeout != 5*time.Second || infos[1].Mode != "sync" ||
 			infos[1].Command != "echo" || len(infos[1].Args) != 2 || infos[1].Args[0] != "hi" {
 			t.Fatalf("exec info = %+v", infos[1])
@@ -462,7 +485,10 @@ func TestCheck(t *testing.T) {
 			configure func(*Task)
 			want      string
 		}{
-			{"wrong field count", func(t *Task) { t.Cron("bad") }, "5 fields"},
+			{"wrong field count", func(t *Task) { t.Cron("bad") }, "5 or 6 fields"},
+			{"out of range second", func(t *Task) { t.Cron("60 * * * * *") }, "second"},
+			{"invalid every seconds high", func(t *Task) { t.EverySeconds(60) }, "second step"},
+			{"invalid every seconds low", func(t *Task) { t.EverySeconds(0) }, "second step"},
 			{"out of range minute", func(t *Task) { t.Cron("61 * * * *") }, "minute"},
 			{"invalid hourly at high", func(t *Task) { t.HourlyAt(60) }, "minute"},
 			{"invalid hourly at low", func(t *Task) { t.HourlyAt(-1) }, "minute"},
@@ -632,7 +658,7 @@ func TestCheck(t *testing.T) {
 		assertErrorContains(t, err,
 			"task name must not be empty",
 			"call function must not be nil",
-			"5 fields",
+			"5 or 6 fields",
 			"exec program must not be empty",
 		)
 		if count := strings.Count(err.Error(), "schedule: task"); count < 3 {

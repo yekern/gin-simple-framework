@@ -68,15 +68,16 @@ my-app/
 |---|---|---|
 | HTTP 服务 | `./myapp` 或 `./myapp serve` | 无参数默认 `serve`；监听 `HTTP_HOST` + `HTTP_PORT`（默认 `:8080`），收到 `SIGINT/SIGTERM` 后优雅停机；可水平扩容 |
 | 队列 worker | `./myapp queue:work --queue=high,default` | 支持 `--once`、`--tries`、`--timeout`、`--backoff`、`--sleep`；可启动多个进程；HTTP 进程只 `Dispatch` 不消费 |
-| 定时任务（生产） | crontab：`* * * * * cd /srv/myapp && ./myapp schedule:run >> /dev/null 2>&1` | 每分钟一次进程；多实例依赖 `schedule` 的 Redis 抢锁 |
-| 定时任务（本地） | `./myapp schedule:work` | 按分钟循环，仅开发用 |
+| 定时任务（生产，分钟级） | crontab：`* * * * * cd /srv/myapp && ./myapp schedule:run >> /dev/null 2>&1` | 每分钟一次进程（需在秒 0 内完成时间采样，启动延迟跨过第 0 秒会跳过该分钟）；多实例依赖 `schedule` 的 Redis 抢锁 |
+| 定时任务（生产，秒级） | `./myapp schedule:work` | 长驻进程按整秒循环，单 tick 任务失败记录日志后继续；多实例依赖 `schedule` 的 Redis 抢锁（或使用支持秒字段的外部 cron 每秒调用 `schedule:run`） |
+| 定时任务（本地） | `./myapp schedule:work` | 按整秒循环 |
 | 数据库迁移 | `./myapp db:migrate`、`db:migrate:rollback`、`db:migrate:status` | 发布步骤执行一次（单实例），不随 HTTP 自动执行 |
 | 数据填充 | `./myapp db:seed`、`./myapp db:seed users` | 全部按 `seeders.All()` 顺序，或只跑指定 `Name()` |
 | 自定义命令 | `./myapp user:count` | `Options.Commands` 注册的命令 |
 | 路由列表 | `./myapp route:list`（可选 `--path`/`--name`/`--method`） | 由 `console/commands.RouteList` 提供；触发 `Engine.Build()`，路由冲突在此时报错 |
 | 帮助 / 版本 | `./myapp list`、`./myapp help db:seed`、`./myapp --version` | 由 `console` 提供 |
 
-部署：**一个二进制、一份镜像**，不同 Deployment/容器用不同 command 启动即可（web=`./myapp`，worker=`./myapp queue:work ...`，cron=`./myapp schedule:run`）；迁移和种子不放进 HTTP 启动流程；worker / schedule 各自独立伸缩。不需要为每种角色编译不同二进制。
+部署：**一个二进制、一份镜像**，不同 Deployment/容器用不同 command 启动即可（web=`./myapp`，worker=`./myapp queue:work ...`，分钟级定时任务=`./myapp schedule:run`，秒级定时任务=`./myapp schedule:work`）；迁移和种子不放进 HTTP 启动流程；worker / schedule 各自独立伸缩。不需要为每种角色编译不同二进制。
 
 ## 装配：框架 `app` 包（`Options` + `App`）
 
@@ -149,7 +150,7 @@ func registerSchedule(s *schedule.Schedule, _ *app.App) {
 	s.Call("heartbeat", func(ctx context.Context) error {
 		logging.From(ctx).Info("心跳")
 		return nil
-	}).EveryMinute()
+	}).EverySecond()
 }
 
 func registerQueueEvents(q *queue.Queue) *queue.Queue {
@@ -458,7 +459,7 @@ JWT_SECRET=change-me-to-a-long-random-secret-at-least-32-bytes
 3. 除 WebSocket Hub 外，`New` 内打开的每个资源都登记 `closer`；Hub 不登记进 `OnClose`，由关闭逻辑最先关闭。失败路径先关闭 WebSocket Hub（等待在途 handler），再按已登记关闭栈逆序关闭；成功后由 `Run` 的 `defer app.Close()` 同样先关 Hub 再逆序关闭；
 4. `serve`：`consolecommands.HTTPServe` 调 `web.Server.Run(ctx)`，收到信号/ctx 取消后停止接收新请求、等待在途请求（≤ `HTTP_SHUTDOWN_TIMEOUT`），返回后 `Run` 先关闭 WebSocket Hub（等待在途 handler ≤ `WEBSOCKET_SHUTDOWN_TIMEOUT`），再关闭已启用的 DB/Redis/文件系统与日志；
 5. `queue:work`：`QueueWork` 调 `Worker.Run(ctx)`，ctx 取消后不再领取新任务；在途 job 使用与 worker 取消解耦的上下文（保留自身 timeout）完成并 settle 后退出，settle 不受取消影响；
-6. `schedule:run` / `schedule:work`：`ScheduleRun`/`ScheduleWork` 执行当前分钟到期任务，ctx 取消退出；
+6. `schedule:run` / `schedule:work`：`ScheduleRun` 执行当前秒到期任务，任务失败返回非 0；`ScheduleWork` 按整秒循环执行到期任务，单 tick 任务/钩子错误记录日志后继续下一整秒，`Check` 失败或 ctx 取消退出；
 7. 命令退出码统一由 `console.Run` 映射；库和业务代码不 `os.Exit`，只有 `main` 退出；
 8. 日志 `component`：`http`、`gorm`、`redis`、`cache`、`queue`、`schedule`、`filesystem`、`console`；全部写同一个 logger 输出（`auth` 不内置日志；console 只把 logger 放入 context，不记录错误/不 recover panic）。
 
@@ -512,7 +513,7 @@ examples/app/
 
 - 不提供通用 DI 容器/服务提供者/自动扫描/反射注册/全局单例；框架 `app` 包是显式的 composition root，`Options` 是唯一的装配清单；
 - 装配归框架 `app` 包：基础模块之间互不依赖，`app` 是唯一的组合层（模块不 import `app`）；生成项目不复制 `internal/application`，也不保留兼容 shim；自定义服务挂 `Package` 实例、经闭包注入，不往 `App` 加字段；确需自定义装配可自行包装 `app.New`/`app.Run`；
-- 不做单二进制“全模式一次启动”：默认一个进程一个角色（`serve` / `queue:work` / `schedule:run`）；worker 和调度不随 HTTP 启动（需要本地同时跑可起多个进程或用进程管理器）；
+- 不做单二进制“全模式一次启动”：默认一个进程一个角色（`serve` / `queue:work` / `schedule:run` / `schedule:work`）；worker 和调度不随 HTTP 启动（需要本地同时跑可起多个进程或用进程管理器）；
 - 可选模块按 `Options.Modules` 显式启用：未启用时不读对应配置、不连接、不注册相关内置命令、`App` 字段为 nil（`Modules` 零值时 `Cache`/`Filesystem` 也为 nil）；核心与 `Modules` 零值时 `./app --help`/`list` 无需外部服务；已启用模块只在 `New` 做配置/装配校验（配置错误、驱动依赖缺失等），mysql/postgres 与 Redis 不建立外部连接，因此启用这些模块时 `--help`/`list` 只要求配置合法，不要求服务可达；连接不可达/认证失败在首次实际使用时报错（SQLite 仍由驱动在 `database.Open` 初始化，见 [database.md](database.md)）；
 - 热重载不在本骨架范围；新项目脚手架见 [scaffold.md](scaffold.md)（默认完整版模板 = 本示例的非测试文件 + `.gitignore`，`--mini` 为最小可运行骨架），业务文件用 `gsf make <kind>` 生成（见 [make.md](make.md)）；两者都不改变本骨架与 `Options` 装配；
 - 不内置 Dockerfile/docker-compose/systemd/K8s 清单、CI 配置、部署脚本；文档只给同一镜像不同 command 的部署方式；
@@ -523,7 +524,7 @@ examples/app/
 
 | 场景 | 预期 | 验证 |
 |---|---|---|
-| 单二进制角色 | `go build -o app ./cmd/app` 后，`./app` / `./app serve` 启动 HTTP；`./app queue:work --once` 消费一个任务；`./app schedule:run` 执行当前分钟到期任务；`./app db:migrate` 建表；`./app user:count` 输出记录数；以上均来自同一个二进制 | `go test ./examples/app -run TestSingleBinaryRoles`（逐子命令断言输出/退出码） |
+| 单二进制角色 | `go build -o app ./cmd/app` 后，`./app` / `./app serve` 启动 HTTP；`./app queue:work --once` 消费一个任务；`./app schedule:run` 执行当前秒到期任务；`./app db:migrate` 建表；`./app user:count` 输出记录数；以上均来自同一个二进制 | `go test ./examples/app -run '^(TestSingleBinaryRoles\|TestScheduleCommands)$'`（逐子命令断言输出/退出码） |
 | 默认命令 | 不带参数等同 `serve`；`./app --help`、`./app list`、`./app help db:seed`、`./app --version` 正常；未知命令退出 2 | `go test ./examples/app -run TestDefaultCommands` |
 | Options 装配 | `main.go` 只声明 Options；框架 `app.New` 一次完成 logger/i18n/validation/schedule/web/console 核心装配，并按 `Options.Modules` 显式装配启用的 db/redis/cache/queue/filesystem/apidoc/websocket；新增一个 job/command/seeder/schedule 只需加列表项或 Options 字段，不改 `main` 流程 | `go test ./app -run TestOptionsWiring` |
 | 无外部依赖的简单 API | `Modules` 零值时只提供 `APP_*`/`LOG_*`/`HTTP_*` 配置即可启动 `serve` 并响应 `/ping`；不读 `DB_*`/`REDIS_*`/`QUEUE_*`/`JWT_*`，不连接任何外部服务；`App.DB/Redis/Cache/Queue/Filesystem` 全为 nil；`--help` 列出 `serve`/`route:list`/`schedule:run`/`schedule:work`，不含 `db:*`/`queue:work`/`docs:generate` 命令 | `go test ./examples/app -run TestSimpleAPIHelp` / 不设 DB/Redis/QUEUE 环境变量集成测试 |
@@ -537,7 +538,7 @@ examples/app/
 | 优雅停机 | `SIGINT/SIGTERM` 后不再接新请求、等待在途请求（≤ `HTTP_SHUTDOWN_TIMEOUT`）、返回后先关闭 WebSocket Hub（等待在途 handler），再关闭 DB/Redis/文件系统/日志 | `go test ./web -run TestServer`、`go test ./examples/app -run TestShutdown`、`go test ./app -run TestCloseWebSocketBeforePackages` |
 | 数据库迁移/填充 | `./app db:migrate` 建表并记录 `schema_migrations`；重复执行无副作用；`./app db:seed` 全部执行；`./app db:seed users` 只跑一个；`./app db:migrate:status` 输出状态表 | `go test ./database -run TestSchemaMigration`、`go test ./examples/app -run TestDBCommands`（sqlite 临时库） |
 | 队列 worker | `./app queue:work --once` 消费一个任务并打印结果；`./app queue:work --queue=high,default` 阻塞消费；`SendWelcomeEmail.Handle` 被调用；`QueueEvents` 注册的回调触发；ctx 取消后不再领取新任务，在途 job 按自身 timeout 完成并 settle 后退出；传了 `Jobs`/`QueueEvents` 但未启用 `Modules.Queue`、传了 `Seeders` 但未启用 `Modules.Database` 时 `New` 报错 | `go test ./queue -run '^(TestWorker\|TestWorkerGracefulShutdown)$'`、`go test ./app -run '^(TestModulesAssembly\|TestPackages)$'` |
-| 定时任务 | `./app schedule:run` 执行到期任务；`./app schedule:work` 按分钟循环且取消后退出；多实例共享同一 Redis Locker 时同一任务同一分钟只执行一次 | `go test ./schedule -run TestMinuteClaim`、`go test ./examples/app -run TestScheduleCommands` |
+| 定时任务 | `./app schedule:run` 执行当前秒到期任务；`./app schedule:work` 按整秒循环、单 tick 任务错误记录后继续、取消后退出；多实例共享同一 Redis Locker 时同一任务同一秒只执行一次 | `go test ./schedule -run TestSecondClaim`、`go test ./console/commands -run TestSchedule`、`go test ./examples/app -run TestScheduleCommands` |
 | 资源关闭 | 命令返回/停机后 WebSocket Hub（等待在途 handler）、DB、Redis、文件系统、日志文件均关闭；`Close` 先关 Hub 再逆序关闭 Packages/Configure 登记资源与 DB/Redis/Filesystem；`New` 失败路径同序且无泄漏；`Close` 幂等；`os.Exit` 不跳过 `Run` 内的关闭 | `go test ./app -run '^(TestClose\|TestCloseWebSocketBeforePackages)$'` |
 | 最小化配置 | `examples/app/.env.example` 只包含 `APP_NAME`/`APP_ENV`/`APP_DEBUG`/`DB_DRIVER`/`QUEUE_DRIVER`/`CACHE_DRIVER`/`JWT_SECRET` 等最小项，其余配置默认值生效；文档索引可查全部可选键；示例在最小 `.env`（SQLite，无 Redis）下可启动 | `go test ./examples/app -run TestMinimalConfig` |
 

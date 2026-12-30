@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// cronExpr is a parsed five-field cron expression. Each field is a bit set of
+// cronExpr is a parsed six-field cron expression. Each field is a bit set of
 // the values it matches.
 type cronExpr struct {
-	minute, hour, day, month, weekday uint64
+	second, minute, hour, day, month, weekday uint64
 	// anyDay and anyWeekday record a raw "*" field. When both the day-of-month
 	// and day-of-week fields are restricted, matching either one is enough.
 	anyDay, anyWeekday bool
@@ -22,7 +22,8 @@ type cronField struct {
 	names    []string
 }
 
-var cronFields = [5]cronField{
+var cronFields = [6]cronField{
+	{name: "second", min: 0, max: 59},
 	{name: "minute", min: 0, max: 59},
 	{name: "hour", min: 0, max: 23},
 	{name: "day of the month", min: 1, max: 31},
@@ -30,12 +31,19 @@ var cronFields = [5]cronField{
 	{name: "day of the week", min: 0, max: 7, names: []string{"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"}},
 }
 
+// splitCronFields returns the six fields of a cron expression. A five-field
+// expression (minute hour day month weekday) is accepted for compatibility and
+// gets an implicit "0" second field.
 func splitCronFields(text string) ([]string, error) {
 	parts := strings.Fields(text)
-	if len(parts) != 5 {
-		return nil, fmt.Errorf("cron expression %q must have 5 fields, got %d", text, len(parts))
+	switch len(parts) {
+	case 5:
+		return append([]string{"0"}, parts...), nil
+	case 6:
+		return parts, nil
+	default:
+		return nil, fmt.Errorf("cron expression %q must have 5 or 6 fields, got %d", text, len(parts))
 	}
-	return parts, nil
 }
 
 func parseCron(text string) (cronExpr, error) {
@@ -45,7 +53,7 @@ func parseCron(text string) (cronExpr, error) {
 	}
 
 	var expr cronExpr
-	sets := [5]*uint64{&expr.minute, &expr.hour, &expr.day, &expr.month, &expr.weekday}
+	sets := [6]*uint64{&expr.second, &expr.minute, &expr.hour, &expr.day, &expr.month, &expr.weekday}
 	for i, part := range parts {
 		set, err := cronFields[i].parse(part)
 		if err != nil {
@@ -57,8 +65,8 @@ func parseCron(text string) (cronExpr, error) {
 	if expr.weekday&(1<<7) != 0 {
 		expr.weekday |= 1
 	}
-	expr.anyDay = parts[2] == "*"
-	expr.anyWeekday = parts[4] == "*"
+	expr.anyDay = parts[3] == "*"
+	expr.anyWeekday = parts[5] == "*"
 	return expr, nil
 }
 
@@ -131,9 +139,9 @@ func cronHas(set uint64, value int) bool {
 	return set&(1<<uint(value)) != 0
 }
 
-// matches reports whether the expression runs in the minute t falls in.
+// matches reports whether the expression runs in the second t falls in.
 func (e cronExpr) matches(t time.Time) bool {
-	if !cronHas(e.minute, t.Minute()) || !cronHas(e.hour, t.Hour()) || !cronHas(e.month, int(t.Month())) {
+	if !cronHas(e.second, t.Second()) || !cronHas(e.minute, t.Minute()) || !cronHas(e.hour, t.Hour()) || !cronHas(e.month, int(t.Month())) {
 		return false
 	}
 	dayOK := cronHas(e.day, t.Day())

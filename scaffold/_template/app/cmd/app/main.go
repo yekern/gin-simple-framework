@@ -78,5 +78,5 @@ func registerSchedule(s *schedule.Schedule, _ *app.App) {
 	s.Call("heartbeat", func(ctx context.Context) error {
 		logging.From(ctx).Info("心跳")
 		return nil
-	}).EveryMinute()
+	}).EverySecond()
 }

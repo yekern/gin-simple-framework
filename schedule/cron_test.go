@@ -15,9 +15,45 @@ func TestCron(t *testing.T) {
 			want bool
 		}{
 			{
-				name: "wildcard",
+				name: "five-field wildcard matches second zero",
 				expr: "* * * * *",
 				at:   time.Date(2026, 1, 1, 12, 34, 0, 0, time.UTC),
+				want: true,
+			},
+			{
+				name: "five-field wildcard does not match other seconds",
+				expr: "* * * * *",
+				at:   time.Date(2026, 1, 1, 12, 34, 1, 0, time.UTC),
+				want: false,
+			},
+			{
+				name: "six-field second match",
+				expr: "30 * * * * *",
+				at:   time.Date(2026, 1, 1, 12, 34, 30, 0, time.UTC),
+				want: true,
+			},
+			{
+				name: "six-field second mismatch",
+				expr: "30 * * * * *",
+				at:   time.Date(2026, 1, 1, 12, 34, 31, 0, time.UTC),
+				want: false,
+			},
+			{
+				name: "six-field second step match",
+				expr: "*/15 10 10 * * *",
+				at:   time.Date(2026, 1, 1, 10, 10, 45, 0, time.UTC),
+				want: true,
+			},
+			{
+				name: "six-field second step mismatch",
+				expr: "*/15 10 10 * * *",
+				at:   time.Date(2026, 1, 1, 10, 10, 46, 0, time.UTC),
+				want: false,
+			},
+			{
+				name: "six-field day fields restricted match day of month",
+				expr: "0 0 0 15 * 1",
+				at:   time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC),
 				want: true,
 			},
 			{
@@ -170,7 +206,10 @@ func TestCron(t *testing.T) {
 		invalid := []string{
 			"",
 			"* * * *",
-			"* * * * * *",
+			"* * * * * * *",
+			"60 * * * * *",
+			"*/0 * * * * *",
+			"* * * * * 8",
 			"60 * * * *",
 			"* 24 * * *",
 			"* * 0 * *",

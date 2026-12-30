@@ -133,7 +133,7 @@ go run ./cmd/app --version
 
 ```bash
 go run ./cmd/app queue:work          # 队列 Worker
-go run ./cmd/app schedule:run        # 执行当前分钟到期任务
+go run ./cmd/app schedule:run        # 执行当前秒到期任务
 ```
 
 ### 3. 构建可执行文件
@@ -220,7 +220,7 @@ gsf build --version v1.2.3 -o dist/myapp    # 显式版本与输出路径（-o �
 
 - **一个二进制、一份镜像**：web 用 `./my-app` 或 `./my-app serve`，worker 用 `./my-app queue:work`，cron 用 `./my-app schedule:run`；不需要为每种角色编译不同二进制。
 - **迁移不随 HTTP 启动**：发布时单独执行一次 `db:migrate`（及按需 `db:seed`）。
-- **定时任务**：生产用 crontab 每分钟执行 `./my-app schedule:run`；多实例依赖 `schedule` 的 Redis 抢锁；`schedule:work` 仅本地开发循环使用。
+- **定时任务**：分钟级任务用 crontab 每分钟执行 `./my-app schedule:run`；秒级任务用长驻 `./my-app schedule:work` 按整秒循环（或支持秒字段的外部 cron 每秒调用 `schedule:run`）；多实例依赖 `schedule` 的 Redis 抢锁。
 - **共享状态**：默认 SQLite 是本地文件；多实例部署使用 MySQL / PostgreSQL（`DB_DRIVER=mysql` 或 `postgres`），缓存/队列按需切换 `redis` 或 `database` 驱动，并同时启用对应 `Options.Modules`（`Redis` / `Database`）。
 - **生产安全**：`APP_DEBUG=false` 关闭调试输出（gin 模式/错误详情、GORM SQL、Redis debug）；`LOG_LEVEL` 独立控制最低日志级别。
 
@@ -259,7 +259,7 @@ gsf build --version v1.2.3 -o dist/myapp    # 显式版本与输出路径（-o �
 |---|---|
 | `serve` | 启动 HTTP 服务；无参数默认即 `serve`，收到 `SIGINT/SIGTERM` 优雅停机 |
 | `queue:work [--queue=high,default] [--once] [--tries N] [--timeout D] [--backoff D] [--sleep D]` | 消费队列任务；可多进程运行 |
-| `schedule:run` / `schedule:work` | 执行当前分钟到期任务（生产 crontab）/ 按分钟循环（仅开发） |
+| `schedule:run` / `schedule:work` | 执行当前秒到期任务（生产 cron 每分钟触发分钟级任务）/ 按整秒循环（秒级任务长驻运行器） |
 | `db:migrate` / `db:migrate:rollback` / `db:migrate:status` | 数据库迁移执行、回滚、状态 |
 | `db:seed [name]` | 按 `seeders.All()` 顺序填充，或只运行指定 seeder |
 | `route:list [--path ...] [--name ...] [--method ...]` | 列出路由（触发 `Engine.Build()`，路由冲突在此报错） |
@@ -279,7 +279,7 @@ gsf build --version v1.2.3 -o dist/myapp    # 显式版本与输出路径（-o �
 | [`docs/scaffold.md`](docs/scaffold.md) | `gsf new` 双模板、文件计数与生成规则 |
 | [`docs/make.md`](docs/make.md) | `gsf make` 11 类生成器、子包路径与注册提示 |
 | [`docs/build.md`](docs/build.md) | `gsf build` 参数、产物命名、版本注入与错误契约 |
-| [`docs/archive/tasks-completed.md`](docs/archive/tasks-completed.md) | 阶段 0–41（T01–T186、T202、T203、T204、T205、T206–T209）已完成任务归档 |
+| [`docs/archive/tasks-completed.md`](docs/archive/tasks-completed.md) | 阶段 0–42（T01–T186、T202–T209、T210–T213）已完成任务归档 |
 
 ## 开源组件与许可证
 

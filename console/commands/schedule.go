@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/yekern/gin-simple-framework/console"
+	"github.com/yekern/gin-simple-framework/logging"
 	"github.com/yekern/gin-simple-framework/schedule"
 )
 
@@ -20,7 +21,7 @@ func ScheduleRun(s *schedule.Schedule) console.Command {
 
 func (c *scheduleRunCommand) Name() string { return "schedule:run" }
 
-func (c *scheduleRunCommand) Description() string { return "执行当前分钟到期的定时任务" }
+func (c *scheduleRunCommand) Description() string { return "执行当前秒到期的定时任务" }
 
 func (c *scheduleRunCommand) Run(ctx context.Context, _ *console.Context) error {
 	if c.s == nil {
@@ -37,7 +38,7 @@ type scheduleWorkCommand struct {
 }
 
 // ScheduleWork returns the schedule:work command that runs due tasks at each
-// whole minute until ctx is canceled.
+// whole second until ctx is canceled.
 func ScheduleWork(s *schedule.Schedule) console.Command {
 	return &scheduleWorkCommand{s: s}
 }
@@ -45,16 +46,16 @@ func ScheduleWork(s *schedule.Schedule) console.Command {
 func (c *scheduleWorkCommand) Name() string { return "schedule:work" }
 
 func (c *scheduleWorkCommand) Description() string {
-	return "每分钟循环执行定时任务（仅本地开发）"
+	return "按整秒循环执行到期定时任务（长驻运行器）"
 }
 
-// Test seams for deterministic minute alignment.
+// Test seams for deterministic second alignment.
 var (
 	scheduleWorkNow  = time.Now
-	scheduleWorkWait = waitUntilNextMinute
+	scheduleWorkWait = waitUntilNextSecond
 )
 
-func waitUntilNextMinute(ctx context.Context, target time.Time) bool {
+func waitUntilNextSecond(ctx context.Context, target time.Time) bool {
 	timer := time.NewTimer(time.Until(target))
 	defer timer.Stop()
 	select {
@@ -74,7 +75,7 @@ func (c *scheduleWorkCommand) Run(ctx context.Context, _ *console.Context) error
 	}
 	for {
 		now := scheduleWorkNow()
-		next := now.Truncate(time.Minute).Add(time.Minute)
+		next := now.Truncate(time.Second).Add(time.Second)
 		if !scheduleWorkWait(ctx, next) {
 			return nil
 		}
@@ -82,7 +83,12 @@ func (c *scheduleWorkCommand) Run(ctx context.Context, _ *console.Context) error
 			return nil
 		}
 		if err := c.s.Run(ctx); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return nil
+			}
+			// Task errors are already logged per task by the schedule package;
+			// log the tick summary and keep the long-running loop alive.
+			logging.From(ctx).Error("schedule:work tick failed", "err", err)
 		}
 	}
 }

@@ -3,7 +3,7 @@
 //	./app                  启动 HTTP（等同 ./app serve）
 //	./app serve            启动 HTTP
 //	./app route:list       列出路由
-//	./app schedule:run     执行当前分钟到期任务
+//	./app schedule:run     执行当前秒到期任务
 package main
 
 import (

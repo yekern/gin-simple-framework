@@ -200,7 +200,57 @@ func TestRun(t *testing.T) {
 		}
 	})
 
-	t.Run("same minute repeats and missed minutes are not replayed", func(t *testing.T) {
+	t.Run("second precision matching", func(t *testing.T) {
+		s := mustSchedule(t, runConfig(nil))
+		everySecond, everyMinute, cronSecond := 0, 0, 0
+		s.Call("every-second", func(context.Context) error { everySecond++; return nil }).EverySecond()
+		s.Call("every-minute", func(context.Context) error { everyMinute++; return nil }).EveryMinute()
+		s.Call("cron-second", func(context.Context) error { cronSecond++; return nil }).Cron("30 * * * * *")
+
+		at17 := time.Date(2026, 6, 15, 10, 30, 17, 0, time.UTC)
+		if err := s.RunAt(context.Background(), at17); err != nil {
+			t.Fatalf("RunAt second 17: %v", err)
+		}
+		if everySecond != 1 || everyMinute != 0 || cronSecond != 0 {
+			t.Fatalf("at second 17: everySecond=%d everyMinute=%d cronSecond=%d, want 1/0/0", everySecond, everyMinute, cronSecond)
+		}
+
+		at30 := time.Date(2026, 6, 15, 10, 30, 30, 0, time.UTC)
+		if err := s.RunAt(context.Background(), at30); err != nil {
+			t.Fatalf("RunAt second 30: %v", err)
+		}
+		if everySecond != 2 || everyMinute != 0 || cronSecond != 1 {
+			t.Fatalf("at second 30: everySecond=%d everyMinute=%d cronSecond=%d, want 2/0/1", everySecond, everyMinute, cronSecond)
+		}
+
+		if err := s.RunAt(context.Background(), runFixedNow); err != nil {
+			t.Fatalf("RunAt second 0: %v", err)
+		}
+		if everySecond != 3 || everyMinute != 1 || cronSecond != 1 {
+			t.Fatalf("at second 0: everySecond=%d everyMinute=%d cronSecond=%d, want 3/1/1", everySecond, everyMinute, cronSecond)
+		}
+	})
+
+	t.Run("five-field cron runs only at second zero", func(t *testing.T) {
+		s := mustSchedule(t, runConfig(nil))
+		runs := 0
+		s.Call("five", func(context.Context) error { runs++; return nil }).Cron("15 10 * * *")
+
+		if err := s.RunAt(context.Background(), time.Date(2026, 6, 15, 10, 15, 0, 0, time.UTC)); err != nil {
+			t.Fatalf("RunAt second 0: %v", err)
+		}
+		if runs != 1 {
+			t.Fatalf("runs at second 0 = %d, want 1", runs)
+		}
+		if err := s.RunAt(context.Background(), time.Date(2026, 6, 15, 10, 15, 1, 0, time.UTC)); err != nil {
+			t.Fatalf("RunAt second 1: %v", err)
+		}
+		if runs != 1 {
+			t.Fatalf("runs at second 1 = %d, want 1", runs)
+		}
+	})
+
+	t.Run("same instant repeats and missed ticks are not replayed", func(t *testing.T) {
 		s := mustSchedule(t, runConfig(nil))
 		count := 0
 		s.Call("every", func(context.Context) error { count++; return nil }).EveryMinute()
@@ -959,7 +1009,7 @@ func TestHooks(t *testing.T) {
 			t.Fatalf("Result = %+v, want success", afterResult)
 		}
 		if afterResult.Task.Name != "hook-ok" || afterResult.Task.Kind != "call" ||
-			afterResult.Task.Expression != "* * * * *" || afterResult.Task.Timezone != "UTC" {
+			afterResult.Task.Expression != "0 * * * * *" || afterResult.Task.Timezone != "UTC" {
 			t.Fatalf("Result.Task = %+v", afterResult.Task)
 		}
 		if afterResult.StartedAt.IsZero() || afterResult.Duration <= 0 {
@@ -1338,7 +1388,7 @@ func TestTimezone(t *testing.T) {
 		if ran != 1 {
 			t.Fatalf("ran = %d, want 1", ran)
 		}
-		if got.Task.Timezone != "Asia/Shanghai" || got.Task.Expression != "0 3 * * *" {
+		if got.Task.Timezone != "Asia/Shanghai" || got.Task.Expression != "0 0 3 * * *" {
 			t.Fatalf("Result.Task = %+v", got.Task)
 		}
 
@@ -1367,7 +1417,7 @@ func TestTimezone(t *testing.T) {
 		if ran != 1 {
 			t.Fatalf("ran = %d, want 1", ran)
 		}
-		if got.Task.Timezone != "UTC" || got.Task.Expression != "0 19 * * *" {
+		if got.Task.Timezone != "UTC" || got.Task.Expression != "0 0 19 * * *" {
 			t.Fatalf("Result.Task = %+v", got.Task)
 		}
 	})

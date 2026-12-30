@@ -42,7 +42,7 @@ go test -count=1 -v . ./internal/routes -run '^Test'
 ./myapp                       # 默认 serve（等同 ./myapp serve）
 ./myapp serve                 # HTTP 服务
 ./myapp queue:work --once     # 队列 Worker
-./myapp schedule:run          # 当前分钟到期任务
+./myapp schedule:run          # 当前秒到期任务
 ./myapp db:migrate            # 数据库迁移
 ./myapp db:seed [name]        # 数据填充
 ./myapp user:count            # 业务自定义命令
@@ -163,8 +163,8 @@ type CommandPackage interface {
 |---|---|---|
 | HTTP 服务 | `./myapp` 或 `./myapp serve` | 不带参数默认 `serve`，收到 `SIGINT`/`SIGTERM` 优雅停机 |
 | 队列 Worker | `./myapp queue:work --queue=high,default` | 支持 `--once`、`--tries`、`--timeout`、`--backoff`、`--sleep` |
-| 定时任务（生产） | `./myapp schedule:run` | 由系统 cron 每分钟执行一次 |
-| 定时任务（本地） | `./myapp schedule:work` | 按分钟循环，仅开发使用 |
+| 定时任务（分钟级） | `./myapp schedule:run` | 由系统 cron 每分钟第 0 秒执行一次 |
+| 定时任务（秒级/本地） | `./myapp schedule:work` | 按整秒循环；秒级任务的长驻运行器，也可本地开发使用 |
 | 数据库命令 | `./myapp db:migrate`、`db:migrate:rollback`、`db:migrate:status`、`db:seed [name]` | 随 `Modules.Database` 启用注册 |
 | 业务命令 | `./myapp user:count` | `Options.Commands` 注册的自定义命令 |
 | 路由列表 | `./myapp route:list` | 支持 `--path`/`--name`/`--method` |

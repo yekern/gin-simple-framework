@@ -1,17 +1,17 @@
 # schedule 使用手册
 
-> 状态：已实现｜日期：2026-12-24
+> 状态：已实现｜日期：2026-12-30
 > 示例：`examples/schedule/`
 > 设计文档：[docs/schedule.md](../schedule.md)｜[docs/queue.md](../queue.md)｜[docs/app.md](../app.md)｜配置参考：[configuration.md](../configuration.md)
 
 ## 能做什么
 
 - 用 `schedule.Schedule` 注册定时任务：`Call`（Go 函数）、`Job`（派发队列任务）、`Exec`（外部程序，不经过 shell）；
-- 用 5 段 cron 或常用频率方法（每分钟/每 5 分钟/每日/每周/每月）定义执行时间，并叠加时区与约束（`Weekdays`、`Between`、`Environments`、`When`、`Skip`）；
+- 用 6 段 cron（`秒 分 时 日 月 周`，5 段兼容等价于秒=0）或常用频率方法（每秒/每 N 秒/每分钟/每 5 分钟/每日/每周/每月）定义执行时间，并叠加时区与约束（`Weekdays`、`Between`、`Environments`、`When`、`Skip`）；
 - 支持任务超时、`Before`/`After`/`OnSuccess`/`OnFailure` 钩子与 panic 恢复；
 - 默认并发执行到期任务（`.Async()`），也可标记 `.Sync()` 作为顺序屏障；`Run` 等待全部到期任务和钩子结束；
-- 配置共享 `Locker` 后按「任务+分钟」多实例抢占，并用 `WithoutOverlapping*` 防止长任务跨分钟重叠；
-- 在单二进制应用中由 `schedule:run` 每分钟执行一次（开发用 `schedule:work`）。
+- 配置共享 `Locker` 后按「任务+秒」多实例抢占，并用 `WithoutOverlapping*` 防止长任务跨秒重叠；
+- 分钟级任务由 `schedule:run` 每分钟触发一次，秒级任务由 `schedule:work` 按整秒循环（或支持秒字段的外部 cron 每秒调用 `schedule:run`）。
 
 完整配置键、默认值、cron 语法与锁语义见 [docs/schedule.md](../schedule.md)，本页不重复维护配置表。
 
@@ -19,7 +19,7 @@
 
 - Go 1.27.3 及以上；`Call`/`Exec` 任务不需要外部服务。
 - 默认无需必填配置；最小 `.env` 见 [`examples/schedule/.env.example`](../../examples/schedule/.env.example)（可覆盖 `APP_TIMEZONE`、`APP_ENV`、`SCHEDULE_*`）。
-- 多实例部署的分钟抢占与 `WithoutOverlapping` 需要共享 `Locker`（内置 `schedule.NewRedisLocker(rdb)` 复用 Redis 连接）；示例默认单实例运行、不注入 `Locker` 与 `Queue`。
+- 多实例部署的秒抢占与 `WithoutOverlapping` 需要共享 `Locker`（内置 `schedule.NewRedisLocker(rdb)` 复用 Redis 连接）；示例默认单实例运行、不注入 `Locker` 与 `Queue`。
 
 ```bash
 cd examples/schedule
@@ -35,7 +35,7 @@ go run .
 rm .env
 ```
 
-示例直接调用 `s.Run(ctx)` 模拟一次 `schedule:run`。每次都会运行 `EveryMinute` 的 `echo` 与 `sync-marker` 任务；预期输出含以下内容且无 `level=ERROR`（若当前时间命中 `sync-invoices` 的约束，还会额外输出同步账单日志）：
+示例调用 `s.RunAt(ctx, time.Now().Truncate(time.Minute))`，以当前分钟第 0 秒模拟一次到期调用。每次都会运行 `EveryMinute` 的 `echo`/`sync-marker` 与 `EverySeconds(5)` 的 `heartbeat-seconds`（第 0 秒命中 5 的倍数）任务；预期输出含以下内容且无 `level=ERROR`（若当前时间命中 `sync-invoices` 的约束，还会额外输出同步账单日志）：
 
 ```text
 time=... level=INFO msg="schedule task started" component=schedule task=sync-marker
@@ -43,6 +43,9 @@ time=... level=INFO msg=同步任务执行 component=schedule task=sync-marker
 time=... level=INFO msg="schedule task succeeded" component=schedule task=sync-marker duration=...
 time=... level=INFO msg="schedule task started" component=schedule task=echo
 time=... level=INFO msg="schedule task succeeded" component=schedule task=echo duration=...
+time=... level=INFO msg="schedule task started" component=schedule task=heartbeat-seconds
+time=... level=INFO msg=秒级心跳 component=schedule task=heartbeat-seconds
+time=... level=INFO msg="schedule task succeeded" component=schedule task=heartbeat-seconds duration=...
 ```
 
 `echo` 任务的 `schedule task succeeded` 是验收断言目标，退出码为 0。
@@ -80,6 +83,12 @@ s.Call("sync-invoices", func(ctx context.Context) error {
 	Between("08:00", "17:00").
 	Timeout(2 * time.Minute)
 
+// 秒级任务：每 5 秒执行一次（等价于 Cron("*/5 * * * * *")）
+s.Call("heartbeat-seconds", func(ctx context.Context) error {
+	logging.From(ctx).Info("秒级心跳")
+	return nil
+}).EverySeconds(5)
+
 // Exec：外部程序，参数原样传递、不经过 shell；成功输出写 Config.Output，失败输出进 error
 s.Exec("echo", "scheduled task").
 	EveryMinute().
@@ -97,7 +106,7 @@ s.Exec("echo", "scheduled task").
 
 ## 功能：频率与约束
 
-常用频率方法：`EveryMinute`、`EveryFiveMinutes`、`EveryTenMinutes`、`EveryFifteenMinutes`、`EveryThirtyMinutes`、`Hourly`、`HourlyAt(min)`、`Daily`、`DailyAt("HH:MM")`、`At("HH:MM")`、`Days(weekdays...)`、`Weekdays`、`Weekends`、`WeeklyOn(day, at)`、`MonthlyOn(day, at)`；也可用 `.Cron("分 时 日 月 周")`（不支持秒字段）。
+频率方法：`EverySecond`（每秒）、`EverySeconds(n)`（n 1–59，秒数能被 n 整除时触发）、`EveryMinute`、`EveryFiveMinutes`、`EveryTenMinutes`、`EveryFifteenMinutes`、`EveryThirtyMinutes`、`Hourly`、`HourlyAt(min)`、`Daily`、`DailyAt("HH:MM")`、`At("HH:MM")`、`Days(weekdays...)`、`Weekdays`、`Weekends`、`WeeklyOn(day, at)`、`MonthlyOn(day, at)`。分钟级方法都固定秒=0（默认 `0 * * * * *`）；也可用 `.Cron("秒 分 时 日 月 周")`（6 段）或 `.Cron("分 时 日 月 周")`（5 段兼容，等价于秒=0）。`At`/`DailyAt`/`Between`/`UnlessBetween` 仍是 `HH:MM` 分钟精度，精确秒用 6 段 `Cron`。
 
 约束按以下顺序求值：
 
@@ -128,8 +137,8 @@ s.Call("sync-marker", func(ctx context.Context) error {
 
 ## 功能：多实例锁与防重叠
 
-- 配置 `Locker` 后，每个到期任务先抢「任务 + 当前分钟」锁（key 使用传入时间的 UTC 分钟，TTL 2 分钟且不释放），抢到的实例才执行，其他实例跳过（`reason=claimed`）；所有实例必须共享同一后端与 `LockPrefix`；
-- `WithoutOverlapping()` / `WithoutOverlappingFor(d)` 在执行前抢任务级重叠锁并在运行期间按 `d/2` 续租，结束后释放，防止前一分钟的长任务与下一分钟重叠；`WithoutOverlapping*` 在 `Locker == nil` 时会让 `Check` 报错；
+- 配置 `Locker` 后，每个到期任务先抢「任务 + 当前秒」锁（key 使用传入时间的 UTC 秒，TTL 2 秒且不释放），抢到的实例才执行，其他实例跳过（`reason=claimed`）；所有实例必须共享同一后端与 `LockPrefix`；
+- `WithoutOverlapping()` / `WithoutOverlappingFor(d)` 在执行前抢任务级重叠锁并在运行期间按 `d/2` 续租，结束后释放，防止跨秒长任务重叠；`WithoutOverlapping*` 在 `Locker == nil` 时会让 `Check` 报错；
 - 锁获取错误按任务失败处理（fail-closed，不执行任务）；内置只有 `schedule.NewRedisLocker(rdb)`，其他后端实现 `Locker` 接口接入；
 - 本示例为保持无外部依赖，不注入 `Locker`（单实例模拟）；多实例部署接线见示例中 `Locker` 注释与 [docs/schedule.md](../schedule.md)。
 
@@ -142,15 +151,18 @@ s.Call("sync-marker", func(ctx context.Context) error {
 
 ## 功能：运行方式与命令
 
-- 生产：系统 cron 每分钟执行一次单二进制应用的 `schedule:run`（进程内解析 env、构造 `Schedule`、`Check` 后 `Run(ctx)`）；示例直接调用 `s.Run(ctx)` 模拟一次；
-- 本地开发：可使用 `schedule:work` 按分钟循环触发（仅开发用）；
+- 分钟级任务：系统 cron 每分钟执行一次单二进制应用的 `schedule:run`（应用入口解析 env 并构造 `Schedule`；`schedule:run` 命令执行 `Check` 后 `Run(ctx)`）；cron 在每分钟第 0 秒启动进程，对应 5 段表达式与秒=0 的任务；
+- 秒级任务：使用长驻 `schedule:work` 按整秒循环调用 `Run`（对齐每个整秒；单 tick 任务失败记录日志后继续下一整秒，`Check` 失败或 ctx 取消退出），或由支持秒字段的外部 cron 每秒调用 `schedule:run`（一次性执行，任务失败返回非 0 退出码）；示例用 `RunAt` 模拟一次到期调用；
 - 两种命令由单二进制应用 [`examples/app/`](../../examples/app/) 的 `Options.Modules`/`app` 装配提供，接线见 [docs/app.md](../app.md) 与 [docs/console.md](../console.md)；
-- `Run` 不做补跑：错过的分钟不补；同一分钟重复调用会再次执行（生产由 cron 每分钟触发一次，单调度器实例）。
+- `Run` 不做补跑：错过的秒不补；无 `Locker` 时同一秒重复调用会再次执行（配置 `Locker` 后同一秒再次调用按 `reason=claimed` 跳过；生产由 cron/`schedule:work` 每个到期秒触发一次，多实例靠 Locker 抢占）。
+- 分钟级触发窗口：5 段表达式与 `EveryMinute` 等秒=0 任务要求 `schedule:run` 在目标分钟的第 0 秒内完成时间采样；cron/进程启动延迟跨过第 0 秒时该分钟按 `reason=cron` 跳过且不补跑。
 
 ## 常见问题
 
 - **需要 Redis 吗？** 单实例 `Call`/`Exec` 不需要；只有注入 `NewRedisLocker` 或 `Job` 使用 Redis 队列时才需要 Redis。
-- **错过一分钟会补跑吗？** 不会；`Run` 只处理当前分钟，不做持久化执行历史或补跑。
+- **秒级任务怎么运行？** 用长驻 `./myapp schedule:work`（按整秒循环，生产可用），或用支持秒字段的外部 cron 每秒执行 `./myapp schedule:run`；`schedule:work` 的多实例防重同样依赖共享 `Locker`。
+- **错过一秒会补跑吗？** 不会；`Run` 只处理当前秒，不做持久化执行历史或补跑。
+- **单个任务报错会停掉 `schedule:work` 吗？** 不会；单 tick 的任务/钩子错误记录 error 日志后继续下一整秒，启动 `Check` 失败或 ctx 取消才退出；一次性 `schedule:run` 遇任务失败返回非 0 退出码。
 - **长任务会与下一次执行重叠吗？** 默认不会自动防重叠；配置 `Locker` 并给任务加 `WithoutOverlappingFor(d)` 后会用共享锁防止重叠，长任务仍建议改为 `Job` 派发到队列。
 - **`.Async()` 是后台脱离进程吗？** 不是；它只是与其他到期任务并发，`Run` 仍等待所有任务结束；跨进程异步用 `Job`。
 - **`Exec` 会经过 shell 吗？** 不会；参数原样传给程序，需要管道/重定向请写脚本；工作目录不存在时该次任务失败而不是 `Check` 失败。

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	minuteClaimTTL = 2 * time.Minute
+	claimTTL = 2 * time.Second
 
 	skipReasonClaimed     = "claimed"
 	skipReasonOverlapping = "overlapping"
@@ -79,8 +79,8 @@ func (l *redisLock) Release(ctx context.Context) (bool, error) {
 	return l.lock.Release(ctx)
 }
 
-func (s *Schedule) minuteClaimKey(taskName string, now time.Time) string {
-	return fmt.Sprintf("%s:minute:%s:%s", s.cfg.LockPrefix, taskName, now.UTC().Format("200601021504"))
+func (s *Schedule) claimKey(taskName string, now time.Time) string {
+	return fmt.Sprintf("%s:second:%s:%s", s.cfg.LockPrefix, taskName, now.UTC().Format("20060102150405"))
 }
 
 func (s *Schedule) overlapLockKey(taskName string) string {

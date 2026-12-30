@@ -137,8 +137,8 @@ func (l *memoryLocker) extendStats() ([]bool, []error) {
 	return append([]bool(nil), l.extendHadDeadline...), append([]error(nil), l.extendCtxErrors...)
 }
 
-func TestMinuteClaim(t *testing.T) {
-	t.Run("shared locker runs one instance per task and minute", func(t *testing.T) {
+func TestSecondClaim(t *testing.T) {
+	t.Run("shared locker runs one instance per task and second", func(t *testing.T) {
 		locker := newMemoryLocker()
 		logs1 := &logBuffer{}
 		logs2 := &logBuffer{}
@@ -192,7 +192,7 @@ func TestMinuteClaim(t *testing.T) {
 		}
 	})
 
-	t.Run("key uses RunAt now in UTC and TTL is not released", func(t *testing.T) {
+	t.Run("key uses RunAt second in UTC and TTL is not released", func(t *testing.T) {
 		locker := newMemoryLocker()
 		cfg := runConfig(nil)
 		cfg.Locker = locker
@@ -212,20 +212,20 @@ func TestMinuteClaim(t *testing.T) {
 		if runs != 1 {
 			t.Fatalf("runs = %d, want 1", runs)
 		}
-		const key = "fleet:minute:alpha:202606151030"
+		const key = "fleet:second:alpha:20260615103000"
 		gets := locker.acquisitions()
-		if len(gets) != 1 || gets[0].key != key || gets[0].ttl != minuteClaimTTL {
-			t.Fatalf("acquisitions = %+v, want key=%q ttl=%s", gets, key, minuteClaimTTL)
+		if len(gets) != 1 || gets[0].key != key || gets[0].ttl != claimTTL {
+			t.Fatalf("acquisitions = %+v, want key=%q ttl=%s", gets, key, claimTTL)
 		}
 		if !locker.isHeld(key) {
-			t.Fatalf("minute key %q was not held", key)
+			t.Fatalf("claim key %q was not held", key)
 		}
 		if locker.releaseCount() != 0 {
-			t.Fatalf("minute lock was released %d times, want 0", locker.releaseCount())
+			t.Fatalf("claim lock was released %d times, want 0", locker.releaseCount())
 		}
 	})
 
-	t.Run("same instance skips repeated minute and runs next minute", func(t *testing.T) {
+	t.Run("same instance skips repeated second and runs next second", func(t *testing.T) {
 		logs := &logBuffer{}
 		locker := newMemoryLocker()
 		cfg := runConfig(logs.Logger())
@@ -235,7 +235,7 @@ func TestMinuteClaim(t *testing.T) {
 		s.Call("repeat", func(context.Context) error {
 			runs++
 			return nil
-		})
+		}).EverySecond()
 
 		if err := s.RunAt(context.Background(), runFixedNow); err != nil {
 			t.Fatalf("RunAt first = %v", err)
@@ -244,22 +244,22 @@ func TestMinuteClaim(t *testing.T) {
 			t.Fatalf("RunAt second = %v", err)
 		}
 		if runs != 1 {
-			t.Fatalf("runs after same minute = %d, want 1", runs)
+			t.Fatalf("runs after same second = %d, want 1", runs)
 		}
 		skip := findLog(t, logs.records(t), logTaskSkipped, "repeat")
 		if skip["reason"] != skipReasonClaimed {
 			t.Fatalf("skip reason = %v, want %q", skip["reason"], skipReasonClaimed)
 		}
 
-		if err := s.RunAt(context.Background(), runFixedNow.Add(time.Minute)); err != nil {
-			t.Fatalf("RunAt next minute = %v", err)
+		if err := s.RunAt(context.Background(), runFixedNow.Add(time.Second)); err != nil {
+			t.Fatalf("RunAt next second = %v", err)
 		}
 		if runs != 2 {
-			t.Fatalf("runs after next minute = %d, want 2", runs)
+			t.Fatalf("runs after next second = %d, want 2", runs)
 		}
-		if !locker.isHeld("schedule:minute:repeat:202606151030") ||
-			!locker.isHeld("schedule:minute:repeat:202606151031") {
-			t.Fatalf("minute keys not held: %+v", locker.acquisitions())
+		if !locker.isHeld("schedule:second:repeat:20260615103000") ||
+			!locker.isHeld("schedule:second:repeat:20260615103001") {
+			t.Fatalf("claim keys not held: %+v", locker.acquisitions())
 		}
 	})
 
@@ -284,17 +284,17 @@ func TestMinuteClaim(t *testing.T) {
 		if !ranA || !ranB {
 			t.Fatalf("ranA=%v ranB=%v, want both true", ranA, ranB)
 		}
-		if !locker.isHeld("schedule:minute:task-a:202606151030") ||
-			!locker.isHeld("schedule:minute:task-b:202606151030") {
+		if !locker.isHeld("schedule:second:task-a:20260615103000") ||
+			!locker.isHeld("schedule:second:task-b:20260615103000") {
 			t.Fatalf("task keys not held: %+v", locker.acquisitions())
 		}
 	})
 
 	t.Run("acquire error fails closed and runs failure hooks", func(t *testing.T) {
-		lockErr := errors.New("minute-lock-down")
+		lockErr := errors.New("claim-lock-down")
 		locker := newMemoryLocker()
 		locker.acquireErr = lockErr
-		locker.acquireErrSubstr = ":minute:"
+		locker.acquireErrSubstr = ":second:"
 		logs := &logBuffer{}
 		cfg := runConfig(logs.Logger())
 		cfg.Locker = locker
@@ -322,7 +322,7 @@ func TestMinuteClaim(t *testing.T) {
 			t.Fatalf("hook Result.Err: after=%v failure=%v, want lock error", afterErr, failureErr)
 		}
 		failed := findLog(t, logs.records(t), logTaskFailed, "blocked")
-		if !strings.Contains(fmt.Sprint(failed["err"]), "minute-lock-down") {
+		if !strings.Contains(fmt.Sprint(failed["err"]), "claim-lock-down") {
 			t.Fatalf("failure log = %v", failed)
 		}
 		if locker.releaseCount() != 0 {
@@ -475,8 +475,8 @@ func TestWithoutOverlapping(t *testing.T) {
 		if !strings.Contains(fmt.Sprint(failed["err"]), "overlap-lock-down") {
 			t.Fatalf("failure log = %v", failed)
 		}
-		if !locker.isHeld("schedule:minute:overlap-blocked:202606151030") {
-			t.Fatal("minute lock should remain held after overlap failure")
+		if !locker.isHeld("schedule:second:overlap-blocked:20260615103000") {
+			t.Fatal("claim lock should remain held after overlap failure")
 		}
 		if locker.isHeld("schedule:overlap:overlap-blocked") {
 			t.Fatal("overlap lock should not be held after acquire error")
@@ -679,7 +679,7 @@ func TestRedisLocker(t *testing.T) {
 		client, mr := openScheduleRedisClient(t, "app")
 		locker := NewRedisLocker(client)
 		ctx := context.Background()
-		const key = "schedule:minute:job:202606151030"
+		const key = "schedule:second:job:20260615103000"
 		const prefixed = "app:" + key
 
 		lock, ok, err := locker.Acquire(ctx, key, 5*time.Second)

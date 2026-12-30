@@ -1,14 +1,14 @@
 # 分片实现任务计划
 
-> 状态：已确认｜日期：2026-12-25
-> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–41 模块均为 `已实现`，含 `manual.md`）
-> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T186、T202、T203、T204、T205、T206–T209，阶段 0–41，只读）
+> 状态：已确认｜日期：2026-12-30
+> 设计依据：[`docs/README.md`](README.md) 列出的模块设计文档（阶段 0–42 模块均为 `已实现`，含 `manual.md`）
+> 已完成任务归档：[`archive/tasks-completed.md`](archive/tasks-completed.md)（T01–T186、T202、T203、T204、T205、T206–T209、T210–T213，阶段 0–42，只读）
 > 审查记录：[`reviews/2026-12-22-tasks-review/review.md`](reviews/2026-12-22-tasks-review/review.md)
 > websocket 规划审查：[`reviews/2026-12-24-websocket-plan/review.md`](reviews/2026-12-24-websocket-plan/review.md)
 > captcha/apidoc 规划审查：[`reviews/2026-12-24-captcha-apidoc-plan/review.md`](reviews/2026-12-24-captcha-apidoc-plan/review.md)
 > policy 规划审查：[`reviews/2026-12-25-policy-plan/review.md`](reviews/2026-12-25-policy-plan/review.md)
 > 生产就绪复核：[`reviews/2026-12-25-production-readiness-recheck/review.md`](reviews/2026-12-25-production-readiness-recheck/review.md)
-> 当前阶段：阶段 0–41（T01–T186、T202、T203、T204、T205、T206–T209）已全部完成并归档；当前无进行中/待开始阶段；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
+> 当前阶段：阶段 0–42（T01–T186、T202、T203、T204、T205、T206–T209、T210–T213）已全部完成并归档；当前无进行中/待开始阶段；新阶段按依赖顺序追加到本文 §3 / §4，阶段完成后整段迁入归档
 > websocket 审查整改：T136–T146 已完成并迁入归档；P1-1、P2-1～P2-3 已修复
 > 执行方式：一次只推进一个任务；完成并实际运行验收命令后停下，等待确认，不自动进入下一片
 > 设计前置：每个模块的首个任务开工前，对应 `docs/<module>.md` 必须已从「草稿」确认到「已确认」（含默认值）；未确认不开始实现
@@ -48,9 +48,9 @@
 
 ## 3. 阶段总览
 
-已完成阶段：阶段 0–41（T01–T186、T202、T203、T204、T205、T206–T209），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
+已完成阶段：阶段 0–42（T01–T186、T202–T209、T210–T213），任务表与总览见 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 
-已完成阶段记录：阶段 0–36（T01–T186）生产就绪整改等全部历史阶段；阶段 37 routing 路由权限码（T202，2026-12-25）；阶段 38 routing 组级文档隐藏与 apidoc 路由过滤（T203，2026-12-25）；阶段 39 apidoc 二进制响应与可选请求体（T204，2026-12-25）；阶段 40 captcha 图片验证码可读字体与干扰参数（T205，2026-12-25）；阶段 41 apidoc 多文档（T206–T209，2026-12-25）。
+已完成阶段记录：阶段 0–36（T01–T186）生产就绪整改等全部历史阶段；阶段 37 routing 路由权限码（T202，2026-12-25）；阶段 38 routing 组级文档隐藏与 apidoc 路由过滤（T203，2026-12-25）；阶段 39 apidoc 二进制响应与可选请求体（T204，2026-12-25）；阶段 40 captcha 图片验证码可读字体与干扰参数（T205，2026-12-25）；阶段 41 apidoc 多文档（T206–T209，2026-12-25）；阶段 42 schedule 秒级调度（T210–T213，2026-12-30）。
 
 当前无进行中/待开始阶段；后续新需求先确认设计文档，再追加到 §4（完成后整段迁入归档）。
 
@@ -148,6 +148,7 @@ go test -count=1 ./examples/...
 
 ## 7. 当前进度
 
+- 阶段 42 schedule 秒级调度（T210–T213）已完成并归档（2026-12-30）：`Task.Cron` 支持 6 段 `秒 分 时 日 月 周`（5 段兼容等价秒=0），默认 `0 * * * * *`；新增 `EverySecond()`/`EverySeconds(n)`；`Schedule.RunAt` 按秒精确匹配，抢占锁改为 `<prefix>:second:<task>:<UTC YYYYMMDDHHMMSS>` TTL 2s 不释放；`schedule:work` 改为按整秒循环（秒级任务长驻运行器，单 tick 任务错误记录日志后继续，`Check` 失败或 ctx 取消退出），`schedule:run` 执行当前秒到期任务；`examples/schedule` 增加秒级任务，`examples/app` 与完整模板 heartbeat 改 `EverySecond()`；文档、手册、`README.md`、`AGENTS.md` 与 `CHANGELOG.md` 1.35.0 同步；§6 最终验收通过；任务表迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)。
 - 阶段 41 apidoc 多文档（T206–T209）已完成并归档（2026-12-25 按默认决策确认 Q-12～Q-17）：T206 完成多文档配置与生成核心（`Options.Docs []Doc`、校验与逐份生成）；T207 完成多文档 `Mount`（`/openapi/<slug>.json`、每份独立缓存/失败隔离、Scalar `data-configuration` 的 `sources` 切换、`ScalarSource`/`ScalarSourcesHTML`）；T208 完成 `docs:generate --doc`/目录导出与 app 装配测试；T209 完成示例（管理后台/C 端两份文档）与文档、CHANGELOG 1.34.0 收尾；验收测试与示例构建通过，任务表迁入 [`archive/tasks-completed.md`](archive/tasks-completed.md)，设计见 [`apidoc.md`](apidoc.md)「多文档」。
 - 阶段 40 captcha 图片验证码可读字体与干扰参数（T205）已完成并归档（2026-12-25）：`digit`/`char`/`math` 改用内嵌 `wqy-microhei.ttc` 字体（digit 使用完整 `0-9` 字符集，避开缺少 `5` 的 `base64Captcha.TxtNumbers`；去除像素字体、80 噪点与强制贯穿线）；`Config` 新增 `NoiseCount`（`CAPTCHA_NOISE_COUNT`，默认 0）与 `Lines`（`CAPTCHA_LINES`，默认 none）；`examples/captcha/.env.example`、`docs/captcha.md`、`docs/manual/captcha.md`、`docs/configuration.md` 同步；验收 `TestConfig`、`TestImage` 与示例构建通过；任务表迁入 `docs/archive/tasks-completed.md`，`CHANGELOG.md` 1.33.0。
 - 阶段 39 apidoc 二进制响应与可选请求体（T204）已完成并归档（2026-12-25）：`Route.ResponseBinary`/`RouteResponseDoc.MediaType` 生成原始二进制 200 响应；`Route.RequestOptional`/`RouteDocs.RequestOptional` 生成可选 JSON 请求体；`examples/apidoc` 新增 CSV 导出与可选搜索请求示例；`docs/apidoc.md`、`docs/routing.md` 与手册同步；验收 `TestGenerateBinaryAndOptionalRequest`、`TestRouteDocs` 与示例构建通过；任务表迁入 `docs/archive/tasks-completed.md`，`CHANGELOG.md` 1.32.0。

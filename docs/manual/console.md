@@ -142,7 +142,7 @@ os.Exit(code)
 | `consolecommands.RouteList(engine)` | `route:list` | 输出路由表，支持 `--path`/`--name`/`--method` |
 | `consolecommands.DBMigrate` / `DBRollback` / `DBMigrateStatus` / `DBSeed` | `db:migrate`、`db:migrate:rollback`、`db:migrate:status`、`db:seed [name]` | 迁移与填充 |
 | `consolecommands.QueueWork(q, ...)` | `queue:work` | 队列 Worker；`--queue`、`--once`、`--tries`、`--timeout`、`--backoff`、`--sleep` |
-| `consolecommands.ScheduleRun` / `ScheduleWork` | `schedule:run`、`schedule:work` | 当前分钟到期任务 / 本地循环 |
+| `consolecommands.ScheduleRun` / `ScheduleWork` | `schedule:run`、`schedule:work` | 当前秒到期任务 / 按整秒循环 |
 
 示例 [`examples/console/main.go`](../../examples/console/main.go) 的注释列出了手动注册这些命令的调用方式；单二进制应用 [`examples/app/`](../../examples/app/) 通过 `app.Options` 自动完成这些注册（`serve`/`route:list`/`schedule:run`/`schedule:work` 始终注册；`db:*`/`queue:work`/`docs:generate` 随模块启用注册）。完整命令行为见 [docs/console.md](../console.md)。
 
